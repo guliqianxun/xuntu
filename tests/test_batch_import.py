@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import socket
 import time
 from pathlib import Path
 
@@ -38,7 +39,18 @@ def _wait_for_jobs(client: TestClient, job_ids: list[str], timeout_s: float = 10
     raise AssertionError(f"Timed out waiting for batch import jobs: {job_ids}")
 
 
-def test_parse_batch_import_line_formats() -> None:
+def _mock_public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, type=0: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
+        ],
+    )
+
+
+def test_parse_batch_import_line_formats(monkeypatch: pytest.MonkeyPatch) -> None:
+    _mock_public_dns(monkeypatch)
     d1 = web_reader.parse_batch_import_line("1. 10.1038/s41586-023-06185-3.")
     assert d1["kind"] == "doi"
     assert d1["doi"] == "10.1038/s41586-023-06185-3"
@@ -68,6 +80,7 @@ def test_parse_batch_import_line_formats() -> None:
 def test_batch_import_doi_oa_pdf_stub_attach_direct_pdf_and_collection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _mock_public_dns(monkeypatch)
     monkeypatch.setattr(main, "DATA", tmp_path / "data")
     monkeypatch.setattr(main, "LIBRARY", tmp_path / "library")
     (tmp_path / "library").mkdir()
