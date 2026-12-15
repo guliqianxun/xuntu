@@ -1,0 +1,124 @@
+export const RSS_CHANGED_EVENT = 'xuntu:rss-changed';
+
+export type RssSourceKind = 'rss' | 'hf_papers' | 'hf_models' | 'github_trending';
+
+export type RssSchedulerStatus = {
+  enabled: boolean;
+  default_interval_minutes: number;
+  last_run_at: number | null;
+  last_run_added: number;
+  last_run_errors: number;
+  configured_at: number;
+  next_due_at: number | null;
+};
+
+export type RssFeed = {
+  id: string;
+  title: string;
+  feed_url: string;
+  site_url: string;
+  category: string;
+  source_kind?: RssSourceKind;
+  refresh_interval_minutes?: number;
+  next_refresh_at?: number | null;
+  config_updated_at?: number;
+  etag: string;
+  last_modified: string;
+  last_checked_at: number | null;
+  last_error: string | null;
+  unread_count: number;
+  total_count: number;
+  /** Starred / follow-up entries that an unsubscribe would delete. */
+  curated_count?: number;
+  created_at: number;
+  updated_at: number;
+};
+
+export type RssFeedsResponse = {
+  feeds: RssFeed[];
+  total_unread: number;
+  starred_count?: number;
+  saved_count?: number;
+  total_entries?: number;
+  pending_follow_up_count?: number;
+  due_follow_up_count?: number;
+  scheduler?: RssSchedulerStatus;
+};
+
+export type RssEntryMetrics = {
+  period?: string;
+  upvotes?: number;
+  num_comments?: number;
+  github_repo?: string | null;
+  github_stars?: number | null;
+  ai_summary?: string;
+  kind?: string;
+  likes?: number;
+  downloads?: number;
+  trending_score?: number;
+  pipeline_tag?: string | null;
+  language?: string;
+  total_stars?: number;
+  period_stars?: number;
+  forks?: number;
+  /** Hub model facts, present only when the Hub reports them. */
+  library?: string;
+  license?: string;
+  base_model?: string | string[];
+  languages?: string[];
+  formats?: string[];
+  evals?: string[];
+  gated?: boolean;
+  file_count?: number;
+};
+
+/** A model card / README kept with the entry, as fetched. */
+export type RssEntryDetail = { markdown: string; fetched_at: number };
+
+export type RssEntry = {
+  id: string;
+  feed_id: string;
+  feed_title: string;
+  feed_category: string;
+  source_kind?: RssSourceKind;
+  entry_uid: string;
+  title: string;
+  link: string;
+  summary: string;
+  authors: string[];
+  published_at: string;
+  published_ts: number;
+  arxiv_id: string | null;
+  doi: string | null;
+  html_url: string | null;
+  pdf_url: string | null;
+  is_read: boolean;
+  is_starred: boolean;
+  saved_paper_id: string | null;
+  saved_web_job_id: string | null;
+  already_in_library: boolean;
+  library_paper_id: string | null;
+  /** Repo / model page: bookmark the link, no web snapshot. */
+  link_only?: boolean;
+  /** The link is a Hub model / space or a GitHub repo whose card can be kept locally. */
+  can_detail?: boolean;
+  has_detail?: boolean;
+  created_at: number;
+  last_seen_at?: number;
+  curated_at?: number | null;
+  follow_up_at?: number | null;
+  follow_up_due?: boolean;
+  follow_up_note?: string;
+  metrics?: RssEntryMetrics;
+};
+
+export type RssEntriesResponse = {
+  total: number;
+  items: RssEntry[];
+};
+
+export function emitRssChanged(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(RSS_CHANGED_EVENT));
+  }
+}

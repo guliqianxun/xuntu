@@ -1,0 +1,37 @@
+services:
+  xuntu:
+    image: xuntu:${XUNTU_IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NODE_IMAGE: ${XUNTU_NODE_IMAGE:-node:22-alpine}
+        PYTHON_IMAGE: ${XUNTU_PYTHON_IMAGE:-python:3.12-slim}
+        UV_IMAGE: ${XUNTU_UV_IMAGE:-ghcr.io/astral-sh/uv:0.9.21}
+        RUNTIME_IMAGE: ${XUNTU_RUNTIME_IMAGE:-python_with_uv}
+    ports:
+      - "${XUNTU_BIND_HOST:-127.0.0.1}:${XUNTU_PORT:-8010}:8010"
+    environment:
+      XUNTU_LIBRARY: /library
+      XUNTU_DATA: /app/data
+      XUNTU_BIND_HOST: ${XUNTU_BIND_HOST:-127.0.0.1}
+      XUNTU_ALLOWED_HOSTS: ${XUNTU_ALLOWED_HOSTS:-}
+      XUNTU_MODEL_BASE_URL: ${XUNTU_MODEL_BASE_URL:-}
+      XUNTU_MODEL: ${XUNTU_MODEL:-}
+      XUNTU_MODEL_API_KEY: ${XUNTU_MODEL_API_KEY:-}
+    volumes:
+      - type: bind
+        source: ${XUNTU_LIBRARY:-./library}
+        target: /library
+        read_only: true
+        bind:
+          create_host_path: false
+      - xuntu-data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", ".venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/api/health', timeout=6)"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+volumes:
+  xuntu-data:

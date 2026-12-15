@@ -1,0 +1,134 @@
+{
+  "name": "xuntu-desktop",
+  "private": true,
+  "version": "0.2.0-beta.1",
+  "description": "Electron cross-platform desktop shell for xuntu research workbench",
+  "author": "liuzhiheng <noreply@xuntu.local>",
+  "homepage": "https://github.com/guliqianxun/xuntu",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "test": "node --test tests/*.mjs",
+    "build:icons": "uv run --frozen python scripts/generate_icon.py",
+    "build:sidecar": "uv run --frozen python scripts/build_sidecar.py",
+    "dev": "electron .",
+    "pack:win": "electron-builder --win nsis zip --x64 --config.directories.output=dist/windows",
+    "build:win": "npm run build:sidecar && npm run pack:win",
+    "pack:linux": "electron-builder --linux deb dir --x64 --config.directories.output=dist/linux",
+    "pack:linux:appimage": "electron-builder --linux AppImage --x64 --config.directories.output=dist/linux",
+    "build:linux": "docker build --platform linux/amd64 -f Dockerfile.linux --output type=local,dest=dist/linux ../..",
+    "pack:macos": "electron-builder --mac dmg zip --config.directories.output=dist/macos",
+    "build:macos": "npm run build:sidecar && npm run pack:macos",
+    "build": "npm run build:sidecar && electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "io.xuntu.desktop",
+    "productName": "xuntu",
+    "copyright": "Copyright (c) 2026 liuzhiheng",
+    "asar": true,
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "electron/**/*",
+      "splash/**/*",
+      "build/icons/512x512.png",
+      "build/icons/icon.ico",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "sidecar",
+        "to": "sidecar",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "build/icons/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}_${version}_win_${arch}_portable.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "installerLanguages": [
+        "zh_CN",
+        "en_US"
+      ],
+      "language": "2052",
+      "artifactName": "${productName}_${version}_win_${arch}-setup.${ext}"
+    },
+    "mac": {
+      "icon": "build/icons/icon.icns",
+      "category": "public.app-category.education",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "target": [
+        {
+          "target": "dmg"
+        },
+        {
+          "target": "zip"
+        }
+      ],
+      "artifactName": "${productName}_${version}_mac_${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "xuntu ${version}"
+    },
+    "linux": {
+      "icon": "build/icons",
+      "executableName": "xuntu",
+      "category": "Education;Science;Office;",
+      "desktop": {
+        "entry": {
+          "Name": "xuntu",
+          "Comment": "本地科研精读工作台",
+          "StartupWMClass": "xuntu-desktop"
+        }
+      },
+      "target": [
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "deb": {
+      "artifactName": "${productName}_${version}_amd64.${ext}"
+    },
+    "appImage": {
+      "artifactName": "${productName}_${version}_linux_${arch}.${ext}"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+**/node_modules/**
+**/dist/**
+data/**
+**/data/**
+uv.lock
+**/package-lock.json
+docs/*.svg
+docs/*.drawio

@@ -1,0 +1,74 @@
+[
+  {
+    "trial": 1,
+    "read": "cold",
+    "ms": 1705.793735003681,
+    "bytes": 5167629
+  },
+  {
+    "trial": 1,
+    "read": "warm",
+    "ms": 1698.5892939992482,
+    "bytes": 5167629
+  },
+  {
+    "trial": 1,
+    "read": "warm",
+    "ms": 1686.832482002501,
+    "bytes": 5167629
+  },
+  {
+    "trial": 1,
+    "read": "pdf-conditional",
+    "status": 200,
+    "bytes": 2209799
+  },
+  {
+    "trial": 2,
+    "read": "cold",
+    "ms": 1722.6625390030676,
+    "bytes": 5167629
+  },
+  {
+    "trial": 2,
+    "read": "warm",
+    "ms": 1686.6551069979323,
+    "bytes": 5167629
+  },
+  {
+    "trial": 2,
+    "read": "warm",
+    "ms": 1675.6875149949337,
+    "bytes": 5167629
+  },
+  {
+    "trial": 2,
+    "read": "pdf-conditional",
+    "status": 200,
+    "bytes": 2209799
+  },
+  {
+    "trial": 3,
+    "read": "cold",
+    "ms": 1711.4556870001252,
+    "bytes": 5167629
+  },
+  {
+    "trial": 3,
+    "read": "warm",
+    "ms": 1694.7622719962965,
+    "bytes": 5167629
+  },
+  {
+    "trial": 3,
+    "read": "warm",
+    "ms": 1698.491990006005,
+    "bytes": 5167629
+  },
+  {
+    "trial": 3,
+    "read": "pdf-conditional",
+    "status": 200,
+    "bytes": 2209799
+  }
+]

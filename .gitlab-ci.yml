@@ -1,0 +1,37 @@
+stages:
+  - frontend
+  - backend
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+web-check:
+  stage: frontend
+  image: node:24-bookworm-slim
+  script:
+    - cd apps/web
+    - npm ci
+    - npm run check
+    - cd ../desktop
+    - node --test tests/*.mjs
+  artifacts:
+    paths:
+      - apps/web/dist/
+    expire_in: 1 day
+
+python-check:
+  stage: backend
+  variables:
+    PYTHONWARNDEFAULTENCODING: "1"
+  image: ghcr.io/astral-sh/uv:0.9.21-python3.12-bookworm-slim
+  needs:
+    - web-check
+  script:
+    - uv sync --frozen --group dev
+    - uv run --frozen ruff check .
+    - uv run --frozen mypy
+    - uv run --frozen pytest -q
+    - uv run --frozen python tests/container_smoke.py

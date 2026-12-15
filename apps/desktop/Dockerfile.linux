@@ -1,0 +1,120 @@
+# Build native Linux x86_64 (Ubuntu 22.04+ / glibc 2.35+) Electron .deb and portable bundle.
+# Run from repo root:
+#   docker build --platform linux/amd64 -f apps/desktop/Dockerfile.linux --output type=local,dest=apps/desktop/dist/linux .
+
+ARG NODE_IMAGE=node:22-alpine
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+ARG UBUNTU_IMAGE=ubuntu:22.04
+ARG APT_MIRROR=
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ARG UV_DEFAULT_INDEX=https://pypi.org/simple
+ARG ELECTRON_MIRROR=
+ARG ELECTRON_BUILDER_BINARIES_MIRROR=
+
+FROM ${UV_IMAGE} AS uv_bin
+
+FROM ${NODE_IMAGE} AS web_builder
+WORKDIR /src/apps/web
+COPY apps/web/package*.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY apps/web/ ./
+RUN npm run build
+
+FROM ${UBUNTU_IMAGE} AS linux_builder
+ARG APT_MIRROR=
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ARG UV_DEFAULT_INDEX=https://pypi.org/simple
+ARG ELECTRON_MIRROR=
+ARG ELECTRON_BUILDER_BINARIES_MIRROR=
+ENV DEBIAN_FRONTEND=noninteractive \
+    UV_PYTHON_INSTALL_DIR=/opt/uv-python \
+    UV_DEFAULT_INDEX=${UV_DEFAULT_INDEX} \
+    ELECTRON_CACHE=/root/.cache/electron \
+    ELECTRON_BUILDER_CACHE=/root/.cache/electron-builder \
+    ELECTRON_MIRROR=${ELECTRON_MIRROR} \
+    ELECTRON_BUILDER_BINARIES_MIRROR=${ELECTRON_BUILDER_BINARIES_MIRROR} \
+    PATH="/opt/node/bin:/usr/local/bin:${PATH}"
+
+RUN if [ -n "${APT_MIRROR}" ]; then \
+      sed -i "s|http://archive.ubuntu.com/ubuntu|${APT_MIRROR}|g; s|http://security.ubuntu.com/ubuntu|${APT_MIRROR}|g" /etc/apt/sources.list; \
+    fi \
+    && apt-get update && apt-get install -y --no-install-recommends \
+    binutils \
+    ca-certificates \
+    curl \
+    dpkg \
+    fakeroot \
+    file \
+    patchelf \
+    xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=uv_bin /usr/local/bin/uv /usr/local/bin/uv
+
+# Install Node.js 22 LTS (>=22.18 to match apps/web/package.json engines) and standalone CPython 3.12 (shared libpython for PyInstaller)
+ARG NODE_DIST_MIRROR=https://nodejs.org/dist
+ARG UV_PYTHON_INSTALL_MIRROR=https://github.com/astral-sh/python-build-standalone/releases/download
+RUN curl --retry 5 --retry-delay 2 --retry-all-errors -fsSL \
+    "${NODE_DIST_MIRROR}/v22.18.0/node-v22.18.0-linux-x64.tar.xz" \
+    | tar -xJ -C /opt && mv /opt/node-v22.18.0-linux-x64 /opt/node \
+    && UV_PYTHON_INSTALL_MIRROR="${UV_PYTHON_INSTALL_MIRROR}" uv python install 3.12
+
+WORKDIR /src
+
+# Sync Python runtime dependencies against Ubuntu 22.04 glibc
+COPY pyproject.toml uv.lock README.md LICENSE ./
+COPY src/ ./src/
+RUN --mount=type=cache,target=/root/.cache/uv \
+    UV_LINK_MODE=copy uv sync --python 3.12 --frozen --no-dev
+
+# Install Electron + electron-builder
+COPY apps/desktop/package*.json ./apps/desktop/
+RUN --mount=type=cache,target=/root/.npm \
+    --mount=type=cache,target=/root/.cache/electron \
+    cd /src/apps/desktop \
+    && if [ "${NPM_REGISTRY}" != "https://registry.npmjs.org" ]; then \
+      sed -i "s|https://registry.npmjs.org|${NPM_REGISTRY}|g" package-lock.json; \
+    fi \
+    && npm ci --registry="${NPM_REGISTRY}"
+
+# Copy prebuilt frontend bundle and Electron desktop sources
+COPY --from=web_builder /src/apps/web/dist ./apps/web/dist
+COPY apps/desktop/scripts ./apps/desktop/scripts
+COPY apps/desktop/electron ./apps/desktop/electron
+COPY apps/desktop/splash ./apps/desktop/splash
+COPY apps/desktop/tests ./apps/desktop/tests
+
+# Run desktop unit tests, freeze & smoke-test Linux x86_64 Python sidecar, then build Electron .deb & unpacked bundle
+RUN --mount=type=cache,target=/root/.cache/uv \
+    --mount=type=cache,target=/root/.cache/electron \
+    --mount=type=cache,target=/root/.cache/electron-builder \
+    cd /src/apps/desktop && npm test \
+    && cd /src \
+    && XUNTU_SKIP_WEB_BUILD=1 uv run --python 3.12 --frozen python apps/desktop/scripts/build_sidecar.py \
+    && cd /src/apps/desktop \
+    && npx electron-builder --linux deb dir --x64 --config.directories.output=dist/linux
+
+RUN set -eux; \
+    mkdir -p /out; \
+    cp /src/apps/desktop/dist/linux/*.deb /out/; \
+    APP_VERSION="$(node -p "require('/src/apps/desktop/package.json').version")"; \
+    PORTABLE_NAME="xuntu-${APP_VERSION}-linux-x86_64"; \
+    STAGE="/tmp/${PORTABLE_NAME}"; \
+    rm -rf "${STAGE}"; \
+    cp -a /src/apps/desktop/dist/linux/linux-unpacked "${STAGE}"; \
+    printf '%s\n' \
+      '#!/usr/bin/env bash' \
+      'set -euo pipefail' \
+      'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"' \
+      'EXTRA_ARGS=()' \
+      'if [[ ! -u "${DIR}/chrome-sandbox" ]] || [[ "$(stat -c %u "${DIR}/chrome-sandbox" 2>/dev/null || echo 1)" != "0" ]]; then' \
+      '  EXTRA_ARGS+=(--no-sandbox)' \
+      'fi' \
+      'exec "${DIR}/xuntu" "${EXTRA_ARGS[@]}" "$@"' \
+      > "${STAGE}/run-xuntu.sh"; \
+    chmod +x "${STAGE}/xuntu" "${STAGE}/run-xuntu.sh" "${STAGE}/resources/sidecar/xuntu-sidecar"; \
+    tar -C /tmp -czf "/out/xuntu_${APP_VERSION}_linux_x86_64.tar.gz" "${PORTABLE_NAME}"; \
+    cd /out && sha256sum *.deb *.tar.gz > SHA256SUMS.txt
+
+FROM scratch AS artifacts
+COPY --from=linux_builder /out/ /

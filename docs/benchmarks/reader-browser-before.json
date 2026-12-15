@@ -1,0 +1,603 @@
+{
+  "browser": "155.0.8059.39",
+  "base": "http://127.0.0.1:18116",
+  "runs": [
+    {
+      "trial": 1,
+      "scenario": "cold-browser",
+      "firstCanvasMs": 2086,
+      "samplesMs": 6954,
+      "resources": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 4256.19999999553,
+          "ttfb": 1764.5,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 929.7999999970198,
+          "ttfb": 13.200000002980232,
+          "transferSize": 2210099,
+          "encodedBodySize": 2209799
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 905.3999999985099,
+          "ttfb": 0.3999999985098839,
+          "transferSize": 0,
+          "encodedBodySize": 65536
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 881.0999999940395,
+          "ttfb": 880.8999999985099,
+          "transferSize": 0,
+          "encodedBodySize": 47111
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 4493.20000000298,
+          "ttfb": 1944.1000000014901,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        }
+      ],
+      "responses": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 200,
+          "bytes": 2209799,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 206,
+          "bytes": 65536,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 206,
+          "bytes": 47111,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        }
+      ]
+    },
+    {
+      "trial": 1,
+      "scenario": "reopen",
+      "firstCanvasMs": 146,
+      "samplesMs": 6497,
+      "resources": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 4263.10000000149,
+          "ttfb": 1750,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 1.6000000014901161,
+          "ttfb": 0.3999999985098839,
+          "transferSize": 0,
+          "encodedBodySize": 2209799
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 0.7999999970197678,
+          "ttfb": 0.3999999985098839,
+          "transferSize": 0,
+          "encodedBodySize": 47111
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 5852.89999999851,
+          "ttfb": 3317,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        }
+      ],
+      "responses": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 200,
+          "bytes": 2209799,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 206,
+          "bytes": 47111,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        }
+      ]
+    },
+    {
+      "trial": 1,
+      "scenario": "return-from-library",
+      "firstCanvasMs": 109,
+      "samplesMs": 6442,
+      "resources": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 4193.70000000298,
+          "ttfb": 1718.6000000014901,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 1.5,
+          "ttfb": 0.29999999701976776,
+          "transferSize": 0,
+          "encodedBodySize": 2209799
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 0.4000000059604645,
+          "ttfb": 0.30000000447034836,
+          "transferSize": 0,
+          "encodedBodySize": 47111
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 5827.30000000447,
+          "ttfb": 3338.7000000029802,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        }
+      ],
+      "responses": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 200,
+          "bytes": 2209799,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 206,
+          "bytes": 47111,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        }
+      ]
+    },
+    {
+      "trial": 2,
+      "scenario": "cold-browser",
+      "firstCanvasMs": 2073,
+      "samplesMs": 6937,
+      "resources": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 4293,
+          "ttfb": 1781.2000000029802,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 934.5,
+          "ttfb": 13.100000001490116,
+          "transferSize": 2210099,
+          "encodedBodySize": 2209799
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 910.0999999940395,
+          "ttfb": 0.19999999552965164,
+          "transferSize": 0,
+          "encodedBodySize": 65536
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 883.7999999970198,
+          "ttfb": 883.5999999940395,
+          "transferSize": 0,
+          "encodedBodySize": 47111
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 4478.10000000149,
+          "ttfb": 1948.6000000014901,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        }
+      ],
+      "responses": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 200,
+          "bytes": 2209799,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 206,
+          "bytes": 65536,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 206,
+          "bytes": 47111,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        }
+      ]
+    },
+    {
+      "trial": 2,
+      "scenario": "reopen",
+      "firstCanvasMs": 132,
+      "samplesMs": 6483,
+      "resources": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 4182.70000000298,
+          "ttfb": 1701.8999999985099,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 1.5,
+          "ttfb": 0.29999999701976776,
+          "transferSize": 0,
+          "encodedBodySize": 2209799
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 0.3999999985098839,
+          "ttfb": 0.19999999552965164,
+          "transferSize": 0,
+          "encodedBodySize": 47111
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 5797.10000000149,
+          "ttfb": 3291.10000000149,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        }
+      ],
+      "responses": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 200,
+          "bytes": 2209799,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 206,
+          "bytes": 47111,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        }
+      ]
+    },
+    {
+      "trial": 2,
+      "scenario": "return-from-library",
+      "firstCanvasMs": 108,
+      "samplesMs": 6437,
+      "resources": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 4227.79999999702,
+          "ttfb": 1707,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 1.6000000014901161,
+          "ttfb": 0.3999999985098839,
+          "transferSize": 0,
+          "encodedBodySize": 2209799
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 0.6000000014901161,
+          "ttfb": 0.30000000447034836,
+          "transferSize": 0,
+          "encodedBodySize": 47111
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 5822.5,
+          "ttfb": 3304,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        }
+      ],
+      "responses": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 200,
+          "bytes": 2209799,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 206,
+          "bytes": 47111,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        }
+      ]
+    },
+    {
+      "trial": 3,
+      "scenario": "cold-browser",
+      "firstCanvasMs": 2051,
+      "samplesMs": 6913,
+      "resources": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 4229.39999999851,
+          "ttfb": 1752.3999999985099,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 924.7999999970198,
+          "ttfb": 13.899999998509884,
+          "transferSize": 2210099,
+          "encodedBodySize": 2209799
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 900.1000000014901,
+          "ttfb": 0.30000000447034836,
+          "transferSize": 0,
+          "encodedBodySize": 65536
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 874.8000000044703,
+          "ttfb": 874.6000000014901,
+          "transferSize": 0,
+          "encodedBodySize": 47111
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 4444.19999999553,
+          "ttfb": 1955.1999999955297,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        }
+      ],
+      "responses": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 200,
+          "bytes": 2209799,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 206,
+          "bytes": 65536,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 206,
+          "bytes": 47111,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        }
+      ]
+    },
+    {
+      "trial": 3,
+      "scenario": "reopen",
+      "firstCanvasMs": 129,
+      "samplesMs": 6475,
+      "resources": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 4221.19999999553,
+          "ttfb": 1724.3999999985099,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 1.6000000014901161,
+          "ttfb": 0.30000000447034836,
+          "transferSize": 0,
+          "encodedBodySize": 2209799
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 0.6000000014901161,
+          "ttfb": 0.30000000447034836,
+          "transferSize": 0,
+          "encodedBodySize": 47111
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 5811,
+          "ttfb": 3302.89999999851,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        }
+      ],
+      "responses": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 200,
+          "bytes": 2209799,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 206,
+          "bytes": 47111,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        }
+      ]
+    },
+    {
+      "trial": 3,
+      "scenario": "return-from-library",
+      "firstCanvasMs": 108,
+      "samplesMs": 6442,
+      "resources": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 4206.10000000149,
+          "ttfb": 1692.7999999970198,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 1.5,
+          "ttfb": 0.30000000447034836,
+          "transferSize": 0,
+          "encodedBodySize": 2209799
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "duration": 0.5999999940395355,
+          "ttfb": 0.5,
+          "transferSize": 0,
+          "encodedBodySize": 47111
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "duration": 5800.19999999553,
+          "ttfb": 3284.5,
+          "transferSize": 5167929,
+          "encodedBodySize": 5167629
+        }
+      ],
+      "responses": [
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 200,
+          "bytes": 2209799,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/pdf",
+          "status": 206,
+          "bytes": 47111,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        },
+        {
+          "url": "http://127.0.0.1:18116/api/papers/3ebc37330c6bf7bf886a712f/knowledge",
+          "status": 200,
+          "bytes": 5167629,
+          "cache": null
+        }
+      ]
+    }
+  ]
+}

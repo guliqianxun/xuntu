@@ -1,0 +1,56 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: '0.9.21'
+          python-version: '3.12'
+      - run: uv sync --frozen --group dev
+      - run: uv run --frozen ruff check .
+      - run: uv run --frozen mypy
+      - run: uv run --frozen pytest -q
+        env:
+          PYTHONWARNDEFAULTENCODING: '1'
+      - run: npm ci
+        working-directory: apps/web
+      - run: npm run check
+        working-directory: apps/web
+      - run: node --test tests/*.mjs
+        working-directory: apps/desktop
+      - run: uv run --frozen python tests/container_smoke.py
+
+  # The primary deliverable is a Windows installer; run the backend suite on its code page.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: '0.9.21'
+          python-version: '3.12'
+      - run: uv sync --frozen --group dev
+      - run: uv run --frozen pytest -q

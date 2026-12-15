@@ -1,0 +1,69 @@
+.pdf-text-search {
+  position: relative;
+  flex-shrink: 0;
+}
+.pdf-text-search-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  width: min(450px, calc(100vw - 24px));
+  max-height: min(420px, 70dvh);
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-elevated);
+  color: var(--ink);
+  box-shadow: var(--shadow-popover);
+  font-size: 12px;
+}
+.pdf-text-search-panel p {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.pdf-text-search-controls {
+  display: flex;
+  align-items: end;
+  gap: 5px;
+}
+.pdf-text-search-controls label {
+  flex: 1;
+  min-width: 0;
+}
+.pdf-text-search-controls input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--ink);
+}
+.pdf-text-search-match {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+}
+.pdf-text-search-match mark {
+  background: var(--search-mark-bg);
+  color: var(--search-mark-ink);
+  border-radius: 2px;
+  padding: 0 2px;
+}
+
+/* Wrapped toolbar buttons can sit at the left edge. Anchor the panel to the
+   whole toolbar on narrow screens so its input and close button stay visible. */
+@media (max-width: 900px) {
+  .paper-reader-toolbar {
+    position: relative;
+  }
+  .pdf-text-search {
+    position: static;
+  }
+  .pdf-text-search-panel {
+    right: 12px;
+    width: min(450px, calc(100% - 24px));
+  }
+}

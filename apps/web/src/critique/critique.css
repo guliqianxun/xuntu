@@ -1,0 +1,333 @@
+/* 朱批 styles; the vermilion tokens and .zhu-ink live in tokens.css / ui/primitives.css. */
+
+/* PDF: a line under each highlighted text line (PdfPageMarks). */
+.paper-reader-highlights .pdf-zhu {
+  position: absolute;
+}
+
+.paper-reader-highlights .pdf-zhu::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -5px;
+  height: 5px;
+}
+
+.paper-reader-highlights .pdf-zhu.is-wrong::after {
+  background: var(--zhu-wavy) repeat-x left center / auto 100%;
+}
+
+.paper-reader-highlights .pdf-zhu.is-doubtful::after {
+  background: var(--zhu-dotted);
+}
+
+/* The seal: one character of the user's grade, vermilion unless .is-good. */
+.critique-seal {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.45em;
+  height: 1.45em;
+  border: 1.5px solid var(--zhu);
+  border-radius: 3px;
+  color: var(--zhu);
+  font-family: var(--kai);
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1;
+  transform: rotate(-6deg);
+}
+
+/* Side panel. */
+.critique-panel {
+  display: grid;
+  gap: 10px;
+  padding-block: 6px 14px;
+}
+
+.critique-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.critique-panel-head h4 {
+  margin: 0;
+  color: var(--zhu);
+  font-family: var(--kai);
+  font-size: 1.05rem;
+}
+
+.critique-seal.is-good {
+  border-color: var(--accent-solid);
+  color: var(--accent-ink);
+}
+
+.critique-seals {
+  display: flex;
+  gap: 6px;
+}
+
+.critique-seal-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  opacity: 0.32;
+  transition: opacity 120ms;
+}
+
+.critique-seal-button:hover,
+.critique-seal-button:focus-visible {
+  opacity: 0.7;
+}
+
+.critique-seal-button:is([aria-pressed='true'], [aria-checked='true']) {
+  opacity: 1;
+}
+
+.critique-seal-button:is([aria-pressed='true'], [aria-checked='true']) .critique-seal {
+  background: var(--zhu-soft);
+}
+
+.critique-seal-button:is([aria-pressed='true'], [aria-checked='true']) .critique-seal.is-good {
+  background: var(--accent-soft);
+}
+
+/* Handwritten fields: no box, just vermilion ink on the page. (Out-ranks .reading-guide textarea.) */
+.critique-panel .critique-ink {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  border-bottom: 1px dashed transparent;
+  border-radius: 0;
+  background: none;
+  font-weight: 400;
+  color: var(--zhu);
+  font-family: var(--kai);
+  font-size: 1rem;
+  line-height: 1.5;
+  resize: none;
+  field-sizing: content;
+}
+
+.critique-panel .critique-ink::placeholder {
+  color: var(--zhu);
+  opacity: 0.4;
+}
+
+.critique-panel .critique-ink:hover,
+.critique-panel .critique-ink:focus {
+  border-bottom-color: var(--zhu);
+  outline: none;
+}
+
+.critique-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.critique-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.critique-item {
+  display: grid;
+  gap: 2px;
+  padding-block: 8px;
+}
+
+.critique-item + .critique-item {
+  border-top: 1px solid var(--line-subtle);
+}
+
+.critique-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.critique-mark {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--zhu);
+  font-family: var(--kai);
+  font-size: 1.05rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.critique-panel .critique-kind {
+  display: inline-block;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.critique-item-delete {
+  margin-left: auto;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.critique-item:hover .critique-item-delete,
+.critique-item-delete:focus-visible {
+  opacity: 1;
+}
+
+.critique-item-delete:hover {
+  color: var(--zhu);
+}
+
+.critique-item-quote {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  text-align: left;
+  cursor: pointer;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.critique-item-quote:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.critique-item-quote:disabled {
+  cursor: default;
+  text-decoration: line-through;
+}
+
+/* One row: label left, seals right. (.popover-menu-item is a grid and loads later.) */
+.popover-menu-item.critique-menu-seals {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: default;
+}
+
+.popover-menu-item.critique-menu-seals:hover {
+  background: transparent;
+  color: var(--ink);
+}
+
+.critique-menu-seals .critique-seal {
+  font-size: 1.02rem;
+}
+
+.critique-menu-seals > span {
+  flex: 1;
+}
+
+.critique-grades-edit {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.critique-grades-edit:hover,
+.critique-grades-edit:focus-visible {
+  color: var(--ink);
+}
+
+/* 判定等级 dialog: seal, name, kind, delete on one line per grade. */
+.verdict-grade-rows {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.verdict-grade-rows li {
+  display: grid;
+  grid-template-columns: 3.2em minmax(0, 1fr) 6em auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.verdict-grade-rows .verdict-grade-seal {
+  font-family: var(--kai);
+  font-weight: 700;
+  text-align: center;
+}
+
+/* 审读标签 dialog: tag, what to look for, delete. */
+.verdict-grade-rows.review-check-rows li {
+  grid-template-columns: 7em minmax(0, 1fr) auto;
+}
+
+/* 审读: the pass and what the model proposed. Dashed = not the reader's mark yet. */
+.critique-review {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+}
+
+.critique-review-notice,
+.critique-candidate-reason {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.critique-review-notice {
+  color: var(--muted);
+}
+
+.critique-candidate {
+  padding-left: 8px;
+  border-left: 2px dashed var(--zhu);
+}
+
+.critique-candidate-check {
+  color: var(--zhu);
+  font-weight: 600;
+}
+
+.critique-candidate-adopt {
+  margin-left: auto;
+}
+
+.critique-candidate .critique-item-delete {
+  margin-left: 0;
+  opacity: 1;
+}
+
+.paper-reader-highlights .pdf-zhu-candidate {
+  position: absolute;
+  border-left: 2px dashed var(--zhu);
+  margin-left: -6px;
+  pointer-events: none;
+}

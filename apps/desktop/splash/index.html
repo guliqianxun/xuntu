@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'"
+    />
+    <title>寻途 Xuntu · 真理在寻找的路上</title>
+    <style>
+      :root {
+        font-family:
+          Inter,
+          system-ui,
+          -apple-system,
+          'Noto Sans CJK SC',
+          sans-serif;
+        color: #263630;
+        background: #f4f6f3;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        box-sizing: border-box;
+      }
+      .card {
+        max-width: 440px;
+        width: 100%;
+        padding: 28px 30px;
+        border-radius: 14px;
+        background: #ffffff;
+        border: 1px solid #dce4dd;
+        box-shadow: 0 12px 32px rgba(20, 44, 32, 0.08);
+        text-align: center;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 48px;
+        height: 48px;
+        margin-bottom: 14px;
+      }
+      .badge svg {
+        width: 48px;
+        height: 48px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 18px;
+        color: #1e352b;
+      }
+      p {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.6;
+        color: #65786e;
+        overflow-wrap: anywhere;
+      }
+      .spinner {
+        width: 22px;
+        height: 22px;
+        margin: 18px auto 0;
+        border: 2.5px solid #dce8e0;
+        border-top-color: #176d59;
+        border-radius: 50%;
+        animation: spin 0.75s linear infinite;
+      }
+      .is-error .spinner {
+        display: none;
+      }
+      .is-error p {
+        margin-top: 10px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: #fff1ef;
+        color: #9e3528;
+        text-align: left;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card" id="card">
+      <div class="badge" aria-hidden="true">
+        <svg viewBox="0 0 32 32" fill="none">
+          <rect x="2" y="2" width="28" height="28" rx="8" fill="#176d59" />
+          <circle cx="9.2" cy="23.2" r="2" fill="#ffffff" fill-opacity="0.9" />
+          <path
+            d="M9.2 23.2 C 9.2 17.5, 18.8 18.8, 17.8 13.8 C 17.2 10.8, 13.8 10.5, 19.6 8.4"
+            stroke="#ffffff"
+            stroke-width="2.35"
+            stroke-linecap="round"
+          />
+          <path
+            d="M22.2 4.8 L23.35 7.45 L26 8.6 L23.35 9.75 L22.2 12.4 L21.05 9.75 L18.4 8.6 L21.05 7.45 Z"
+            fill="#ffd97d"
+          />
+        </svg>
+      </div>
+      <h1 id="title">寻途 Xuntu · 真理在寻找的路上</h1>
+      <p id="status">正在启动本机研读服务与本地数据库…</p>
+      <div class="spinner" aria-hidden="true"></div>
+    </div>
+    <script src="./splash.js"></script>
+  </body>
+</html>

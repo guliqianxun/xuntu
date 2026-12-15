@@ -1,0 +1,939 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>选区 译·查·留 交互原型</title>
+<style>
+/* 一次性交互原型：阅读器里选中文字后的「译 / 查 / 留」。
+   样式抄自 apps/web/src 的 tokens.css、paper-reader.css、annotation-sidebar-list.css，
+   类名保持一致，方便对照真实实现。数据全部写死在本文件里，不联网、不调模型。 */
+.proto { max-width: 1180px; margin: 0 auto; }
+.proto *, .proto *::before, .proto *::after { box-sizing: border-box; }
+.proto [hidden] { display: none !important; }
+
+/* —— 原型开关：不属于产品界面 —— */
+.lab { margin: 0 0 10px; font-size: 11.5px; line-height: 1.5; color: var(--muted-foreground, #6c7d74); }
+.lab > summary { width: fit-content; cursor: pointer; user-select: none; }
+.lab-grid { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 6px; }
+.seg { display: inline-flex; align-items: center; }
+.seg-name { margin-right: 6px; }
+.seg label { position: relative; margin-left: -1px; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label > span { display: block; padding: 2px 9px; border: 1px solid var(--border, #dce4dd); cursor: pointer; white-space: nowrap; }
+.seg label:first-of-type > span { border-radius: 6px 0 0 6px; }
+.seg label:last-of-type > span { border-radius: 0 6px 6px 0; }
+.seg input:checked + span { background: var(--secondary, #edf3ee); color: var(--foreground, #1f3029); font-weight: 600; }
+.seg input:focus-visible + span { position: relative; outline: 2px solid var(--ring, #6fb397); outline-offset: 1px; }
+.seg[inert] { opacity: 0.4; }
+.lab-reset { font: inherit; color: inherit; background: none; border: 1px solid var(--border, #dce4dd); border-radius: 6px; padding: 2px 9px; cursor: pointer; }
+
+/* —— 仿真应用窗口：寻途「纸墨浅色」主题的令牌（节选） —— */
+.xt {
+  --font-sans: Inter, system-ui, -apple-system, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif;
+  --bg-app: #f4f6f3; --surface: #ffffff; --surface-subtle: #f7faf8; --surface-muted: #edf3ee;
+  --surface-elevated: #ffffff; --surface-translucent: rgba(255, 255, 255, 0.94); --surface-hover: #f0f6f2;
+  --bg-canvas: #e4e8e0;
+  --ink: #1f3029; --ink-secondary: #495e54; --ink-muted: #6c7d74; --ink-on-accent: #ffffff;
+  --accent: #176d59; --accent-solid: #176d59; --accent-solid-hover: #125847; --accent-soft: #e6f3ec;
+  --accent-soft-hover: #d7ebe0; --accent-border: #9ac2ae; --accent-ink: #135a48;
+  --focus-ring: #6fb397; --focus-glow: rgba(23, 109, 89, 0.14);
+  --line-subtle: #e7eeea; --line: #dce4dd; --line-strong: #c4d4c8;
+  --quote-bg: #f9f3e3; --quote-border: #c5a455; --quote-ink: #5c4921;
+  --brand-spark: #e59a28; --machine-selection-bg: rgba(23, 109, 89, 0.24);
+  --radius-xs: 5px; --radius-sm: 7px;
+  --shadow-xs: 0 1px 3px rgba(18, 42, 31, 0.06); --shadow-sm: 0 3px 10px rgba(18, 42, 31, 0.07);
+  --shadow-popover: 0 12px 32px rgba(16, 38, 28, 0.16), 0 2px 6px rgba(16, 38, 28, 0.08);
+  position: relative; display: flex; flex-direction: column; height: 640px; min-height: 420px;
+  overflow: hidden; resize: vertical;
+  border: 1px solid var(--line); border-radius: var(--radius, 10px);
+  background: var(--bg-app); color: var(--ink); font-family: var(--font-sans); font-size: 13px; line-height: 1.5;
+}
+.xt button { font: inherit; cursor: pointer; }
+.xt button:disabled { cursor: default; opacity: 0.55; }
+.xt a { color: var(--accent); }
+.xt :focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+
+.reader-head { flex: none; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 14px 0 12px; background: var(--surface); border-bottom: 1px solid var(--line-subtle); }
+.back-button { flex: none; height: 28px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--ink-secondary); font-size: 12.5px; font-weight: 500; }
+.reader-title { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 8px; }
+.reader-title h1 { margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reader-title small { flex: none; color: var(--ink-muted); font-size: 11.5px; }
+
+.workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 34%); }
+.pane-page { overflow: auto; padding: 14px 12px 24px; background: var(--bg-canvas); }
+/* 底部留白用伪元素而不是 padding：sticky 以内容框为准，有 padding 的话「留」下面会漏出一截滚动内容 */
+.pane-notes { overflow: auto; padding: 10px 10px 0; background: var(--surface-subtle); border-left: 1px solid var(--line); font-size: 12.5px; }
+.pane-notes::after { content: ''; display: block; height: 16px; }
+
+/* PDF 页面：纸是白的，不跟主题走 */
+.sheet { position: relative; max-width: 640px; margin: 0 auto; padding: 24px clamp(16px, 5%, 30px) 230px; background: #fff; color: #1b1b1b; box-shadow: var(--shadow-sm); font: 14px/1.62 Georgia, 'Times New Roman', 'Noto Serif SC', serif; }
+.sheet ::selection { background: var(--machine-selection-bg); }
+.sheet .title { margin: 0 0 6px; font-size: 18px; line-height: 1.3; }
+.sheet .authors { margin: 0 0 4px; font-size: 11.5px; color: #555; }
+.sheet .excerpt-note { margin: 0 0 4px; font: 11px/1.5 var(--font-sans); color: #777; user-select: none; }
+.sheet h2 { margin: 16px 0 4px; font-size: 13.5px; }
+.sheet p { margin: 0 0 6px; }
+.sheet .cap { font-size: 12.5px; color: #333; }
+.sheet .gap { color: #999; user-select: none; }
+mark.hl { background: color-mix(in srgb, var(--mark-color) 45%, transparent); color: inherit; border-radius: 2px; cursor: pointer; }
+.flash { animation: xt-flash 1.2s ease-out; }
+@keyframes xt-flash { from { box-shadow: 0 0 0 3px rgba(23, 109, 89, 0.55); } to { box-shadow: 0 0 0 3px rgba(23, 109, 89, 0); } }
+
+/* 选区浮条（paper-reader.css） */
+.paper-reader-selection { position: absolute; z-index: 3; transform: translateX(-50%); display: flex; flex-direction: column; align-items: stretch; gap: 5px; width: max-content; max-width: min(460px, calc(100% - 12px)); padding: 6px 8px; font: 12px/1.5 var(--font-sans); color: var(--ink); background: var(--surface-translucent); backdrop-filter: blur(8px); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--shadow-popover); user-select: none; }
+.selection-pill-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.selection-pill-divider { width: 1px; height: 18px; margin: 0 3px; background: var(--line); flex: none; }
+.selection-pill-btn { display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 9px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font-size: 12px; font-weight: 500; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease; }
+.selection-pill-btn:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-ink); }
+.selection-pill-btn.is-accent { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-ink); }
+.selection-pill-btn.is-accent:hover:not(:disabled) { background: var(--accent-soft-hover); border-color: var(--accent); }
+.selection-pill-close { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: 15px; line-height: 1; }
+.selection-pill-close:hover { background: var(--surface-muted); color: var(--ink); }
+.highlight-colors { display: flex; align-items: center; gap: 6px; padding: 0 2px; }
+.highlight-colors button { width: 20px; height: 20px; padding: 0; border: 1.5px solid rgba(0, 0, 0, 0.16); border-radius: 50%; box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.45); transition: transform 120ms ease, box-shadow 120ms ease; }
+.highlight-colors button:hover:not(:disabled) { transform: scale(1.16); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24); }
+.pill-more { position: fixed; inset: auto; margin: 0; width: 136px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-elevated); color: var(--ink); box-shadow: var(--shadow-popover); font: 12.5px/1.5 var(--font-sans); }
+.pill-more button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; text-align: left; }
+.pill-more button:hover { background: var(--accent-soft); color: var(--accent-ink); }
+
+/* 新增：译 / 查 的结果 */
+.gloss-result { min-width: 250px; max-height: 300px; overflow: auto; padding: 6px 4px 2px; border-top: 1px solid var(--line); }
+.gloss { font-size: 12.5px; line-height: 1.55; color: var(--ink); }
+.gloss-top { display: flex; align-items: center; justify-content: space-between; min-height: 20px; }
+.gloss-kind { font-size: 11px; color: var(--ink-muted); }
+.gloss p { margin: 0 0 4px; }
+.gloss-head b { margin-right: 8px; font-size: 13.5px; }
+.gloss-en { color: var(--ink-secondary); font-family: Georgia, 'Times New Roman', serif; }
+.gloss-note { font-size: 11.5px; color: var(--ink-muted); }
+.gloss-section, .gloss-here > summary { margin: 8px 0 3px; font-size: 11px; font-weight: 600; color: var(--ink-muted); }
+.gloss-here > summary { width: fit-content; margin-top: 4px; cursor: pointer; }
+.gloss-quoted { color: var(--ink-secondary); font: 12px/1.5 Georgia, 'Times New Roman', serif; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.gloss-word > summary { display: flex; align-items: baseline; gap: 6px; padding: 3px 0; cursor: pointer; list-style: none; }
+.gloss-word > summary::-webkit-details-marker { display: none; }
+.gloss-word > summary::before { content: '▸'; flex: none; width: 10px; font-size: 10px; color: var(--ink-muted); }
+.gloss-word[open] > summary::before { content: '▾'; }
+.gloss-word > summary b { flex: none; font-weight: 600; }
+.gloss-word > summary .gloss-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gloss-word[open] > summary .gloss-note { white-space: normal; }
+.gloss-word-body { padding: 0 0 6px 16px; }
+.gloss-word-body > .text-button, .gloss > .text-button { padding: 3px 9px; font-size: 11.5px; }
+.gloss-status { display: flex; align-items: center; gap: 7px; padding: 2px 0; font-size: 12px; color: var(--ink-muted); }
+.spin { flex: none; width: 11px; height: 11px; border: 2px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%; animation: xt-spin 0.8s linear infinite; }
+@keyframes xt-spin { to { transform: rotate(360deg); } }
+.gloss-local { margin: 0 0 4px; padding: 0; list-style: none; display: grid; gap: 2px; }
+.gloss-local button { display: block; width: 100%; padding: 1px 0; border: 0; background: none; color: var(--ink-secondary); font-size: 12px; text-align: left; }
+.gloss-local button:hover { color: var(--accent-ink); }
+.gloss-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 10px; margin: 4px 0 6px; }
+.gloss-rows dt { padding-top: 1px; font-size: 11.5px; color: var(--ink-muted); white-space: nowrap; }
+.gloss-rows dd { margin: 0; display: grid; gap: 3px; }
+.gloss-src { margin-left: 5px; padding: 0 5px; border: 0; border-radius: 4px; background: var(--surface-muted); color: var(--ink-secondary); font-size: 10.5px; line-height: 1.6; vertical-align: 1px; white-space: nowrap; }
+.gloss-local .gloss-src { margin: 0 4px 0 0; }
+.gloss-src:hover { background: var(--accent-soft); color: var(--accent-ink); }
+.gloss-quote { margin: 3px 0 1px; padding: 4px 8px; border-left: 2px solid var(--quote-border); border-radius: var(--radius-xs); background: var(--quote-bg); color: var(--quote-ink); font: 12px/1.5 Georgia, 'Times New Roman', serif; }
+.gloss-paste { display: flex; gap: 6px; }
+.gloss-paste input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; }
+.gloss-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.gloss-actions:empty { display: none; }
+/* 侧栏里的卡片会越点越长，「留」贴在侧栏底边，始终够得着 */
+.pane-notes .gloss-actions { position: sticky; bottom: 0; margin: 8px -11px -9px; padding: 7px 11px 9px; border-top: 1px solid var(--line-subtle); border-radius: 0 0 8px 8px; background: var(--surface); }
+.linkish { padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; }
+.button { border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 8px 12px; background: var(--surface); color: var(--ink); }
+.button.primary { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--ink-on-accent); }
+.button.primary:hover:not(:disabled) { background: var(--accent-solid-hover); }
+.button.small { padding: 6px 12px; font-size: 12px; }
+.text-button { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line-strong); border-radius: 6px; padding: 5px 10px; background: var(--surface); color: var(--ink-secondary); font-size: 12px; line-height: 1.35; }
+.text-button:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-ink); }
+
+/* 侧栏「标注」（annotation-sidebar-list.css、reading-guide.css） */
+.notes-title { display: flex; align-items: baseline; justify-content: space-between; margin: 0 2px 8px; font-size: 12.5px; font-weight: 650; }
+.notes-title small { font-weight: 400; font-size: 11.5px; color: var(--ink-muted); }
+.notes-hint { margin: 4px 2px; padding: 0 0 0 16px; font-size: 12px; line-height: 1.7; color: var(--ink-muted); }
+.selection-excerpt { margin: 0 0 12px; padding: 9px 11px; border: 1px solid var(--line); border-left: 3.5px solid var(--brand-spark); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-xs); }
+.paper-highlights-list { display: grid; gap: 8px; }
+.paper-highlights-list article { display: grid; gap: 6px; margin: 0; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-left: 3.5px solid var(--mark-color, #ffd400); border-radius: 8px; }
+.paper-highlights-list article.selected { background: var(--accent-soft); border-color: var(--accent); border-left: 4px solid var(--mark-color, #ffd400); box-shadow: 0 0 0 2px var(--focus-glow); }
+.paper-highlights-list article > button:first-child { display: flex; align-items: flex-start; gap: 9px; width: 100%; padding: 0; border: none; background: none; color: var(--ink); text-align: left; }
+.paper-highlights-list article > button:first-child > span:first-child { flex: none; margin-top: 1px; padding: 1px 6px; border-radius: 4px; background: var(--surface-muted); color: var(--ink-secondary); font-size: 11px; font-weight: 600; line-height: 1.5; }
+.annotation-list-preview { flex: 1; min-width: 0; }
+.annotation-list-preview q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.58; }
+.annotation-comment-preview { display: block; padding: 5px 8px; border-left: 2px solid var(--accent-border); border-radius: var(--radius-xs); background: var(--surface-subtle); color: var(--ink-secondary); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ann-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.ann-actions .text-button { padding: 3px 8px; font-size: 11px; }
+
+.toast { position: absolute; left: 50%; bottom: 14px; z-index: 5; transform: translateX(-50%); max-width: 80%; padding: 6px 12px; border-radius: 999px; background: var(--ink); color: var(--surface); font-size: 12px; box-shadow: var(--shadow-popover); opacity: 0; pointer-events: none; transition: opacity 150ms ease; }
+.toast.on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .spin, .flash { animation: none; } .flash { outline: 2px solid var(--accent); } }
+</style>
+</head>
+<body>
+<div class="proto">
+  <details class="lab" open>
+    <summary>原型开关（不属于产品界面）</summary>
+    <div class="lab-grid" id="lab"></div>
+  </details>
+
+  <div class="xt">
+    <header class="reader-head">
+      <button type="button" class="back-button" disabled>‹ 文献库</button>
+      <div class="reader-title"><h1>Can Coding Agents Build Search Engines?</h1><small>节选</small></div>
+    </header>
+    <div class="workspace">
+      <main class="pane-page" id="pane">
+        <article class="sheet" id="page">
+          <h1 class="title">Can Coding Agents Build Search Engines?</h1>
+          <p class="authors">Jianlyu Chen, Bingyu Yan, Haoran Jin, Niklas Muennighoff, Jianjin Zhang, Nan Wang, Jiahao Wang, Lei Xiong, Siqi Bao, Chaozhuo Li, Qiwei Ye, Defu Lian, Zheng Liu · arXiv:2612.16984 · 10 Dec 2026</p>
+          <p class="excerpt-note">节选：句子逐字摘自 arXiv 页面，“…” 处有省略。</p>
+          <div id="doc"></div>
+          <div class="paper-reader-selection" id="pill" aria-label="当前文字选区" hidden>
+            <div class="selection-pill-row" id="pillRow"></div>
+            <div class="gloss-result" id="pillResult" hidden></div>
+          </div>
+        </article>
+      </main>
+      <aside class="pane-notes" id="notes" aria-label="标注">
+        <div class="notes-title"><span>标注</span><small id="count"></small></div>
+        <div class="selection-excerpt" id="sideResult" hidden></div>
+        <ul class="notes-hint" id="hint">
+          <li>选一整句，点「译」（T）：译文下面列出句里的词，点开就查</li>
+          <li>选一个词（verifier、Harbor），点「译」或「查」（F）</li>
+          <li>卡片底下点「留」（L）：变成紫色高亮，内容进批注</li>
+          <li>留过 Harbor 以后，到别处再选一次 Harbor</li>
+        </ul>
+        <div class="paper-highlights-list" id="list"></div>
+      </aside>
+    </div>
+    <div class="pill-more" id="pillMore" popover>
+      <button type="button" data-inert>收入 L0</button>
+      <button type="button" data-inert>送入梳理</button>
+    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+const $ = (s) => document.querySelector(s);
+const PURPLE = '#a28ae5';
+const HL = [['黄色', '#ffd400'], ['红色', '#ff6666'], ['绿色', '#5fb236'], ['蓝色', '#2ea8e5'], ['紫色', PURPLE]];
+const GAP = 0;
+
+// 原文句子逐字摘自 arXiv 2612.16984；zh 是预先写好的译文，ctx 是「查」时带出去的上下文短语。
+const SENT = {
+  abs1: { en: 'Can coding agents autonomously build effective and efficient search engines in real-world scenarios?', zh: '编码智能体能不能在真实场景里，自主搭出既有效又高效的搜索引擎？' },
+  abs2: { en: "To systematically investigate this question, we introduce Search-Engine Bench, the first benchmark for evaluating coding agents' capabilities in search engine development and optimization.", zh: '为了系统地研究这个问题，我们提出 Search-Engine Bench——第一个评测编码智能体在搜索引擎开发与优化方面能力的基准。' },
+  abs2b: { en: 'Search-Engine Bench comprises 47 realistic tasks', zh: 'Search-Engine Bench 包含 47 个贴近实际的任务' },
+  abs3: { en: 'Each task separates interactive development on public validation data from isolated evaluation on private held-out queries.', zh: '每个任务都把两件事分开：在公开验证数据上的交互式开发，和在私有留出查询上的隔离评测。' },
+  int2: { en: 'The tasks cover heterogeneous data types and both CPU and GPU environments, with development budgets ranging from 1 to 6 hours.', zh: '这些任务覆盖多种异构的数据类型，以及 CPU 和 GPU 两类环境，开发预算从 1 小时到 6 小时不等。' },
+  int1: { en: 'The benchmark is built upon the Harbor framework (Merrill et al., 2026), thereby offering a unified, containerized evaluation toolkit', zh: '这个基准建立在 Harbor 框架（Merrill et al., 2026）之上，从而提供一套统一的、容器化的评测工具包', ctx: 'containerized evaluation toolkit' },
+  figc: { en: 'Overview of Search-Engine Bench.', zh: 'Search-Engine Bench 总览。' },
+  fig2: { en: 'followed by Harbor implementation and verifier validation', zh: '随后是 Harbor 实现和验证器校验', ctx: 'verifier validation' },
+  tc1: { en: 'Each Search-Engine Bench task is built on the Harbor framework (Merrill et al., 2026) as a containerized, outcome-driven engineering problem', zh: '每个 Search-Engine Bench 任务都基于 Harbor 框架（Merrill et al., 2026）构建，是一个容器化的、以结果为导向的工程问题', ctx: 'containerized, outcome-driven' },
+  tc2: { en: 'Specifically, a task package exposes four agent-facing components:', zh: '具体来说，一个任务包向智能体开放四个部分：' },
+  tc3: { en: 'For each accepted candidate, task authors expand the draft into a structured specification', zh: '对每个通过筛选的候选任务，任务作者会把草稿扩写成结构化的规格说明' },
+  tc4: { en: 'while the Harbor container and private verifier are built to enforce the same constraints.', zh: '同时构建 Harbor 容器和私有验证器，来强制执行同样的约束。', ctx: 'container and private verifier' },
+  tc5: { en: 'All corpora, dependencies, and model weights are pinned to fixed versions for reproducibility', zh: '所有语料、依赖和模型权重都固定在确定的版本上，以保证可复现' },
+  ee1: { en: 'Tasks run in isolated Docker containers orchestrated by Harbor (Merrill et al., 2026), extending shared CPU and GPU base images', zh: '任务跑在由 Harbor 编排的隔离 Docker 容器里（Merrill et al., 2026），这些容器在共享的 CPU 和 GPU 基础镜像上扩展而来', ctx: 'isolated Docker containers' },
+};
+const DOC = [
+  { h: 'Abstract', sec: '摘要', paras: [['abs1', 'abs2', 'abs2b', GAP, 'abs3']] },
+  { h: '1 Introduction', sec: '§1', paras: [[GAP, 'int2', GAP, 'int1', GAP]] },
+  { h: '2 Search-Engine Bench', sec: '图 2', cap: true, paras: [[{ b: 'Figure 2:' }, 'figc', GAP, 'fig2', GAP]] },
+  { h: '2.1 Task Construction', sec: '§2.1', paras: [['tc1', GAP, 'tc2', GAP], [{ b: 'Task Implementation and Packaging.' }, 'tc3', GAP, 'tc4', 'tc5', GAP]] },
+  { h: '3.1 Evaluation Environment', sec: '§3.1', paras: [[{ b: 'Container Runtime.' }, 'ee1', GAP]] },
+];
+
+// 整句译文下面列出的“句里的词”。正式版由翻译那一次模型调用顺带给出，这里是手写的。
+const TERMS = {
+  abs1: ['coding agents', 'autonomously', 'search engines'],
+  abs2: ['Search-Engine Bench', 'benchmark', 'coding agents'],
+  abs2b: ['Search-Engine Bench', 'realistic'],
+  abs3: ['interactive development', 'validation data', 'isolated evaluation', 'held-out queries'],
+  int2: ['heterogeneous', 'development budgets'],
+  int1: ['Harbor', 'built upon', 'containerized', 'evaluation toolkit'],
+  figc: ['Search-Engine Bench'],
+  fig2: ['Harbor', 'implementation', 'verifier validation'],
+  tc1: ['Search-Engine Bench', 'Harbor', 'containerized', 'outcome-driven'],
+  tc2: ['task package', 'exposes', 'agent-facing'],
+  tc3: ['accepted candidate', 'draft', 'structured specification'],
+  tc4: ['Harbor', 'verifier', 'enforce', 'constraints'],
+  tc5: ['corpora', 'dependencies', 'model weights', 'pinned', 'reproducibility'],
+  ee1: ['Harbor', 'Docker', 'orchestrated', 'base images'],
+};
+const NAME = '专有名词，不译';
+// 预置的语境词义（键已归一化：小写、非字母数字变空格）
+const GLOSS = {
+  'coding agents': '编码智能体（能自己写代码、跑命令的 AI 程序）', 'coding agent': '编码智能体（能自己写代码、跑命令的 AI 程序）',
+  'autonomously': '自主地（不用人一步步指挥）', 'search engines': '搜索引擎', 'search engine': '搜索引擎',
+  'benchmark': '基准（一套统一的评测任务和打分办法）', 'realistic': '贴近实际的',
+  'interactive development': '交互式开发（边试边改）', 'validation data': '验证数据（开发时看得到、用来调的数据）',
+  'isolated evaluation': '隔离评测（在和开发隔开的环境里打分）', 'held out': '留出的（开发时看不到，只用来做最终评测）',
+  'held out queries': '留出查询（开发阶段看不到的测试查询）', 'heterogeneous': '异构的（种类不一样的）',
+  'development budgets': '开发预算（这里指给智能体的时间上限）', 'budgets': '预算（这里指时间上限）',
+  'built upon': '建立在……之上', 'built on': '建立在……之上', 'framework': '框架', 'unified': '统一的',
+  'containerized': '容器化的（装进容器里跑，环境一致、互相隔离）', 'evaluation toolkit': '评测工具包', 'toolkit': '工具包',
+  'implementation': '实现', 'verifier': '验证器（任务做完后自动判分的程序）',
+  'verifier validation': '验证器校验（检查判分程序本身对不对）', 'validation': '校验',
+  'outcome driven': '以结果为导向的（只看最终结果达不达标）', 'engineering problem': '工程问题',
+  'task package': '任务包', 'exposes': '开放（让对方看得到、用得上）',
+  'agent facing': '面向智能体的（智能体看得到、用得上的）', 'components': '组成部分', 'component': '组成部分',
+  'accepted candidate': '通过筛选的候选任务', 'candidate': '候选（这里指候选任务）', 'draft': '草稿',
+  'specification': '规格说明', 'structured specification': '结构化的规格说明', 'enforce': '强制执行',
+  'constraints': '约束', 'constraint': '约束', 'corpora': '语料库（corpus 的复数）',
+  'dependencies': '依赖（要用到的软件包）', 'model weights': '模型权重', 'pinned': '固定（锁在某个版本上）',
+  'reproducibility': '可复现性', 'isolated': '隔离的', 'orchestrated': '编排（统一调度和管理）',
+  'base images': '基础镜像（容器的起点环境）', 'harbor': NAME, 'docker': NAME, 'search engine bench': NAME,
+};
+
+// 「查」的预置结果。q = 官方页面上的原话，sent = 本文里的句子；两者都没有的行不会出现在卡片里。
+const SRC = {
+  readme: ['README', 'https://github.com/harbor-framework/harbor'],
+  docs: ['文档', 'https://docs.harborframework.com/tasks/overview.md'],
+  goharbor: ['goharbor.io', 'https://goharbor.io/'],
+};
+const CARDS = {
+  'harbor': {
+    title: 'Harbor', page: 'github.com/harbor-framework/harbor',
+    pick: { chosen: '评测框架', other: '容器镜像仓库', key: 'goharbor' },
+    keep: ['Terminal-Bench 团队做的框架，用来评测和优化智能体与语言模型', 'https://harborframework.com/'],
+    // 它的文档里定义过的词：查这些词时，只要这句提到了 Harbor 或之前查过 Harbor，答案就从这里出
+    concepts: {
+      'verifier': { zh: 'Harbor 里指任务自带的测试脚本，跑完要给出一个数值分数（reward）', q: 'must produce a numerical reward', src: 'docs' },
+      'task': { zh: 'Harbor 里的一个任务 = 一条指令 + 一个环境 + 一段测试脚本', q: 'A Harbor task is an instruction, environment, and test script.', src: 'docs' },
+    },
+    rows: [
+      ['是什么', [{ zh: 'Terminal-Bench 团队做的框架，用来评测和优化智能体与语言模型', q: 'Harbor is a framework from the creators of Terminal-Bench for evaluating and optimizing agents and language models.', src: 'readme' }]],
+      ['官网', [{ links: [['harborframework.com', 'https://harborframework.com/'], ['文档', 'https://docs.harborframework.com/'], ['代码', 'https://github.com/harbor-framework/harbor']], zh: 'Apache-2.0', save: true }]],
+      ['上游', [
+        { zh: '本地用 Docker 跑', q: 'This will launch the benchmark locally using Docker.', src: 'readme' },
+        { zh: '也能跑在 Daytona、Modal、LangSmith、Blaxel 等云沙箱上', q: 'providers like Daytona, Modal, LangSmith, Blaxel, Novita Sandbox, Tensorlake, Runta, Sail, and Thunder Compute', src: 'readme' },
+        { zh: '接入 Claude Code、OpenHands、Codex CLI 等智能体', q: 'Evaluate arbitrary agents like Claude Code, OpenHands, Codex CLI, and more.', src: 'readme' },
+      ]],
+      ['下游', [
+        { zh: 'Terminal-Bench 2.0 的官方评测框架', q: 'Harbor is the official harness for Terminal-Bench-2.0.', src: 'readme' },
+        { zh: '可直接跑 SWE-Bench、Aider Polyglot', q: 'like SWE-Bench and Aider Polyglot', src: 'readme' },
+        { zh: '产出可用于 RL 优化', q: 'Generate rollouts for RL optimization.', src: 'readme' },
+        { zh: '本文的 Search-Engine Bench 建在它上面', sent: 'tc1' },
+      ]],
+      ['本文', [{ zh: '任务跑在由它编排的隔离 Docker 容器里', sent: 'ee1' }]],
+    ],
+  },
+  'goharbor': {
+    title: 'Harbor', page: 'goharbor.io', sub: '同名的另一个项目。原型只预置了这两行。',
+    pick: { chosen: '容器镜像仓库', other: '评测框架', key: 'harbor' },
+    keep: ['开源的容器镜像仓库（和本文说的 Harbor 同名，不是一回事）', 'https://goharbor.io/'],
+    rows: [
+      ['是什么', [{ zh: '开源的镜像仓库，用策略和基于角色的访问控制来保护制品', q: 'Harbor is an open source registry that secures artifacts with policies and role-based access control', src: 'goharbor' }]],
+      ['官网', [{ links: [['goharbor.io', 'https://goharbor.io/']], zh: 'CNCF 毕业项目', q: 'Harbor, a CNCF Graduated project, delivers compliance, performance, and interoperability', src: 'goharbor' }]],
+    ],
+  },
+  'search engine bench': {
+    title: 'Search-Engine Bench', fromDoc: true, sub: '这是本文自己提出的，答案出自本文，没有向外查。',
+    keep: ['本文提出的基准，评测编码智能体做搜索引擎开发与优化的能力', 'https://github.com/VectorSpaceLab/Search-Engine-Bench'],
+    rows: [
+      ['是什么', [{ zh: '第一个评测编码智能体在搜索引擎开发与优化方面能力的基准', sent: 'abs2' }, { zh: '47 个贴近实际的任务', sent: 'abs2b' }]],
+      ['上游', [{ zh: '建在 Harbor 框架之上', sent: 'int1' }, { zh: '任务跑在 Harbor 编排的 Docker 容器里', sent: 'ee1' }]],
+      ['代码', [{ links: [['github.com/VectorSpaceLab/Search-Engine-Bench', 'https://github.com/VectorSpaceLab/Search-Engine-Bench']], zh: '本文给出的链接' }]],
+    ],
+  },
+};
+const ALIAS = { 'harbor framework': 'harbor', 'the harbor framework': 'harbor' };
+
+const opt = { side: 'one', trPlace: 'pill', lkPlace: 'side', layout: 'menu', speed: 'real', search: 'on', scope: 'normal' };
+// side 已定进产品：做成偏好项，默认合一，分开保留。其余开关只为原型里对比。
+const LAB = [
+  ['side', '侧栏卡片', [['one', '译查合一'], ['two', '分开']]],
+  ['trPlace', '译的结果', [['pill', '浮条下方'], ['side', '侧栏']]],
+  ['lkPlace', '查的结果', [['pill', '浮条下方'], ['side', '侧栏']]],
+  ['layout', '浮条按钮', [['menu', '低频收进 ⋯'], ['flat', '全部平铺']]],
+  ['speed', '响应', [['real', '模拟延迟'], ['fast', '立即']]],
+  ['search', '搜索源', [['on', '已配置'], ['off', '未配置']]],
+  ['scope', '文档', [['normal', '普通'], ['local', '仅限本地']]],
+];
+
+// ---------- 小工具 ----------
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'text') n.textContent = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false && kid !== '') n.append(kid);
+  return n;
+}
+const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+let calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const wait = (ms) => (opt.speed === 'fast' ? Promise.resolve() : new Promise((done) => setTimeout(done, ms)));
+const note = (text, ...more) => el('p', { class: 'gloss-note' }, text, more);
+const status = (text) => el('div', { class: 'gloss-status', role: 'status' }, el('span', { class: 'spin' }), text);
+const link = (label, href) => el('a', { href, target: '_blank', rel: 'noreferrer noopener', text: label });
+const senseOf = (term) => GLOSS[norm(term)] || GLOSS[norm(term).replace(/s$/, '')];
+const cardKeyOf = (term) => ALIAS[norm(term)] || norm(term);
+/** 选的是词（三个词以内、明显短于所在句）还是句。 */
+const isWord = (text, sents) => sents.length === 1 && text.split(' ').length <= 3 && text.length < SENT[sents[0]].en.length * 0.6;
+const seen = new Set();   // 这次打开页面以来查出过卡片的东西
+
+function around(text, term, pad) {
+  const i = text.toLowerCase().indexOf(term.toLowerCase());
+  if (i < 0) return [text];
+  const a = pad == null ? 0 : Math.max(0, i - pad);
+  const b = pad == null ? text.length : Math.min(text.length, i + term.length + pad);
+  return [(a > 0 ? '…' : '') + text.slice(a, i), el('b', { text: text.slice(i, i + term.length) }), text.slice(i + term.length, b) + (b < text.length ? '…' : '')];
+}
+function linkify(text) {
+  return text.split(/(https?:\/\/\S+)/).map((part, i) => (i % 2 ? link(part.replace(/^https?:\/\//, '').replace(/\/$/, ''), part) : part));
+}
+function reveal(box, node, center) {
+  const b = box.getBoundingClientRect(), r = node.getBoundingClientRect(), behavior = calm ? 'auto' : 'smooth';
+  if (center) box.scrollTo({ top: Math.max(0, box.scrollTop + r.top - b.top - (box.clientHeight - r.height) / 2), behavior });
+  else if (r.bottom > b.bottom - 8) box.scrollBy({ top: r.bottom - b.bottom + 12, behavior });
+  else if (r.top < b.top) box.scrollBy({ top: r.top - b.top - 12, behavior });
+}
+function flash(node) {
+  node.classList.remove('flash'); void node.offsetWidth; node.classList.add('flash');
+  setTimeout(() => node.classList.remove('flash'), 1300);
+}
+let toastTimer;
+function toast(msg) {
+  toastEl.textContent = msg; toastEl.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), 2600);
+}
+function copy(text) {
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('已复制'), () => toast('浏览器阻止了剪贴板写入。'));
+}
+const inert = () => toast('这个按钮原型里没接，只为看浮条挤不挤。');
+
+// ---------- 页面 ----------
+const page = $('#page'), pane = $('#pane'), notes = $('#notes'), pill = $('#pill'), row = $('#pillRow');
+const pillResult = $('#pillResult'), sideResult = $('#sideResult'), more = $('#pillMore');
+const list = $('#list'), hint = $('#hint'), count = $('#count'), toastEl = $('#toast');
+const SEC = {}, ORDER = [];
+for (const block of DOC) {
+  $('#doc').append(el('h2', { text: block.h }));
+  for (const para of block.paras) {
+    const p = el('p', { class: block.cap && 'cap' });
+    for (const tok of para) {
+      if (tok === GAP) p.append(el('span', { class: 'gap', text: '… ' }));
+      else if (typeof tok === 'object') p.append(el('b', { text: tok.b }), ' ');
+      else { SEC[tok] = block.sec; ORDER.push(tok); p.append(el('span', { class: 'sent', 'data-s': tok, text: SENT[tok].en }), ' '); }
+    }
+    $('#doc').append(p);
+  }
+}
+const sentEl = (id) => page.querySelector('.sent[data-s="' + id + '"]');
+const occurrences = (term) => ORDER.filter((id) => SENT[id].en.toLowerCase().includes(term.toLowerCase()));
+function jump(id) { const n = sentEl(id); reveal(pane, n, true); flash(n); }
+
+$('#lab').append(
+  ...LAB.map(([key, name, choices]) => el('span', { class: 'seg', role: 'radiogroup', 'aria-label': name, 'data-key': key },
+    el('span', { class: 'seg-name', text: name }),
+    choices.map(([value, label]) => el('label', null,
+      el('input', { type: 'radio', name: key, value, checked: opt[key] === value, onchange: () => { opt[key] = value; syncLab(); if (sel) renderPill(); } }),
+      el('span', { text: label }))))),
+  el('button', { type: 'button', class: 'lab-reset', onclick: reset, text: '清空标注' }),
+);
+// 合一时译、查都进侧栏那张卡，两个“结果位置”开关不起作用
+function syncLab() { for (const key of ['trPlace', 'lkPlace']) $('.seg[data-key="' + key + '"]').toggleAttribute('inert', opt.side === 'one'); }
+syncLab();
+
+// ---------- 选区 ----------
+let sel = null;                    // { range, text, sents }
+const tk = { pill: 0, side: 0 };   // 每个结果位置一张“票”，过期的结果不再显示
+let keepFn = null;                 // 当前结果的「留」，给快捷键 L 用
+
+/** 选区落在句子里的文字片段：取文字、加高亮都用它。 */
+function segments(range) {
+  const sc = range.startContainer, so = range.startOffset, ec = range.endContainer, eo = range.endOffset;
+  const top = range.commonAncestorContainer;
+  const walker = document.createTreeWalker(top.nodeType === 1 ? top : top.parentNode, NodeFilter.SHOW_TEXT);
+  const out = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const sent = n.parentElement.closest('.sent');
+    if (!sent || !range.intersectsNode(n)) continue;
+    const s = n === sc ? so : 0, e = n === ec ? eo : n.data.length;
+    if (e > s) out.push({ node: n, s, e, sent: sent.dataset.s });
+  }
+  return out;
+}
+function refreshSelection() {
+  const s = getSelection();
+  let next = null;
+  if (s && !s.isCollapsed && s.rangeCount && page.contains(s.getRangeAt(0).commonAncestorContainer)) {
+    const range = s.getRangeAt(0), segs = segments(range);
+    let text = '', prev = null;
+    for (const g of segs) { text += (prev && prev !== g.sent ? ' ' : '') + g.node.data.slice(g.s, g.e); prev = g.sent; }
+    text = text.replace(/\s+/g, ' ').trim();
+    if (text) next = { range: range.cloneRange(), text, sents: [...new Set(segs.map((g) => g.sent))] };
+  }
+  if (!next) return hidePill();
+  if (!sel || sel.text !== next.text || sel.sents[0] !== next.sents[0]) clearPillResult();
+  sel = next;
+  renderPill();
+}
+function clearPillResult() {
+  tk.pill++; pillResult.replaceChildren(); pillResult.hidden = true;
+  if (keepFn && keepFn.place === 'pill') keepFn = null;
+}
+function closeMore() { try { more.hidePopover(); } catch { /* 没打开 */ } }
+function hidePill() { sel = null; pill.hidden = true; clearPillResult(); closeMore(); }
+function clearSelection() { getSelection().removeAllRanges(); hidePill(); }
+
+function renderPill() {
+  const local = opt.scope === 'local';
+  const btn = (label, title, fn, extra) => el('button', { type: 'button', class: 'selection-pill-btn', title, onclick: fn, text: label, ...extra });
+  row.replaceChildren(...[
+    el('div', { class: 'highlight-colors' }, HL.map(([label, color], i) => el('button', {
+      type: 'button', 'aria-label': '创建' + label + '高亮', title: '创建' + label + '高亮（' + (i ? i + 1 : 'H / 1') + '）',
+      style: 'background-color:' + color, onclick: () => addMark({ color, kind: 'hl' }),
+    }))),
+    el('span', { class: 'selection-pill-divider', 'aria-hidden': 'true' }),
+    btn('译', local ? '这篇文档仅限本地，不发给模型' : '翻译选中的词或句（T）', actTr, { disabled: local }),
+    btn('查', '查这是什么：本文、本库、官方页面（F）', actLk),
+    btn('批注', '高亮并添加批注（Enter）', inert),
+    btn('复制', '复制选中文字', () => copy(sel.text)),
+    opt.layout === 'flat'
+      ? [btn('收入 L0', '收入 L0 原子收件箱', inert), btn('送入梳理', '送入右侧梳理面板', inert)]
+      : btn('⋯', '更多', null, { 'aria-label': '更多', popovertarget: 'pillMore' }),
+    el('button', { type: 'button', class: 'selection-pill-close', 'aria-label': '取消选区', title: '取消选区（Esc）', onclick: clearSelection, text: '×' }),
+  ].flat());
+  pill.hidden = false;
+  placePill();
+}
+function placePill() {
+  if (!sel) return;
+  const r = sel.range.getBoundingClientRect(), host = page.getBoundingClientRect(), half = pill.offsetWidth / 2;
+  pill.style.top = r.bottom - host.top + 8 + 'px';
+  pill.style.left = Math.max(half + 6, Math.min(host.width - half - 6, (r.left + r.right) / 2 - host.left)) + 'px';
+}
+
+// ---------- 结果 ----------
+function show(place, node) {
+  const host = place === 'pill' ? pillResult : sideResult;
+  host.replaceChildren(node); host.hidden = false;
+  if (place === 'pill') { placePill(); reveal(pane, pill); } else notes.scrollTo({ top: 0 });
+}
+function resultCard({ place, label, body, keep }) {
+  const keepBtn = keep && el('button', { type: 'button', class: place === 'pill' ? 'selection-pill-btn is-accent' : 'button small primary', title: '留成紫色高亮，内容进批注（L）', text: '留' });
+  keepFn = keepBtn ? () => {
+    if (keepBtn.disabled) return;
+    keep(); keepBtn.disabled = true; keepBtn.textContent = '已留'; keepFn = null;
+    if (place === 'pill') clearSelection();
+  } : null;
+  if (keepBtn) { keepFn.place = place; keepBtn.addEventListener('click', keepFn); }
+  const close = () => { tk.side++; sideResult.replaceChildren(); sideResult.hidden = true; keepFn = null; };
+  return el('div', { class: 'gloss' },
+    el('div', { class: 'gloss-top' }, el('span', { class: 'gloss-kind', text: label }),
+      place === 'side' && el('button', { type: 'button', class: 'selection-pill-close', 'aria-label': '关闭', title: '关闭', onclick: close, text: '×' })),
+    body,
+    el('div', { class: 'gloss-actions' }, keepBtn));
+}
+
+async function doTranslate() {
+  if (!sel || opt.scope === 'local') return;
+  const req = { text: sel.text, sents: sel.sents, range: sel.range.cloneRange() }, place = opt.trPlace, t = ++tk[place];
+  keepFn = null;
+  show(place, status('翻译中…'));
+  await wait(900);
+  if (t !== tk[place]) return;
+  const first = SENT[req.sents[0]];
+  const word = isWord(req.text, req.sents);
+  let body, comment;
+  if (word) {
+    const sense = senseOf(req.text);
+    comment = sense ? req.text + '：' + sense : first.zh;
+    body = [
+      el('p', { class: 'gloss-head' }, el('b', { text: req.text }), sense || el('span', { class: 'gloss-note', text: '原型没预置这个词的词义；正式版由模型按语境给出。' })),
+      el('p', { class: 'gloss-en' }, around(first.en, req.text)),
+      el('p', { text: first.zh }),
+    ];
+  } else {
+    comment = req.sents.map((id) => SENT[id].zh).join(' ');
+    const whole = req.sents.map((id) => SENT[id].en).join(' ').length;
+    body = [el('p', { text: comment }), req.text.length < whole * 0.9 && note('原型按所在整句给译文；正式版只译选中的部分。')];
+  }
+  show(place, resultCard({
+    place, label: '译 · 机器翻译', body,
+    keep: () => addMark({ color: PURPLE, kind: 'tr', range: req.range, quote: req.text, comment }),
+  }));
+}
+
+function itemView(it, place) {
+  const quote = it.q && el('blockquote', { class: 'gloss-quote', hidden: true }, '“' + it.q + '” ', link('打开原页', SRC[it.src][1]));
+  return el('div', null,
+    (it.links || []).map(([label, href], i) => [i ? ' · ' : '', link(label, href)]),
+    it.links && it.zh ? ' · ' : '', it.zh,
+    it.save && [' · ', el('button', { type: 'button', class: 'linkish', title: '把官网抓成快照，挂在本文下面', onclick: () => toast('已加入抓取队列，抓完挂在本文下面（原型不真抓）。'), text: '存进库' })],
+    it.sent && el('button', { type: 'button', class: 'gloss-src', title: '跳到原文这一句', onclick: () => jump(it.sent), text: SEC[it.sent] }),
+    quote && el('button', { type: 'button', class: 'gloss-src', title: '看官方页面上的原话', onclick: () => { quote.hidden = !quote.hidden; if (place === 'pill') placePill(); }, text: SRC[it.src][0] }),
+    quote);
+}
+function cardView(card, swap, place) {
+  return el('div', null,
+    card.sub && note(card.sub),
+    card.pick && note('按上下文选了「' + card.pick.chosen + '」，另有同名的「' + card.pick.other + '」 ', el('button', { type: 'button', class: 'linkish', onclick: () => swap(card.pick.key), text: '换' })),
+    el('dl', { class: 'gloss-rows' }, card.rows.map(([name, items]) => [el('dt', { text: name }), el('dd', null, items.map((it) => itemView(it, place)))])));
+}
+function pasteBox(msg) {
+  const submit = (event) => { event.preventDefault(); toast('原型不抓真实网页；正式版会从这个网址接着抓取、核对、出卡片。'); };
+  return el('div', null, note(msg), el('form', { class: 'gloss-paste', onsubmit: submit },
+    el('input', { type: 'url', placeholder: '贴一个网址，从这里接着查', 'aria-label': '网址' }),
+    el('button', { type: 'submit', class: 'text-button', text: '查这个网址' })));
+}
+/** 「本文 N 处」：点一条跳到原文那一句。 */
+function hereBlock(term, place, open) {
+  const occ = occurrences(term);
+  return el('details', { class: 'gloss-here', open, ontoggle: () => { if (place === 'pill') placePill(); } },
+    el('summary', { text: '本文 ' + occ.length + ' 处' }),
+    el('ul', { class: 'gloss-local' }, occ.map((id) => el('li', null, el('button', { type: 'button', title: '跳到这一句', onclick: () => jump(id) }, el('span', { class: 'gloss-src', text: SEC[id] }), around(SENT[id].en, term, 30))))),
+    note('本库其他文档：原型没接馆藏。'));
+}
+const savedFor = (key, except) => marks.find((m) => m !== except && m.terms.some((x) => x.cardKey === key));
+const savedNote = (saved) => saved && note('以前留过（' + SEC[saved.sent] + '） ', el('button', { type: 'button', class: 'linkish', onclick: () => selectMark(saved.id), text: '看批注' }));
+
+/** 这个词在某个已知东西的文档里有没有定义：这句提到了那个东西，或者之前查过它，才算数。 */
+function conceptFor(key, at) {
+  for (const ownerKey of Object.keys(CARDS)) {
+    const owner = CARDS[ownerKey], c = owner.concepts && (owner.concepts[key] || owner.concepts[key.replace(/s$/, '')]);
+    if (c && (seen.has(ownerKey) || SENT[at].en.includes(owner.title))) return { owner, ownerKey, c };
+  }
+  return null;
+}
+
+/** 一个词的「查」：分步把结果填进 ext。分开模式的卡片和合一卡片里的词条共用这一个。 */
+function lookupInto(ext, term, { at, place, live, fromMark }) {
+  let key = (fromMark && fromMark.terms[0] && fromMark.terms[0].cardKey) || cardKeyOf(term);
+  let shown = null;   // 当前显示出来的结果，「留」的时候写进批注
+  const set = (...nodes) => { if (live()) { ext.replaceChildren(...nodes); if (place === 'pill') placePill(); } };
+  const showCard = (next, ...extra) => { key = next; shown = CARDS[key]; seen.add(key); set(cardView(shown, showCard, place), ...extra); };
+  const done = (async () => {
+    const card = CARDS[key], fromDoc = card && card.fromDoc;
+    if (opt.scope === 'local' && !fromDoc) return set(note('这篇文档仅限本地，没有向外查。'));
+    if (card && (fromMark || savedFor(key))) return showCard(key, note('来自上次保存，没有重新抓取。'));
+    if (opt.search === 'off' && !fromDoc) return set(pasteBox('没有配置搜索源。'));
+    const concept = !card && conceptFor(key, at);
+    const ctx = SENT[at].ctx;
+    const query = '检索 “' + term + '”' + (ctx ? ' ＋ 这句的上下文 “' + ctx + '”' : '');
+    const checked = card ? card.rows.flatMap((r) => r[1]).filter((it) => it.q || it.sent).length : 1;
+    const steps = !card ? (concept ? [query, '在 ' + concept.owner.title + ' 的文档里找到了', '核对引文 1 / 1'] : [query])
+      : fromDoc ? ['在本文里找定义', '核对引文 ' + checked + ' / ' + checked]
+      : [query, '读取 ' + card.page, '核对引文 ' + checked + ' / ' + checked];
+    for (const step of steps) {
+      set(status(step));
+      await wait(1100);
+      if (!live()) return;
+    }
+    if (card) return showCard(key);
+    if (!concept) return set(pasteBox('没找到能核对上的官方页面。原型只预置了 Harbor 和 Search-Engine Bench。'));
+    shown = { title: term, keep: [concept.c.zh, SRC[concept.c.src][1]] };
+    set(note('出自 ' + concept.owner.title + ' 的文档。 ', el('button', { type: 'button', class: 'linkish', onclick: () => showCard(concept.ownerKey), text: '看 ' + concept.owner.title })),
+      el('dl', { class: 'gloss-rows' }, el('dt', { text: '是什么' }), el('dd', null, itemView(concept.c, place))));
+  })();
+  return { done, key: () => key, line: () => (shown ? shown.title + '：' + shown.keep[0] + '\n' + shown.keep[1] : '') };
+}
+
+// —— 分开：「查」单独一张卡 ——
+function doLookup(term, fromMark) {
+  term = term || (sel && sel.text);
+  if (!term) return;
+  const place = fromMark ? 'side' : opt.lkPlace, t = ++tk[place];
+  const req = fromMark ? null : { text: sel.text, range: sel.range.cloneRange() };
+  const key = (fromMark && fromMark.terms[0] && fromMark.terms[0].cardKey) || cardKeyOf(term);
+  const ext = el('div');
+  const look = lookupInto(ext, term, { at: fromMark ? fromMark.sent : sel.sents[0], place, live: () => t === tk[place], fromMark });
+  show(place, resultCard({
+    place, label: '查',
+    body: [
+      el('p', { class: 'gloss-head' }, el('b', { text: term })),
+      // 有卡片时「本文 N 处」先收着，卡片才是要看的；没有卡片时它就是全部内容，直接展开
+      hereBlock(term, place, !CARDS[key]),
+      savedNote(savedFor(key, fromMark)),
+      el('div', { class: 'gloss-section', text: CARDS[key] && CARDS[key].fromDoc ? '出自本文' : '外部' }),
+      ext,
+    ],
+    keep: req && (() => addMark({ color: PURPLE, kind: 'lk', range: req.range, quote: req.text, comment: look.line(), terms: [{ term, cardKey: look.key() }] })),
+  }));
+  return look.done;
+}
+
+// —— 合一：译和查进同一张侧栏卡片。译在上，句里的词在下，点开词就地查 ——
+/** 卡片里的一个词：本文 N 处 + 按需的「查」。专名没有“查它是什么”按钮，打开就查。 */
+function makeEntry(term, at, live, fromMark) {
+  const sense = senseOf(term), ext = el('div');
+  const entry = { term, sense, look: null, opened: false };
+  entry.start = () => {
+    stub.hidden = true;
+    if (!entry.look) entry.look = lookupInto(ext, term, { at, place: 'side', live, fromMark });
+    return entry.look.done;
+  };
+  const stub = el('button', { type: 'button', class: 'text-button', hidden: sense === NAME, onclick: () => entry.start(), text: '查它是什么' });
+  entry.nodes = [hereBlock(term, 'side', false), savedNote(savedFor(cardKeyOf(term), fromMark)), stub, ext];
+  entry.line = () => (entry.look && entry.look.line()) || (sense && sense !== NAME ? term + '：' + sense : '');
+  return entry;
+}
+/** want = 'tr' | 'lk'：点的是「译」还是「查」。两者开的是同一张卡，区别只在要不要马上查。 */
+async function openUnified(want, fromMark) {
+  if (!fromMark && (!sel || (want === 'tr' && opt.scope === 'local'))) return;
+  clearPillResult();   // 合一不用浮条下方；从「分开」切过来时可能还留着一条旧结果
+  const t = ++tk.side, live = () => t === tk.side;
+  const src = fromMark ? { text: fromMark.terms[0].term, sents: [fromMark.sent] } : { text: sel.text, sents: sel.sents, range: sel.range.cloneRange() };
+  const first = SENT[src.sents[0]], word = !!fromMark || isWord(src.text, src.sents), local = opt.scope === 'local';
+  const zh = src.sents.map((id) => SENT[id].zh).join(' ');
+  const entries = [], words = el('div');
+  const slot = el('dd', null, local ? note('这篇文档仅限本地，不发给模型。') : status('翻译中…'));
+  if (word) { entries.push(makeEntry(src.text, src.sents[0], live, fromMark)); entries[0].opened = true; }
+  show('side', resultCard({
+    place: 'side', label: '选区',
+    body: word
+      ? [el('p', { class: 'gloss-head' }, el('b', { text: src.text })), el('dl', { class: 'gloss-rows' }, el('dt', { text: '义' }), slot), entries[0].nodes]
+      : [el('p', { class: 'gloss-quoted', text: src.text }), el('dl', { class: 'gloss-rows' }, el('dt', { text: '译' }), slot), words],
+    // 留一次：译文 + 打开过的词，写进同一条批注
+    keep: src.range && (() => {
+      const used = entries.filter((entry) => entry.opened);
+      const lines = [!word && !local && zh, ...used.map((entry) => entry.line())].filter(Boolean);
+      addMark({
+        color: PURPLE, kind: used.some((entry) => entry.look) ? 'lk' : 'tr', range: src.range, quote: src.text,
+        comment: lines.join('\n') || (local ? '' : first.zh),
+        terms: used.filter((entry) => entry.look).map((entry) => ({ term: entry.term, cardKey: entry.look.key() })),
+      });
+    }),
+  }));
+  if (word && (want === 'lk' || fromMark)) entries[0].start();   // 明说要查的，不等翻译
+  if (local) return;
+  if (!fromMark) { await wait(900); if (!live()) return; }
+  if (word) {
+    slot.replaceChildren(
+      el('div', { text: entries[0].sense || '原型没预置这个词的词义；正式版由模型按语境给出。' }),
+      el('div', { class: 'gloss-en' }, around(first.en, src.text)), el('div', { text: first.zh }));
+    if (entries[0].sense === NAME) entries[0].start();           // 专名译不出东西，直接接着查
+    return;
+  }
+  slot.replaceChildren(el('div', { text: zh }));
+  const inText = (term, text) => text.toLowerCase().includes(term.toLowerCase());
+  const rows = [...new Set(src.sents.flatMap((id) => TERMS[id] || []))].filter((term) => inText(term, src.text)).map((term) => {
+    const entry = makeEntry(term, src.sents.find((id) => inText(term, SENT[id].en)), live);
+    entries.push(entry);
+    const box = el('details', { class: 'gloss-word', name: 'gloss-word', ontoggle: () => { if (box.open) box.openEntry(); } },
+      el('summary', null, el('b', { text: term }), el('span', { class: 'gloss-note', text: entry.sense === NAME ? '专名' : entry.sense })),
+      el('div', { class: 'gloss-word-body' }, entry.nodes));
+    box.openEntry = () => { entry.opened = true; if (entry.sense === NAME) entry.start(); };
+    box.isName = entry.sense === NAME;
+    return box;
+  });
+  if (rows.length) words.append(el('div', { class: 'gloss-section', text: '词' }), ...rows);
+  const name = want === 'lk' && rows.find((box) => box.isName);
+  if (name) { name.open = true; name.openEntry(); }              // 对整句点「查」：先打开句里第一个专名
+}
+const actTr = () => (opt.side === 'one' ? openUnified('tr') : doTranslate());
+const actLk = () => (opt.side === 'one' ? openUnified('lk') : doLookup());
+const reopen = (m) => (opt.side === 'one' ? openUnified('lk', m) : doLookup(m.terms[0].term, m));
+
+// ---------- 标注 ----------
+const marks = [];
+let seq = 0, selectedId = null;
+function addMark({ color, kind, range, quote, comment, terms }) {
+  range = range || (sel && sel.range);
+  const segs = range ? segments(range) : [];
+  if (!segs.length) return;
+  const id = 'm' + ++seq;
+  for (const g of segs) {
+    const mid = g.node.splitText(g.s);
+    mid.splitText(g.e - g.s);
+    const mark = el('mark', { class: 'hl', 'data-id': id, style: '--mark-color:' + color });
+    mid.replaceWith(mark); mark.append(mid);
+  }
+  page.normalize();
+  marks.push({ id, color, kind, quote: quote || sel.text, comment: comment || '', terms: terms || [], sent: segs[0].sent });
+  renderList();
+  if (kind === 'hl') clearSelection();
+  toast(kind === 'hl' ? '已高亮' : '已留成紫色高亮，内容在批注里');
+}
+function removeMark(id) {
+  for (const m of page.querySelectorAll('mark.hl[data-id="' + id + '"]')) m.replaceWith(...m.childNodes);
+  page.normalize();
+  marks.splice(marks.findIndex((m) => m.id === id), 1);
+  renderList();
+}
+function selectMark(id, clickedInPage) {
+  selectedId = id; renderList();
+  const mark = page.querySelector('mark.hl[data-id="' + id + '"]'), card = list.querySelector('[data-id="' + id + '"]');
+  if (mark && !clickedInPage) { reveal(pane, mark, true); flash(mark); }
+  if (card) reveal(notes, card);
+}
+function renderList() {
+  count.textContent = marks.length ? marks.length + ' 条' : '';
+  hint.hidden = marks.length > 0;
+  list.replaceChildren(...[...marks].sort((a, b) => ORDER.indexOf(a.sent) - ORDER.indexOf(b.sent)).map((m) =>
+    el('article', { style: '--mark-color:' + m.color, 'data-id': m.id, class: m.id === selectedId && 'selected' },
+      el('button', { type: 'button', onclick: () => selectMark(m.id) }, el('span', { text: SEC[m.sent] }), el('span', { class: 'annotation-list-preview' }, el('q', { text: m.quote }))),
+      m.comment && el('span', { class: 'annotation-comment-preview' }, '批注：', linkify(m.comment)),
+      el('div', { class: 'ann-actions' },
+        m.terms.length > 0 && el('button', { type: 'button', class: 'text-button', onclick: () => reopen(m), text: '再查' }),
+        el('button', { type: 'button', class: 'text-button', onclick: () => removeMark(m.id), text: '删除' })))));
+}
+function reset() {
+  for (const m of [...marks]) removeMark(m.id);
+  tk.side++; sideResult.replaceChildren(); sideResult.hidden = true; keepFn = null; selectedId = null; seen.clear();
+  clearSelection();
+}
+
+// ---------- 事件 ----------
+const overlays = [pill, more];
+for (const box of overlays) {
+  // 点浮条时不让选区丢（真实实现同样在 pointerdown 上 preventDefault）
+  for (const type of ['pointerdown', 'mousedown']) box.addEventListener(type, (e) => { if (!e.target.closest('input, a')) e.preventDefault(); });
+}
+more.addEventListener('click', (e) => { if (e.target.closest('[data-inert]')) { closeMore(); inert(); } });
+more.addEventListener('beforetoggle', (e) => {
+  const trigger = row.querySelector('[popovertarget]');
+  if (e.newState !== 'open' || !trigger) return;
+  const b = trigger.getBoundingClientRect();
+  more.style.top = b.bottom + 4 + 'px';
+  more.style.left = Math.max(6, b.right - 136) + 'px';
+});
+document.addEventListener('pointerup', (e) => { if (!overlays.some((box) => box.contains(e.target))) setTimeout(refreshSelection, 0); });
+document.addEventListener('keyup', (e) => { if (e.shiftKey || e.key.startsWith('Arrow')) refreshSelection(); });
+document.addEventListener('selectionchange', () => {
+  if (sel && getSelection().isCollapsed && !pill.contains(document.activeElement)) hidePill();
+});
+page.addEventListener('click', (e) => {
+  const mark = e.target.closest('mark.hl');
+  if (!mark || !getSelection().isCollapsed) return;
+  const m = marks.find((x) => x.id === mark.dataset.id);
+  selectMark(m.id, true);
+  if (m.terms.length) reopen(m);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || (e.target.closest && e.target.closest('input, textarea, select'))) return;
+  const key = e.key.toLowerCase();
+  if (key === 'escape') { if (sel) clearSelection(); return; }
+  if (key === 'l' && keepFn) { e.preventDefault(); return keepFn(); }
+  if (!sel) return;
+  if (key === 't') { e.preventDefault(); if (opt.scope !== 'local') actTr(); }
+  else if (key === 'f') { e.preventDefault(); actLk(); }
+  else if (key === 'h') addMark({ color: HL[0][1], kind: 'hl' });
+  else if (key >= '1' && key <= '5' && key.length === 1) addMark({ color: HL[key - 1][1], kind: 'hl' });
+});
+
+// ---------- 自测：<html data-selftest> 时跑一遍主要流程，结果打到控制台 ----------
+async function selftest() {
+  let passed = 0, total = 0;   // 只打印没过的和最后的合计，免得控制台被截断
+  const out = (ok, name) => { total++; if (ok) passed++; else console.log('FAIL ' + name); };
+  const drain = async () => { for (let i = 0; i < 80; i++) await Promise.resolve(); };
+  const press = (key) => document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  const rows = () => [...sideResult.querySelectorAll('details.gloss-word')];
+  const openRow = (box) => { box.open = true; box.openEntry(); return drain(); };   // 等同于点开这一行，不等 toggle 事件
+  const pick = (id, word) => {
+    const walker = document.createTreeWalker(sentEl(id), NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const i = n.data.indexOf(word);
+      if (i < 0) continue;
+      const range = document.createRange();
+      range.setStart(n, i); range.setEnd(n, i + word.length);
+      getSelection().removeAllRanges(); getSelection().addRange(range);
+      return refreshSelection();
+    }
+  };
+  opt.speed = 'fast'; calm = true;
+
+  // —— 分开（上一版的行为）——
+  opt.side = 'two';
+  out(occurrences('Harbor').length === 5, 'Harbor 在节选里出现 5 处');
+  pick('tc4', 'verifier');
+  out(sel && sel.text === 'verifier' && !pill.hidden, '选词后出现浮条');
+  await doTranslate();
+  out(/验证器/.test(pillResult.textContent) && /强制执行/.test(pillResult.textContent), '分开·词：语境义 + 所在句译文，在浮条下方');
+  keepFn();
+  out(marks.length === 1 && marks[0].kind === 'tr' && page.querySelectorAll('mark.hl').length === 1 && pill.hidden, '分开·留：一条紫色高亮，浮条收起');
+  pick('int2', SENT.int2.en); await doTranslate();
+  out(/异构/.test(pillResult.textContent), '分开·整句译文');
+  pick('int1', 'Harbor'); await doLookup();
+  out(/本文 5 处/.test(sideResult.textContent) && /Terminal-Bench 团队/.test(sideResult.textContent) && /按上下文选了/.test(sideResult.textContent), '分开·查 Harbor：本文 5 处 + 外部卡片');
+  keepFn();
+  out(marks.filter((m) => m.kind === 'lk').length === 1 && /harborframework\.com/.test(list.textContent), '分开·留：批注里带官网网址');
+  pick('ee1', 'Harbor'); await doLookup();
+  out(/以前留过/.test(sideResult.textContent) && /来自上次保存/.test(sideResult.textContent), '分开·第二次遇到 Harbor：直接给出上次保存的结果');
+  pick('abs1', 'search engines'); await doLookup();
+  out(/没找到/.test(sideResult.textContent) && !!sideResult.querySelector('input[type=url]'), '没预置的词：给贴网址的入口');
+  pick('abs2b', 'Search-Engine Bench'); await doLookup();
+  out(/答案出自本文/.test(sideResult.textContent) && /47 个/.test(sideResult.textContent), '本文自己定义的词：答案出自本文');
+  opt.scope = 'local'; pick('tc5', 'corpora'); await doLookup();
+  out(/仅限本地/.test(sideResult.textContent) && row.querySelector('button[disabled]').textContent === '译', '仅限本地：不向外查，「译」停用');
+  opt.scope = 'normal';
+  removeMark(marks[0].id);
+  out(marks.length === 1 && page.querySelectorAll('mark.hl').length === 1, '删除标注后原文恢复');
+  out(sentEl('tc4').textContent === SENT.tc4.en && sentEl('int1').textContent === SENT.int1.en, '加减高亮不改动原文文字');
+  opt.lkPlace = 'pill'; pick('tc1', 'Harbor'); await doLookup();
+  out(/Terminal-Bench 团队/.test(pillResult.textContent), '分开·查的结果也能放在浮条下方');
+  opt.lkPlace = 'side';
+  pick('tc3', 'specification');
+  row.querySelector('[popovertarget]').click();
+  out(more.matches(':popover-open') && parseFloat(more.style.top) > 0, '⋯ 菜单能打开，落在按钮下方');
+  closeMore();
+  press('t'); await drain();
+  out(/规格说明/.test(pillResult.textContent), '按 T 翻译');
+  press('l');
+  out(marks.some((m) => m.quote === 'specification') && pill.hidden, '按 L 留下');
+  pick('tc5', 'pinned'); press('Escape');
+  out(!sel && pill.hidden, '按 Esc 取消选区');
+  for (const layout of ['flat', 'menu']) {
+    opt.layout = layout; pick('tc5', 'pinned');
+    console.log('INFO 浮条按钮「' + layout + '」：纸宽 ' + Math.round(page.offsetWidth) + 'px，浮条宽 ' + Math.round(pill.offsetWidth) + 'px，按钮行高 ' + Math.round(row.offsetHeight) + 'px');
+  }
+
+  // —— 合一 ——
+  reset(); opt.side = 'one';
+  pick('int1', SENT.int1.en); await openUnified('tr');
+  out(/建立在 Harbor 框架/.test(sideResult.textContent) && rows().length === 4 && /容器化的（/.test(sideResult.textContent) && !pillResult.textContent, '合一·整句点「译」：译文 + 句里 4 个词，词义直接看得到');
+  await openRow(rows()[0]);
+  out(/Terminal-Bench 团队/.test(rows()[0].textContent), '合一·点开 Harbor：就地查出卡片');
+  await openRow(rows()[2]);
+  out(!rows()[0].open && rows()[2].open, '合一·词条一次只开一个');
+  keepFn();
+  out(marks.length === 1 && /建立在 Harbor 框架/.test(marks[0].comment) && /Harbor：Terminal-Bench/.test(marks[0].comment) && /containerized：容器化的/.test(marks[0].comment) && marks[0].terms.length === 1 && marks[0].terms[0].cardKey === 'harbor', '合一·留：一条批注里有译文和打开过的词');
+  pick('ee1', 'Harbor'); await openUnified('tr'); await drain();
+  out(/专有名词，不译/.test(sideResult.textContent) && /以前留过/.test(sideResult.textContent) && /来自上次保存/.test(sideResult.textContent), '合一·对专名点「译」：直接接着查，并认出以前留过');
+  pick('tc4', 'verifier'); await openUnified('tr'); await drain();
+  const stub = [...sideResult.querySelectorAll('button')].find((b) => b.textContent === '查它是什么');
+  out(/验证器/.test(sideResult.textContent) && !!stub && !stub.hidden && !/数值分数/.test(sideResult.textContent), '合一·对普通词点「译」：给词义，不自动查');
+  stub.click(); await drain();
+  out(stub.hidden && /数值分数/.test(sideResult.textContent) && /出自 Harbor 的文档/.test(sideResult.textContent), '合一·再点「查它是什么」：答案出自 Harbor 的文档');
+  pick('tc4', 'verifier'); press('f'); await drain();
+  out(/数值分数/.test(sideResult.textContent), '合一·对普通词按 F：词义和查一起出');
+  pick('tc1', SENT.tc1.en); await openUnified('lk'); await drain();
+  out(rows().filter((box) => box.open).length === 1 && rows()[0].open && /答案出自本文/.test(rows()[0].textContent), '合一·对整句点「查」：先打开句里第一个专名');
+  opt.scope = 'local'; pick('tc5', 'corpora'); await openUnified('lk'); await drain();
+  out(/仅限本地，不发给模型/.test(sideResult.textContent) && /没有向外查/.test(sideResult.textContent), '合一·仅限本地：不译也不向外查');
+  opt.scope = 'normal'; clearSelection();
+  page.querySelector('mark.hl').click(); await drain();
+  out(/来自上次保存/.test(sideResult.textContent) && !sideResult.querySelector('.button.primary'), '点原文里的紫色高亮：重新打开那张卡，不再出现「留」');
+
+  // —— 两种模式并存：一种模式下留的，换到另一种照样能打开 ——
+  const kind = () => sideResult.querySelector('.gloss-kind').textContent;
+  const clickMark = (m) => { clearSelection(); page.querySelector('mark.hl[data-id="' + m.id + '"]').click(); return drain(); };
+  opt.side = 'two'; await clickMark(marks[0]);
+  out(kind() === '查' && /来自上次保存/.test(sideResult.textContent) && /Terminal-Bench 团队/.test(sideResult.textContent), '合一留的批注，切到分开后点开：出「查」卡片');
+  pick('abs2b', 'Search-Engine Bench'); await doLookup(); keepFn();
+  const split = marks[marks.length - 1];
+  opt.side = 'one'; await clickMark(split);
+  out(kind() === '选区' && /专有名词，不译/.test(sideResult.textContent) && /来自上次保存/.test(sideResult.textContent) && /47 个/.test(sideResult.textContent), '分开留的批注，切到合一后点开：出合一卡片');
+  opt.side = 'two'; pick('tc4', 'verifier'); await doTranslate();
+  const stale = !pillResult.hidden;
+  opt.side = 'one'; await openUnified('tr'); await drain();
+  out(stale && pillResult.hidden && !pillResult.textContent && /验证器/.test(sideResult.textContent), '分开时浮条下的结果，切到合一再点「译」：浮条下清掉，结果进侧栏');
+
+  console.log('SELFTEST ' + passed + ' / ' + total + ' 通过');
+  // 截图用：data-selftest="pill" 停在分开模式的浮条卡片上，否则停在合一卡片（整句 + 打开的 Harbor）
+  reset();
+  if (document.documentElement.dataset.selftest === 'pill') { opt.side = 'two'; opt.lkPlace = 'pill'; pick('int1', 'Harbor'); return doLookup(); }
+  if (document.documentElement.dataset.selftest === 'word') { pick('tc4', 'verifier'); await openUnified('lk'); return drain(); }
+  pick('int1', SENT.int1.en); await openUnified('tr'); await openRow(rows()[0]);
+  console.log('INFO 卡片比侧栏长时，「留」的下边距侧栏底边 ' + Math.round(notes.getBoundingClientRect().bottom - sideResult.querySelector('.gloss-actions button').getBoundingClientRect().bottom) + 'px');
+}
+if (document.documentElement.hasAttribute('data-selftest')) selftest().catch((error) => console.log('FAIL selftest threw: ' + error.message));
+})();
+</script>
+</body>
+</html>

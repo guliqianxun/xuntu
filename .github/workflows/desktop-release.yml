@@ -1,0 +1,155 @@
+name: Desktop Release (Win / Linux / macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            artifact_dir: apps/desktop/dist/windows
+          - name: linux-x64
+            os: ubuntu-22.04
+            artifact_dir: apps/desktop/dist/linux
+          - name: macos-arm64
+            os: macos-15
+            artifact_dir: apps/desktop/dist/macos
+          - name: macos-x64
+            os: macos-15-intel
+            artifact_dir: apps/desktop/dist/macos
+
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: '0.9.21'
+          python-version: '3.12'
+      - run: uv sync --frozen --no-dev
+      - run: npm ci
+        working-directory: apps/web
+      - run: npm run build
+        working-directory: apps/web
+      - run: npm ci
+        working-directory: apps/desktop
+      - run: npm test
+        working-directory: apps/desktop
+
+      - name: Build Windows Electron packages
+        if: matrix.name == 'windows-x64'
+        working-directory: apps/desktop
+        shell: pwsh
+        env:
+          XUNTU_SKIP_WEB_BUILD: '1'
+        run: |
+          npm run build:win
+          $files = Get-ChildItem dist/windows -File | Where-Object { $_.Name -like '*.exe' -or $_.Name -like '*.zip' }
+          $lines = foreach ($f in $files) { "$((Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower())  $($f.Name)" }
+          [System.IO.File]::WriteAllLines((Resolve-Path dist/windows).Path + '\SHA256SUMS-windows-x64.txt', $lines)
+
+      - name: Build Linux Electron packages (.deb, .AppImage, portable .tar.gz)
+        if: matrix.name == 'linux-x64'
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          XUNTU_SKIP_WEB_BUILD: '1'
+        run: |
+          set -euo pipefail
+          npm run build:sidecar
+          npm run pack:linux
+          npm run pack:linux:appimage
+          APP_VERSION="$(node -p "require('./package.json').version")"
+          PORTABLE_NAME="xuntu-${APP_VERSION}-linux-x86_64"
+          STAGE="/tmp/${PORTABLE_NAME}"
+          rm -rf "${STAGE}"
+          cp -a dist/linux/linux-unpacked "${STAGE}"
+          cat > "${STAGE}/run-xuntu.sh" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+          EXTRA_ARGS=()
+          if [[ ! -u "${DIR}/chrome-sandbox" ]] || [[ "$(stat -c %u "${DIR}/chrome-sandbox" 2>/dev/null || echo 1)" != "0" ]]; then
+            EXTRA_ARGS+=(--no-sandbox)
+          fi
+          exec "${DIR}/xuntu" "${EXTRA_ARGS[@]}" "$@"
+          EOF
+          chmod +x "${STAGE}/xuntu" "${STAGE}/run-xuntu.sh" "${STAGE}/resources/sidecar/xuntu-sidecar"
+          tar -C /tmp -czf "dist/linux/xuntu_${APP_VERSION}_linux_x86_64.tar.gz" "${PORTABLE_NAME}"
+          (cd dist/linux && sha256sum *.deb *.AppImage *.tar.gz > SHA256SUMS-linux-x64.txt)
+
+      - name: Build macOS Electron packages (.dmg, .zip)
+        if: startsWith(matrix.name, 'macos-')
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          XUNTU_SKIP_WEB_BUILD: '1'
+        run: |
+          set -euo pipefail
+          npm run build:macos
+          (cd dist/macos && shasum -a 256 *.dmg *.zip > "SHA256SUMS-${{ matrix.name }}.txt")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xuntu-desktop-${{ matrix.name }}
+          path: |
+            ${{ matrix.artifact_dir }}/*.exe
+            ${{ matrix.artifact_dir }}/*.zip
+            ${{ matrix.artifact_dir }}/*.deb
+            ${{ matrix.artifact_dir }}/*.AppImage
+            ${{ matrix.artifact_dir }}/*.dmg
+            ${{ matrix.artifact_dir }}/*.tar.gz
+            ${{ matrix.artifact_dir }}/SHA256SUMS-*.txt
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: Assemble unified checksums and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-artifacts
+          cat SHA256SUMS-*.txt | sort -k2 > SHA256SUMS.txt
+          rm -f SHA256SUMS-*.txt
+          ls -lh
+          PRERELEASE_FLAG=""
+          if [[ "${TAG_NAME}" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" --clobber ./*
+          else
+            gh release create "${TAG_NAME}" ./* \
+              --title "xuntu ${TAG_NAME}" \
+              --generate-notes \
+              ${PRERELEASE_FLAG}
+          fi

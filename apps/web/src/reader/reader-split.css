@@ -1,0 +1,95 @@
+.paper-reader-columns.reader-split.notes-open {
+  grid-template-columns: minmax(0, 1fr) 8px minmax(0, var(--reader-sidebar-width, 34%));
+}
+.reader-split-handle {
+  position: relative;
+  z-index: 3;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  background: var(--surface-muted);
+  outline: none;
+}
+.reader-split-handle::before {
+  content: '';
+  position: absolute;
+  inset: 0 3px;
+  background: var(--line-strong);
+  transition: background 0.12s;
+}
+.reader-split-grip {
+  position: absolute;
+  top: 50%;
+  left: 1px;
+  width: 6px;
+  height: 34px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+.reader-split-handle:hover::before,
+.reader-split-handle:focus-visible::before,
+.reader-split.is-resizing .reader-split-handle::before {
+  background: var(--accent);
+}
+.reader-split-handle:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.reader-split-tooltip {
+  display: none;
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 9px;
+  border-radius: var(--radius-xs);
+  color: var(--ink-on-accent);
+  background: var(--accent-solid);
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-sm);
+}
+.reader-split-handle:hover .reader-split-tooltip,
+.reader-split-handle:focus-visible .reader-split-tooltip,
+.reader-split.is-resizing .reader-split-tooltip {
+  display: block;
+}
+.reader-split.is-resizing,
+.reader-split.is-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+.reader-split-notice {
+  position: absolute;
+  bottom: 12px;
+  right: 18px;
+  z-index: 5;
+  padding: 6px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--status-warn-bg);
+  color: var(--status-warn-ink);
+  border: 1px solid var(--status-warn-border);
+  font-size: 11px;
+}
+.reader-split-handle[hidden] {
+  display: none;
+}
+.reader-mobile-backdrop {
+  display: none;
+}
+@media (max-width: 900px) {
+  .paper-reader-columns.reader-split.notes-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .reader-split-handle {
+    display: none;
+  }
+  .reader-mobile-backdrop:not([hidden]) {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 34;
+    background: var(--backdrop);
+  }
+}

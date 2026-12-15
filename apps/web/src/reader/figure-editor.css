@@ -1,0 +1,411 @@
+.fig-editor-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: var(--backdrop);
+  backdrop-filter: blur(3px);
+}
+
+.fig-editor-shell {
+  display: flex;
+  flex-direction: column;
+  width: min(1140px, 96vw);
+  height: min(860px, 92vh);
+  height: min(860px, 92dvh);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface-elevated);
+  color: var(--ink);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+}
+
+.fig-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-subtle);
+  flex: none;
+}
+
+.fig-editor-title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fig-editor-title strong {
+  font-size: 14px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fig-editor-title small {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.fig-editor-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+}
+
+.fig-editor-close {
+  border: 0;
+  background: transparent;
+  font-size: 24px;
+  line-height: 1;
+  color: var(--ink-muted);
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.fig-editor-close:hover {
+  color: var(--ink);
+}
+
+.fig-editor-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  flex: none;
+}
+
+.fig-tool-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.fig-tool-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--line);
+}
+
+.fig-tool-btn {
+  padding: 4px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.fig-tool-btn:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.fig-tool-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.fig-tool-btn.is-primary-cta {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: var(--ink-on-accent);
+  font-weight: 600;
+}
+
+.fig-tool-btn.is-primary-cta:hover:not(:disabled) {
+  background: var(--accent-solid-hover);
+  border-color: var(--accent-solid-hover);
+  color: var(--ink-on-accent);
+}
+
+.fig-tool-btn.is-danger {
+  color: var(--status-danger-ink);
+  border-color: var(--status-danger-border);
+  background: var(--status-danger-bg);
+}
+
+.fig-tool-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fig-color-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 1px var(--line-strong);
+  cursor: pointer;
+}
+
+.fig-color-dot.is-active {
+  box-shadow: 0 0 0 2px var(--accent);
+  transform: scale(1.1);
+}
+
+.fig-stroke-select {
+  padding: 3px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.fig-zoom-label {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  min-width: 38px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.fig-editor-status {
+  padding: 6px 14px;
+  background: var(--status-ok-bg);
+  border-bottom: 1px solid var(--status-ok-border);
+  color: var(--status-ok-ink);
+  font-size: 12px;
+  flex: none;
+}
+
+.fig-editor-status.is-error {
+  background: var(--status-danger-bg);
+  border-bottom-color: var(--status-danger-border);
+  color: var(--status-danger-ink);
+}
+
+.fig-editor-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 20px;
+  background:
+    radial-gradient(var(--bg-canvas-dot) 1px, transparent 1px) 0 0 / 18px 18px,
+    var(--bg-canvas);
+}
+
+.fig-editor-canvas-wrap {
+  position: relative;
+  max-width: 100%;
+  box-shadow: var(--shadow-md);
+  border-radius: 6px;
+  background: #ffffff;
+  line-height: 0;
+}
+
+.fig-editor-canvas-wrap img,
+.fig-editor-base-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  border-radius: 6px;
+}
+
+.fig-editor-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.fig-editor-svg.tool-select {
+  cursor: default;
+}
+
+.fig-editor-svg.tool-badge,
+.fig-editor-svg.tool-text {
+  cursor: cell;
+}
+
+.fig-shape {
+  cursor: pointer;
+}
+
+.fig-shape.is-selected {
+  filter: drop-shadow(0 0 4px var(--accent));
+}
+
+.fig-text-popover {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border: 1px solid var(--accent-border);
+  border-radius: 8px;
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-popover);
+}
+
+.fig-text-popover input {
+  width: 190px;
+  padding: 4px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.fig-crop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: auto;
+  clip-path: inset(-8px);
+}
+
+.fig-crop-frame {
+  position: absolute;
+  border: 2px solid var(--accent-solid);
+  box-shadow: 0 0 0 9999px rgba(13, 28, 20, 0.42);
+  box-sizing: border-box;
+  cursor: move;
+}
+
+.fig-crop-handle {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  background: #ffffff;
+  border: 2px solid var(--accent-solid);
+  border-radius: 2px;
+  box-sizing: border-box;
+}
+.fig-crop-handle.is-nw {
+  left: -6px;
+  top: -6px;
+  cursor: nwse-resize;
+}
+.fig-crop-handle.is-n {
+  left: calc(50% - 6px);
+  top: -6px;
+  cursor: ns-resize;
+}
+.fig-crop-handle.is-ne {
+  right: -6px;
+  top: -6px;
+  cursor: nesw-resize;
+}
+.fig-crop-handle.is-e {
+  right: -6px;
+  top: calc(50% - 6px);
+  cursor: ew-resize;
+}
+.fig-crop-handle.is-se {
+  right: -6px;
+  bottom: -6px;
+  cursor: nwse-resize;
+}
+.fig-crop-handle.is-s {
+  left: calc(50% - 6px);
+  bottom: -6px;
+  cursor: ns-resize;
+}
+.fig-crop-handle.is-sw {
+  left: -6px;
+  bottom: -6px;
+  cursor: nesw-resize;
+}
+.fig-crop-handle.is-w {
+  left: -6px;
+  top: calc(50% - 6px);
+  cursor: ew-resize;
+}
+
+@media (max-width: 640px) {
+  .fig-editor-backdrop {
+    padding: calc(6px + var(--safe-top)) calc(6px + var(--safe-right))
+      calc(6px + var(--safe-bottom)) calc(6px + var(--safe-left));
+  }
+  .fig-editor-shell {
+    width: 100%;
+    height: 100%;
+    border-radius: 10px;
+  }
+  .fig-editor-header {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .fig-editor-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding: 6px 10px;
+  }
+  .fig-editor-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+  .fig-tool-group {
+    flex-wrap: nowrap;
+    flex: none;
+  }
+  .fig-editor-stage {
+    padding: 10px;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .fig-crop-handle {
+    width: 18px;
+    height: 18px;
+  }
+  .fig-crop-handle.is-nw {
+    left: -9px;
+    top: -9px;
+  }
+  .fig-crop-handle.is-n {
+    left: calc(50% - 9px);
+    top: -9px;
+  }
+  .fig-crop-handle.is-ne {
+    right: -9px;
+    top: -9px;
+  }
+  .fig-crop-handle.is-e {
+    right: -9px;
+    top: calc(50% - 9px);
+  }
+  .fig-crop-handle.is-se {
+    right: -9px;
+    bottom: -9px;
+  }
+  .fig-crop-handle.is-s {
+    left: calc(50% - 9px);
+    bottom: -9px;
+  }
+  .fig-crop-handle.is-sw {
+    left: -9px;
+    bottom: -9px;
+  }
+  .fig-crop-handle.is-w {
+    left: -9px;
+    top: calc(50% - 9px);
+  }
+}

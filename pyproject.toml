@@ -1,0 +1,87 @@
+[project]
+name = "xuntu"
+version = "0.2.0b1"
+description = "Local paper reading, evidence tracking and research object organization"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.30,<1",
+    "pypdf>=5,<7",
+    "pypdfium2>=4,<6",
+    "pydantic-ai-slim[google,openai]>=2.77.0",
+    "httpx2>=2.7,<3",
+    "pydantic>=2.12,<3",
+    "starlette>=0.46,<2",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.27,<1",
+    "pytest>=8,<10",
+    "ruff>=0.12,<1",
+    "mypy>=1.15,<2",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# CI sets PYTHONWARNDEFAULTENCODING=1 so locale-dependent text IO in our own code fails on
+# Linux too, instead of only surfacing on a Windows desktop with a non-UTF-8 code page.
+filterwarnings = [
+    "error::EncodingWarning:xuntu",
+    'error::EncodingWarning:(tests\.)?(test_|conftest)',
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = [".agents"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.mypy]
+python_version = "3.12"
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_incomplete_defs = false
+ignore_missing_imports = true
+files = [
+    "src/xuntu/core/limits.py",
+    "src/xuntu/core/paper_types.py",
+    "src/xuntu/core/settings.py",
+    "src/xuntu/core/ai_provider.py",
+    "src/xuntu/core/app_info.py",
+    "src/xuntu/core/credentials.py",
+    "src/xuntu/core/data_lock.py",
+    "src/xuntu/core/errors.py",
+    "src/xuntu/data_migration.py",
+    "src/xuntu/core/ed25519.py",
+    "src/xuntu/core/license.py",
+    "src/xuntu/core/schema_migrations.py",
+    "src/xuntu/core/usage_stats.py",
+    "src/xuntu/desktop_sidecar.py",
+    "src/xuntu/main.py",
+    "src/xuntu/agent",
+    "src/xuntu/knowledge/analytics.py",
+    "src/xuntu/knowledge/canvas_export.py",
+    "src/xuntu/knowledge/multi_paper.py",
+    "src/xuntu/knowledge/selection_assist.py",
+    "src/xuntu/knowledge/selection_lookup.py",
+    "src/xuntu/library/paper_batch.py",
+    "src/xuntu/library/paper_critique.py",
+    "src/xuntu/knowledge/critique_review.py",
+    "src/xuntu/library/rss_adapters.py",
+    "src/xuntu/library/rss_feeds.py",
+    "src/xuntu/library/search_index.py",
+    "src/xuntu/parsing/cloud_parse.py",
+]
+
+[[tool.mypy.overrides]]
+module = "xuntu.core.data_lock"
+disable_error_code = ["attr-defined"]

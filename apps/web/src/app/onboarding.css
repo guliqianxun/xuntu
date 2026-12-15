@@ -1,0 +1,210 @@
+.onboarding-dialog {
+  width: min(720px, calc(100% - 32px));
+}
+.onboarding-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.onboarding-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px 10px;
+}
+.onboarding-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.onboarding-hero-copy {
+  min-width: 0;
+}
+.onboarding-hero-copy strong {
+  display: block;
+  font-size: 15px;
+  color: var(--ink);
+}
+.onboarding-hero-copy p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+.onboarding-stepper {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px 20px 12px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+.onboarding-step-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+.onboarding-step-pill:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.onboarding-step-pill.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.onboarding-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.onboarding-step-pill.is-active .onboarding-step-num {
+  background: var(--accent);
+  color: var(--ink-on-accent);
+}
+.onboarding-step-pill.is-visited .onboarding-step-num {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.onboarding-body {
+  padding: 18px 20px 14px;
+  overflow: auto;
+  display: grid;
+  gap: 14px;
+}
+.onboarding-stage {
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  display: grid;
+  gap: 10px;
+}
+.onboarding-eyebrow {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--accent-ink);
+  letter-spacing: 0.02em;
+}
+.onboarding-title {
+  margin: 0;
+  font-size: 16.5px;
+  line-height: 1.4;
+  color: var(--ink);
+}
+.onboarding-summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+.onboarding-points {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.onboarding-points li {
+  display: grid;
+  gap: 2px;
+  padding-left: 12px;
+  border-left: 2px solid var(--accent-border);
+}
+.onboarding-points strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+.onboarding-points span {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+.onboarding-note {
+  margin: 4px 0 0;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink-muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.onboarding-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+.onboarding-action-btn {
+  border-color: var(--accent-border);
+  background: var(--surface);
+  color: var(--accent-ink);
+}
+.onboarding-action-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+.onboarding-shortcuts {
+  margin: 0;
+}
+.onboarding-shortcut-list {
+  margin: 10px 0 0;
+  display: grid;
+  gap: 6px;
+}
+.onboarding-shortcut-list > div {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 12.5px;
+}
+.onboarding-shortcut-list dt {
+  flex: 0 0 156px;
+}
+.onboarding-shortcut-list kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.onboarding-shortcut-list dd {
+  margin: 0;
+  color: var(--ink-secondary);
+}
+@media (max-width: 640px) {
+  .onboarding-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .onboarding-shortcut-list > div {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .onboarding-shortcut-list dt {
+    flex: none;
+  }
+}

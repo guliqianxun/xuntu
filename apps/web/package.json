@@ -1,0 +1,40 @@
+{
+  "name": "xuntu-web",
+  "private": true,
+  "version": "0.2.0-beta.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "lint": "cd ../.. && eslint --config apps/web/eslint.config.mjs apps/web/src apps/web/vite.config.ts apps/web/tests tests/*.cjs",
+    "format:check": "cd ../.. && prettier --check apps/web/src apps/web/vite.config.ts apps/web/tests \"tests/*.cjs\"",
+    "format": "cd ../.. && prettier --write apps/web/src apps/web/vite.config.ts apps/web/tests \"tests/*.cjs\"",
+    "test": "node tests/test-ui-primitives.mjs && node tests/test-window-hydration.mjs && node tests/test-knowledge-client.mjs && node tests/test-crypto-compat.mjs && node tests/test-clipboard.mjs && node tests/test-onboarding.mjs && node tests/test-app-preferences.mjs && node tests/test-zotero-directory.mjs && node tests/test-library-state.mjs && node tests/test-batch-import.mjs && node tests/test-critique.mjs && node tests/test-reading-guide.mjs && node tests/test-reading-graph.mjs && node tests/test-relation-viewport.mjs && node tests/test-paper-reader.mjs && node tests/test-highlight-editor.mjs && node tests/test-continuous-pdf.mjs && node tests/test-machine-text.mjs && node tests/test-pdf-area.mjs && node tests/test-note-draft-recovery.mjs && node tests/test-pdf-anchor-policy.mjs && node tests/test-multipage-selection.mjs && node tests/test-pdf-positions.mjs && node tests/test-reading-progress.mjs && node tests/test-annotation-list.mjs && node tests/test-pdf-text-search.mjs && node tests/test-annotation-hit-picker.mjs && node tests/test-reader-shortcuts.mjs && node tests/test-selection-gloss.mjs && node tests/test-automatic-text-layer.mjs && node tests/test-paper-parsing.mjs && node tests/test-web-article.mjs && node tests/test-rss-inbox.mjs && node tests/test-mobile-layout.mjs && node tests/test-rich-markdown.mjs && node tests/test-object-canvas.mjs",
+    "check": "npm run lint && npm run format:check && npm run test && npm run build"
+  },
+  "dependencies": {
+    "katex": "^0.19.1",
+    "pdfjs-dist": "5.4.296",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-pdf": "^10.0.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/katex": "^0.16.8",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.5.0",
+    "eslint": "^10.11.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^16.5.0",
+    "prettier": "^3.9.9",
+    "typescript": "~5.8.3",
+    "typescript-eslint": "^8.71.0",
+    "vite": "^6.3.0"
+  },
+  "engines": {
+    "node": "^22.18.0 || >=24.0.0"
+  }
+}

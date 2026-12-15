@@ -1,0 +1,35 @@
+.machine-text-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  overflow: hidden;
+  line-height: 1;
+  text-align: left;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.machine-text-layer > span {
+  position: absolute;
+  display: inline-block;
+  width: max-content;
+  white-space: pre;
+  line-height: 1;
+  font-family: sans-serif;
+  color: transparent;
+  cursor: text;
+  transform-origin: left top;
+}
+.machine-text-layer > span::selection {
+  background: var(--machine-selection-bg);
+  color: transparent;
+}
+.machine-text-notice {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 5px 12px;
+  color: var(--status-warn-ink);
+  background: var(--status-warn-bg);
+  border-bottom: 1px solid var(--status-warn-border);
+  font-size: 12px;
+}
