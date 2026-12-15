@@ -30,16 +30,16 @@ docker compose logs --tail=100 xuntu
 | --- | --- | --- |
 | `XUNTU_NODE_IMAGE` | `node:22-alpine` | 前端构建；需 Node 22.18+（22.x）或 24+ |
 | `XUNTU_PYTHON_IMAGE` | `python:3.12-slim` | 默认运行环境的 Python 基础镜像 |
-| `XUNTU_UV_IMAGE` | `ghcr.io/astral-sh/uv:0.9.21` | 默认提供 `/uv` 二进制的镜像 |
+| `XUNTU_UV_IMAGE` | `ghcr.io/astral-sh/uv:latest` | 默认提供 `/uv` 二进制的镜像 |
 | `XUNTU_RUNTIME_IMAGE` | `python_with_uv` | Dockerfile 内部阶段，组合以上 Python 与 uv |
 
-若已有预装 uv 的 Python 镜像，将 `XUNTU_RUNTIME_IMAGE` 设为该完整镜像引用。镜像需为 Debian 系 Python 3.12+ 环境，提供 `sh`、`useradd` 和 PATH 中可执行的 `uv`，并允许构建阶段以 root 创建用户与安装应用。例如，官方 uv 的固定版本派生镜像：
+若已有预装 uv 的 Python 镜像，将 `XUNTU_RUNTIME_IMAGE` 设为该完整镜像引用。镜像需为 Debian 系 Python 3.12+ 环境，提供 `sh`、`useradd` 和 PATH 中可执行的 `uv`，并允许构建阶段以 root 创建用户与安装应用。例如，官方 uv 的 Python 3.12 派生镜像：
 
 ```dotenv
-XUNTU_RUNTIME_IMAGE=ghcr.io/astral-sh/uv:0.9.21-python3.12-bookworm-slim
+XUNTU_RUNTIME_IMAGE=ghcr.io/astral-sh/uv:python3.12-bookworm-slim
 ```
 
-此时 BuildKit 跳过默认的 `python_with_uv` 与 `uv_source` 阶段，`XUNTU_PYTHON_IMAGE` 和 `XUNTU_UV_IMAGE` 不参与构建。uv 版本由运行镜像决定，应使用固定版本或 digest；未固定的浮动标签会随镜像更新而变化。原有应用依赖、源码和启动命令仍由同一份 Dockerfile 管理。
+此时 BuildKit 跳过默认的 `python_with_uv` 与 `uv_source` 阶段，`XUNTU_PYTHON_IMAGE` 和 `XUNTU_UV_IMAGE` 不参与构建。uv 版本由运行镜像决定；如需强可复现性，可自行指定固定版本号或 digest。原有应用依赖、源码和启动命令仍由同一份 Dockerfile 管理。
 
 公共镜像加速是可选项。例如 [DaoCloud](https://github.com/DaoCloud/public-image-mirror) 支持给完整上游镜像引用增加 `m.daocloud.io/` 前缀。镜像站可能限流或延迟同步，需在部署环境验证实际标签与平台。镜像变量只影响容器镜像，不改变 npm 或 Python 包源。
 

@@ -1,7 +1,7 @@
 # Use BuildKit's bundled frontend to avoid a separate docker/dockerfile pull.
 ARG NODE_IMAGE=node:22-alpine
 ARG PYTHON_IMAGE=python:3.12-slim
-ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.9.21
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:latest
 ARG RUNTIME_IMAGE=python_with_uv
 
 FROM ${UV_IMAGE} AS uv_source
