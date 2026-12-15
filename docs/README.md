@@ -4,6 +4,7 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [user-guide.md](user-guide.md) | 带真实界面截图的端到端使用指南、图表公式框选截录说明与快捷键速查 |
 | [features.md](features.md) | 查看当前已支持与尚未实现的功能清单 |
 | [beta-feedback.md](beta-feedback.md) | 内测上手重点，以及如何预览并导出本机脱敏使用记录报告 |
 | [architecture.md](architecture.md) | 代码模块分层、依赖方向门禁、兼容性契约与工程约定 |
