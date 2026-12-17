@@ -139,6 +139,7 @@ jobs:
           cd release-artifacts
           cat SHA256SUMS-*.txt | tr -d '\r' | sort -k2 > SHA256SUMS.txt
           rm -f SHA256SUMS-*.txt
+          python3 ../scripts/publish_update_feed.py "${TAG_NAME#v}" . --output-dir . --skip-remote-check
           ls -lh
           PRERELEASE_FLAG=""
           if [[ "${TAG_NAME}" == *-* ]]; then

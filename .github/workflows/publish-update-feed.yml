@@ -1,0 +1,50 @@
+name: Generate Update Feed
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to generate latest*.yml for (e.g. v0.2.0-beta.3)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: generate-update-feed-${{ github.event.inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download release installers and generate latest*.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.event.inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${TAG_NAME}" != v* ]]; then
+            echo "Tag must start with v (got: ${TAG_NAME})" >&2
+            exit 1
+          fi
+          rm -rf release-assets feed-out
+          mkdir -p release-assets feed-out
+          gh release download "${TAG_NAME}" \
+            -D release-assets \
+            --pattern '*.exe' \
+            --pattern '*.zip' \
+            --pattern '*.dmg' \
+            --pattern '*.deb' \
+            --pattern '*.AppImage' \
+            --pattern '*.tar.gz'
+          python3 scripts/publish_update_feed.py "${TAG_NAME#v}" release-assets --output-dir feed-out
+          ls -lh feed-out
+          gh release upload "${TAG_NAME}" --clobber feed-out/latest*.yml

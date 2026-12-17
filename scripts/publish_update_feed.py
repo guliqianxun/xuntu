@@ -15,7 +15,6 @@ import base64
 import hashlib
 import json
 import re
-import sys
 import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
@@ -67,20 +66,27 @@ def check_downloads(feed: dict[str, object]) -> None:
         print(f"ok  {url}")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("version")
-    parser.add_argument("folder", type=Path)
-    args = parser.parse_args()
-    feed = build_feed(args.version, args.folder)
-    check_downloads(feed)
-    FEED_DIR.mkdir(parents=True, exist_ok=True)
+def write_feed(feed: dict[str, object], output_dir: Path = FEED_DIR) -> None:
+    output_dir.mkdir(parents=True, exist_ok=True)
     # JSON is valid YAML, so the website can read the same file without a YAML parser.
     text = json.dumps(feed, indent=2) + "\n"
     for name in FEED_NAMES:
-        (FEED_DIR / name).write_text(text, encoding="utf-8")
-    print(f"已写入 {FEED_DIR}，部署官网后生效")
+        (output_dir / name).write_text(text, encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("version")
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--output-dir", type=Path, default=FEED_DIR)
+    parser.add_argument("--skip-remote-check", action="store_true")
+    args = parser.parse_args(argv)
+    feed = build_feed(args.version, args.folder)
+    if not args.skip_remote_check:
+        check_downloads(feed)
+    write_feed(feed, args.output_dir)
+    print(f"已写入 {args.output_dir}，部署官网后生效")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
