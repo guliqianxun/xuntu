@@ -204,7 +204,7 @@ def test_split_metadata_and_files_cross_machine_roundtrip(tmp_path, monkeypatch)
         # A grade the user defined travels with the verdict that carries it.
         own_grades = client_a.put(
             "/api/verdict-grades",
-            json={"grades": [{"seal": "精", "label": "精读", "negative": False}]},
+            json={"grades": [{"seal": "精", "label": "精读", "reference_only": True}]},
         )
         assert own_grades.status_code == 200, own_grades.text
         client_a.put(f"/api/papers/{web_id}/verdict", json={"verdict": own_grades.json()[0]["key"]})
@@ -266,6 +266,18 @@ def test_split_metadata_and_files_cross_machine_roundtrip(tmp_path, monkeypatch)
                 "INSERT INTO agent_messages(id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
                 ("msg-1", "sess-1", "user", "Summarize migrated papers", 101.0),
             )
+            db.execute(
+                "INSERT INTO agent_messages(id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
+                ("msg-2", "sess-1", "assistant", "A checklist [p.1].", 102.0),
+            )
+        kept = client_a.post(f"/api/papers/{pdf_id}/conversations", json={"message_id": "msg-2"})
+        assert kept.status_code == 201, kept.text
+        kept = client_a.post(
+            f"/api/papers/{pdf_id}/conversations/{kept.json()[0]['id']}/links",
+            json={"highlight_id": "hl-1"},
+        )
+        assert kept.status_code == 200, kept.text
+        assert kept.json()[0]["links"][0]["anchored"] is True
 
         # Check status & export split bundles
         status_a = client_a.get("/api/migration/status").json()
@@ -391,11 +403,13 @@ def test_split_metadata_and_files_cross_machine_roundtrip(tmp_path, monkeypatch)
         critique_b = client_b.get(f"/api/papers/{pdf_id}/critique").json()
         assert critique_b["verdict"]["verdict"] == "flawed"
         own_b = client_b.get(f"/api/papers/{web_id}/critique").json()["verdict"]["grade"]
-        assert (own_b["seal"], own_b["label"], own_b["negative"]) == ("精", "精读", False)
-        assert [g["seal"] for g in client_b.get("/api/verdict-grades").json()] == ["佳", "废", "精"]
+        assert (own_b["seal"], own_b["negative"], own_b["reference_only"]) == ("精", False, True)
+        seals_b = [g["seal"] for g in client_b.get("/api/verdict-grades").json()]
+        assert seals_b == ["佳", "器", "废", "精"]
         assert [(p["highlight_id"], p["note"], p["anchored"]) for p in critique_b["problems"]] == [
             ("hl-1", "缺对照组", True)
         ]
+        assert client_b.get(f"/api/papers/{pdf_id}/conversations").json() == kept.json()
         macros_b = client_b.get("/api/latex-macros/effective", params={"paper_id": web_id})
         assert macros_b.json()["macros"] == {
             r"\TV": r"\operatorname{TV}",

@@ -27,3 +27,4 @@ test-results/
 /.codex/
 /Dockerfile.local
 /软件著作权申请资料/
+.wrangler/

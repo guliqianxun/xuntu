@@ -1633,7 +1633,7 @@ wheels = [
 
 [[package]]
 name = "xuntu"
-version = "0.2.0b1"
+version = "0.2.0b3"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },

@@ -1,6 +1,6 @@
-import type { NoteGraphAnchor } from '../knowledge/note-graph';
+import type { FixedAnchor } from './paper-reader-state';
 export function resolveAnchorNavigation(
-  anchor: NoteGraphAnchor | null | undefined,
+  anchor: FixedAnchor | null | undefined,
   annotations: { id: string; type: string; text?: string; position: object }[],
   sourceSha256: string,
 ):

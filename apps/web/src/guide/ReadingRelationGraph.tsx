@@ -668,7 +668,7 @@ export function ReadingRelationGraph({
                           x={(x1 + x2) / 2}
                           y={midY + 4}
                           textAnchor="middle"
-                          fontSize="11"
+                          fontSize="12"
                           fill="var(--accent-ink, #496d57)"
                         >
                           {RELATIONS[item.kind]}
@@ -837,7 +837,7 @@ export function ReadingRelationGraph({
                         onOpen={onOpenSource}
                       />
                     ) : (
-                      <p className="reading-source-missing">待关联原文</p>
+                      <p className="reading-source-missing">尚未关联原文</p>
                     )}
                   </div>
                 </article>

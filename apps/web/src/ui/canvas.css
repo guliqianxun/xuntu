@@ -1,0 +1,140 @@
+/* The canvas itself, whatever lies on it: the view, the world the camera moves, its controls. */
+
+.object-canvas-viewport {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  /* Not `hidden`: focusing a card outside the view would scroll the box away from its camera. */
+  overflow: clip;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(circle, var(--bg-canvas-dot) 1.15px, transparent 1.25px);
+}
+
+.object-canvas-viewport.is-panning {
+  cursor: grabbing;
+}
+
+.object-canvas-viewport:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.object-canvas-world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.object-canvas-edges {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.object-canvas-hud {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  max-width: calc(100% - 20px);
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-translucent);
+  color: var(--ink);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: var(--shadow-sm);
+}
+
+.object-canvas-hud::-webkit-scrollbar {
+  display: none;
+}
+
+.object-canvas-hud.is-inline {
+  right: 8px;
+  bottom: 8px;
+  max-width: calc(100% - 16px);
+  gap: 3px;
+  padding: 3px 5px;
+}
+
+.object-canvas-hud.is-inline .object-canvas-btn {
+  height: 25px;
+  padding: 0 6px;
+  font-size: var(--text-ui);
+}
+
+.object-canvas-hud-divider {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin: 0 2px;
+}
+
+.object-canvas-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 27px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.object-canvas-btn:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  color: var(--accent-ink);
+}
+
+.object-canvas-btn[aria-pressed='true'],
+.object-canvas-btn.is-accent {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.object-canvas-btn.is-primary-cta {
+  border-color: var(--accent-solid);
+  background: var(--accent-solid);
+  color: var(--ink-on-accent);
+  font-weight: 600;
+}
+
+.object-canvas-btn.is-primary-cta:hover:not(:disabled) {
+  border-color: var(--accent-solid-hover);
+  background: var(--accent-solid-hover);
+  color: var(--ink-on-accent);
+}
+
+.object-canvas-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}

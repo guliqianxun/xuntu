@@ -29,7 +29,7 @@
   border-radius: var(--radius-sm) !important;
   background: var(--surface-subtle) !important;
   color: var(--ink-secondary) !important;
-  font-size: 11px !important;
+  font-size: var(--text-ui) !important;
   line-height: 1.2 !important;
   cursor: pointer;
 }
@@ -61,7 +61,7 @@
   border-radius: var(--radius-xs);
   background: transparent;
   color: var(--ink-secondary);
-  font-size: 12px;
+  font-size: var(--text-ui);
   font-weight: 500;
   line-height: 1.3;
   white-space: nowrap;
@@ -73,7 +73,7 @@
 }
 
 .materials-filter-chip span {
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -105,7 +105,7 @@
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink-secondary);
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -136,7 +136,7 @@
   border: 1px solid var(--accent-border);
   background: var(--surface-subtle);
   color: var(--accent-ink);
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   line-height: 1.35;
   white-space: nowrap;
   cursor: pointer;
@@ -160,7 +160,7 @@
   background: var(--status-ok-bg);
   border: 1px solid var(--status-ok-border);
   color: var(--status-ok-ink);
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   line-height: 1.45;
 }
 
@@ -192,7 +192,7 @@
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--text-ui);
 }
 
 .materials-manual-actions {
@@ -203,7 +203,7 @@
 
 .materials-curation-notice {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   color: var(--status-ok-ink);
 }
 
@@ -272,7 +272,7 @@
   padding: 1px 6px;
   border-radius: 4px;
   font-weight: 650;
-  font-size: 11px;
+  font-size: var(--text-aux);
   line-height: 1.4;
   white-space: nowrap;
 }
@@ -293,7 +293,7 @@
 }
 
 .material-location {
-  font-size: 11px;
+  font-size: var(--text-aux);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -311,7 +311,7 @@
 }
 
 .material-verified-tag {
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   color: var(--status-ok-ink);
   background: var(--status-ok-bg);
   border-radius: 4px;
@@ -319,7 +319,7 @@
 }
 
 .material-estimated-tag {
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   color: var(--status-info-ink);
   background: var(--status-info-bg);
   border-radius: 4px;
@@ -327,7 +327,7 @@
 }
 
 .material-warn-tag {
-  font-size: 10px;
+  font-size: var(--text-aux);
   color: var(--status-warn-ink);
   background: var(--status-warn-bg);
   border: 1px solid var(--status-warn-border);
@@ -337,7 +337,7 @@
 }
 
 .material-subtle-tag {
-  font-size: 10px;
+  font-size: var(--text-aux);
   color: var(--ink-muted);
   background: var(--surface-muted);
   border: 1px solid var(--line);
@@ -410,7 +410,7 @@
   border-radius: var(--radius-xs);
   background: transparent;
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--text-ui);
   line-height: 1.3;
   text-align: left;
   white-space: nowrap;
@@ -448,7 +448,7 @@
 
 .material-card-title {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-ui);
   line-height: 1.45;
   color: var(--ink-secondary);
   display: -webkit-box;
@@ -507,7 +507,7 @@
   border-radius: 999px;
   background: var(--backdrop);
   color: #ffffff;
-  font-size: 10px;
+  font-size: var(--text-aux);
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.14s ease;
@@ -523,7 +523,7 @@
   background: var(--surface-subtle);
   border: 1px solid var(--line);
   overflow-x: auto;
-  font-size: 12.5px;
+  font-size: var(--text-body);
   color: var(--ink);
 }
 
@@ -539,7 +539,7 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-aux);
   line-height: 1.45;
   color: var(--ink-secondary);
   overflow-wrap: anywhere;
@@ -549,20 +549,20 @@
 .material-math-quiet-note {
   display: block;
   margin-top: 3px;
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   color: var(--ink-muted);
 }
 
 .material-math-details {
   margin: -2px 9px 7px;
-  font-size: 11px;
+  font-size: var(--text-ui);
   color: var(--ink-muted);
 }
 
 .material-math-details summary {
   cursor: pointer;
   color: var(--ink-muted);
-  font-size: 10.5px;
+  font-size: var(--text-ui);
   user-select: none;
 }
 
@@ -576,7 +576,7 @@
   border-radius: 4px;
   background: var(--surface-subtle);
   color: var(--ink-secondary);
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -592,7 +592,7 @@
 .material-table-preview table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11px;
+  font-size: var(--text-aux);
   line-height: 1.35;
 }
 
@@ -617,7 +617,7 @@
 .material-table-more {
   display: block;
   padding: 2px 6px;
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   color: var(--ink-muted);
 }
 
@@ -629,7 +629,7 @@
   border-radius: 6px;
   background: var(--surface-subtle);
   border: 1px solid var(--line);
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   color: var(--ink-muted);
 }
 
@@ -639,7 +639,7 @@
   border: 0;
   background: transparent;
   color: var(--accent);
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   font-weight: 600;
   cursor: pointer;
 }
@@ -691,7 +691,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: 13.5px;
+  font-size: var(--text-body);
 }
 
 .material-zoom-title strong {
@@ -750,7 +750,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--text-ui);
   font-weight: 600;
   color: var(--ink-secondary);
 }
@@ -788,7 +788,7 @@
 .material-zoom-table-wrap table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 
 .material-zoom-table-wrap th,
@@ -822,7 +822,7 @@
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   cursor: pointer;
 }
 
@@ -846,7 +846,7 @@
   background: var(--surface);
   color: var(--ink);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--text-ui);
   line-height: 1.5;
   resize: vertical;
 }
@@ -859,7 +859,7 @@
 
 .material-formula-feedback {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-ui);
   color: var(--status-ok-ink);
 }
 
@@ -883,7 +883,7 @@
   border-radius: 7px;
   border: 1px solid var(--line);
   background: var(--surface-subtle);
-  font-size: 11px;
+  font-size: var(--text-ui);
 }
 
 .materials-companion-status {
@@ -910,7 +910,7 @@
   border: 1px solid var(--accent-border);
   background: var(--accent-soft);
   color: var(--accent-ink);
-  font-size: 11px;
+  font-size: var(--text-ui);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -923,7 +923,7 @@
 }
 
 .material-shared-pill {
-  font-size: 9.5px;
+  font-size: var(--text-aux);
   font-weight: 650;
   padding: 0 4px;
   border-radius: 3px;
@@ -943,7 +943,7 @@
 }
 
 .material-zoom-pdf-compare summary {
-  font-size: 12px;
+  font-size: var(--text-ui);
   font-weight: 600;
   color: var(--ink-secondary);
   cursor: pointer;

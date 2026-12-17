@@ -1,3 +1,4 @@
+import { DEFAULT_PAPER_LABELS, PAPER_LABELS } from './recommend.ts';
 import type { RssEntry, RssFeed } from './rss-types';
 
 export type TrendingPreset = {
@@ -189,6 +190,7 @@ export function entryBadgeInfo(entry: Pick<RssEntry, 'source_kind' | 'arxiv_id' 
       className: 'is-hf-model',
     };
   }
+  if (kind === 'openalex') return { label: '荐', className: 'is-rss' };
   if (kind === 'hf_papers') return { label: 'HF', className: 'is-hf' };
   if (entry.arxiv_id) return { label: 'ARXIV', className: 'is-arxiv' };
   return { label: 'RSS', className: 'is-rss' };
@@ -199,14 +201,23 @@ function formatCompactCount(val: number): string {
   return String(val);
 }
 
-export function entryMetricPills(entry: Pick<RssEntry, 'feed_title' | 'metrics'>): string[] {
+export function entryMetricPills(
+  entry: Pick<RssEntry, 'feed_title' | 'metrics'>,
+  paperLabels: string[] = DEFAULT_PAPER_LABELS,
+): string[] {
   const m = entry.metrics;
   if (!m) return [];
   const pills: string[] = [];
   const feedTitle = entry.feed_title || '';
-  if (m.period === 'weekly' && !feedTitle.includes('周榜')) pills.push('周榜');
-  else if (m.period === 'daily' && !feedTitle.includes('日榜')) pills.push('日榜');
+  const period = m.period === 'weekly' ? '周榜' : m.period === 'daily' ? '日榜' : '';
+  if (period && !feedTitle.includes(period)) pills.push(period);
 
+  if (m.lane) {
+    for (const item of PAPER_LABELS) {
+      const text = paperLabels.includes(item.id) && item.text(m);
+      if (text) pills.push(text);
+    }
+  }
   if (typeof m.upvotes === 'number') pills.push(`Upvotes ${m.upvotes}`);
   if (typeof m.num_comments === 'number' && m.num_comments > 0) {
     pills.push(`讨论 ${m.num_comments}`);
@@ -249,6 +260,7 @@ export function groupFeedsByCategory(feeds: RssFeed[]): RssFeedGroup[] {
     map.set(key, list);
   }
   const priority = new Map<string, number>([
+    ['按分类推荐', -1],
     ['Hugging Face', 0],
     ['GitHub Trending', 1],
     ['arXiv', 2],
@@ -286,14 +298,17 @@ export function shortFeedSidebarTitle(
   return text || feed.title;
 }
 
+// i18n-ignore: the server writes this prefix into stored summaries.
+const TAKEAWAY_PREFIX = '[要点]';
+
 export function extractEntrySummaryParts(entry: Pick<RssEntry, 'summary' | 'metrics'>): {
   takeaway: string;
   body: string;
 } {
   let takeaway = (entry.metrics?.ai_summary || '').trim();
   let body = (entry.summary || '').trim();
-  if (!takeaway && body.startsWith('[要点]')) {
-    const afterPrefix = body.slice('[要点]'.length).trim();
+  if (!takeaway && body.startsWith(TAKEAWAY_PREFIX)) {
+    const afterPrefix = body.slice(TAKEAWAY_PREFIX.length).trim();
     if (!afterPrefix) {
       body = '';
     } else {

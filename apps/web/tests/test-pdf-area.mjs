@@ -136,7 +136,6 @@ const capture = runInNewContext(code + '\ncaptureSelection;', {
   conflict: false,
   pendingSave: { current: null },
   capturedSelection: { current: null },
-  noteStatus: { busy: false },
   window: { getSelection: () => null },
   visible: annotations,
   annotationsAtPoint,

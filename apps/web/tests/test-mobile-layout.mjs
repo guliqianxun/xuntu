@@ -67,11 +67,21 @@ const paperReaderCss = readWebFile('src/reader/paper-reader.css');
 const parsedDocCss = readWebFile('src/reader/parsed-document-view.css');
 const readingGuideCss = readWebFile('src/guide/reading-guide.css');
 
+// Both readers take the sidebar from one hook, which starts it closed where it would cover the page.
 assert.match(
-  webReaderTsx,
+  readWebFile('src/reader/useReaderSidebar.ts'),
   /window\.innerWidth\s*>\s*900/,
-  'WebArticleReader must default notesOpen to false on <=900px screens',
+  'The reader sidebar must start closed on <=900px screens',
 );
+for (const [name, source] of [
+  ['WebArticleReader', webReaderTsx],
+  ['PaperReader', paperReaderTsx],
+]) {
+  assert.ok(
+    source.includes('useReaderSidebar()'),
+    `${name} must take its sidebar state from useReaderSidebar`,
+  );
+}
 assert.ok(
   webReaderTsx.includes('onTouchEnd={handleTextMouseUp}'),
   'WebArticleReader must capture touch text selections via onTouchEnd',
@@ -104,6 +114,11 @@ assert.match(
   readingGuideCss,
   /@media\s*\(max-width:\s*600px\)[\s\S]*?\.paper-reader-notes\.reading-guide[\s\S]*?width:\s*100%/,
   'ReadingGuide bottom sheet must span full width at <=600px',
+);
+assert.match(
+  readingGuideCss,
+  /\.reading-tabs\s*\{[^}]*grid-auto-columns:\s*minmax\(max-content,\s*1fr\)[^}]*overflow-x:\s*auto[^}]*container-type:\s*inline-size/,
+  'Sidebar tabs must never shrink below their label (min 0 made labels overlap at the 320px sidebar minimum)',
 );
 
 // 4. Companion HTML guide identity, ink page isolation, navigationBlocked cleanup & popover specificity

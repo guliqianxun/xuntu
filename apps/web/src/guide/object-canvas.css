@@ -1,41 +1,6 @@
+@import '../ui/canvas.css';
+
 /* Object Stream & True Infinite 2D Object Canvas (Xuntu UI Craft) */
-
-.reading-synthesis-mode-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface-subtle);
-}
-
-.reading-synthesis-mode-switch button {
-  border: 0;
-  border-radius: 5px;
-  height: 24px;
-  padding: 0 8px;
-  background: transparent;
-  color: var(--ink-muted);
-  font-size: 11.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
-}
-
-.reading-synthesis-mode-switch button:hover {
-  color: var(--ink);
-}
-
-.reading-synthesis-mode-switch button[aria-pressed='true'] {
-  background: var(--surface);
-  color: var(--accent-ink);
-  font-weight: 600;
-  box-shadow: var(--shadow-xs);
-}
 
 .reading-guide-scroll.is-canvas-mode {
   padding: 8px;
@@ -75,7 +40,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   font-weight: 600;
   color: var(--ink-secondary);
 }
@@ -85,25 +50,6 @@
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
-}
-
-.object-stream-open-canvas-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 25px;
-  padding: 0 9px;
-  border: 1px solid var(--accent-border);
-  border-radius: 6px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  font-size: 11.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.object-stream-open-canvas-btn:hover {
-  background: var(--accent-soft-hover);
 }
 
 .object-stream-capture-btn {
@@ -116,7 +62,7 @@
   border-radius: 6px;
   background: var(--surface);
   color: var(--ink-secondary);
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   font-weight: 500;
   cursor: pointer;
 }
@@ -151,7 +97,7 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--text-body);
   line-height: 1.5;
   resize: none;
   transition: min-height 130ms ease;
@@ -161,6 +107,13 @@
 .object-stream-composer:focus-within textarea {
   min-height: 56px;
   resize: vertical;
+}
+
+/* Until it is opened the box is one line high: a long hint ends in an ellipsis, not mid-word. */
+.object-stream-composer:not(.is-expanded) textarea::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .object-stream-composer textarea:focus {
@@ -223,7 +176,7 @@
   border-radius: 999px;
   background: var(--surface);
   color: var(--ink-muted);
-  font-size: 11px;
+  font-size: var(--text-ui);
   cursor: pointer;
 }
 
@@ -234,13 +187,13 @@
   font-weight: 600;
 }
 
+.object-stream-note-kinds,
 .object-stream-color-dots {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
 
-.object-stream-color-dot,
 .canvas-node-color-dot {
   width: 13px;
   height: 13px;
@@ -250,7 +203,6 @@
   cursor: pointer;
 }
 
-.object-stream-color-dot[aria-pressed='true'],
 .canvas-node-color-dot[aria-pressed='true'] {
   outline: 2px solid var(--ink);
   outline-offset: 1px;
@@ -289,7 +241,7 @@
   border-radius: 999px;
   background: var(--surface);
   color: var(--ink-muted);
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   cursor: pointer;
 }
 
@@ -308,7 +260,7 @@
 
 .object-stream-card {
   content-visibility: auto;
-  contain-intrinsic-size: auto 104px;
+  contain-intrinsic-size: auto 112px;
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -361,7 +313,7 @@
   align-items: center;
   padding: 1px 6px;
   border-radius: 4px;
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   font-weight: 600;
   background: var(--surface-subtle);
   color: var(--ink-secondary);
@@ -375,7 +327,7 @@
 }
 
 .object-stream-card-title {
-  font-size: 12.5px;
+  font-size: var(--text-body);
   font-weight: 600;
   color: var(--ink);
   overflow: hidden;
@@ -408,7 +360,7 @@
   border-radius: 6px;
   background: var(--surface-subtle);
   overflow-x: auto;
-  font-size: 12.5px;
+  font-size: var(--text-body);
 }
 
 .object-stream-quote {
@@ -418,13 +370,13 @@
   background: var(--surface-subtle);
   border-radius: 0 4px 4px 0;
   color: var(--ink-secondary);
-  font-size: 11.5px;
+  font-size: var(--text-body);
   line-height: 1.55;
 }
 
 .object-stream-markdown,
 .canvas-node-markdown {
-  font-size: 12px;
+  font-size: var(--text-body);
   line-height: 1.6;
   color: var(--ink);
   overflow-wrap: anywhere;
@@ -446,7 +398,7 @@
   border-left: 2px solid var(--accent-border);
   background: var(--surface-subtle);
   color: var(--ink-secondary);
-  font-size: 11.5px;
+  font-size: var(--text-body);
 }
 
 .object-stream-markdown ul,
@@ -459,7 +411,7 @@
 .canvas-node-markdown table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11px;
+  font-size: var(--text-ui);
   margin-bottom: 6px;
 }
 
@@ -486,7 +438,7 @@
   border-radius: 5px;
   background: var(--surface-subtle);
   color: var(--ink-secondary);
-  font-size: 11px;
+  font-size: var(--text-ui);
   cursor: pointer;
 }
 
@@ -514,7 +466,7 @@
   border-radius: 8px;
   text-align: center;
   color: var(--ink-muted);
-  font-size: 12px;
+  font-size: var(--text-ui);
   line-height: 1.65;
 }
 
@@ -577,54 +529,7 @@
 .object-canvas-shell:not(.is-modal-body) .object-canvas-topbar .object-canvas-btn {
   height: 24px;
   padding: 0 7px;
-  font-size: 11px;
-}
-
-.object-canvas-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 27px;
-  padding: 0 9px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--ink-secondary);
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.object-canvas-btn:hover:not(:disabled) {
-  border-color: var(--accent-border);
-  color: var(--accent-ink);
-}
-
-.object-canvas-btn[aria-pressed='true'],
-.object-canvas-btn.is-accent {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  font-weight: 600;
-}
-
-.object-canvas-btn.is-primary-cta {
-  border-color: var(--accent-solid);
-  background: var(--accent-solid);
-  color: var(--ink-on-accent);
-  font-weight: 600;
-}
-
-.object-canvas-btn.is-primary-cta:hover:not(:disabled) {
-  border-color: var(--accent-solid-hover);
-  background: var(--accent-solid-hover);
-  color: var(--ink-on-accent);
-}
-
-.object-canvas-btn:disabled {
-  opacity: 0.48;
-  cursor: not-allowed;
+  font-size: var(--text-ui);
 }
 
 .object-canvas-stage {
@@ -657,7 +562,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 8px 10px;
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   font-weight: 600;
   color: var(--ink);
   cursor: pointer;
@@ -710,12 +615,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  font-size: 10.5px;
+  font-size: var(--text-aux);
   color: var(--ink-muted);
 }
 
 .object-canvas-tray-item-title {
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   font-weight: 600;
   color: var(--ink);
   display: -webkit-box;
@@ -735,51 +640,8 @@
 
 /* Infinite Viewport & World Layer */
 
-.object-canvas-viewport {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  touch-action: none;
-  user-select: none;
-  cursor: grab;
-  background-color: var(--bg-canvas);
-  background-image: radial-gradient(circle, var(--bg-canvas-dot) 1.15px, transparent 1.25px);
-}
-
-.object-canvas-viewport.is-panning {
-  cursor: grabbing;
-}
-
 .object-canvas-viewport.is-connecting {
   cursor: crosshair;
-}
-
-.object-canvas-viewport:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.object-canvas-world {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 0;
-  height: 0;
-  transform-origin: 0 0;
-  will-change: transform;
-}
-
-.object-canvas-edges {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 1px;
-  height: 1px;
-  overflow: visible;
-  pointer-events: none;
-  z-index: 2;
 }
 
 .object-canvas-edge-hit {
@@ -809,7 +671,7 @@
   border-radius: 999px;
   background: var(--surface);
   color: var(--ink-secondary);
-  font-size: 11px;
+  font-size: var(--text-aux);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -844,7 +706,7 @@
   border-radius: 4px;
   background: var(--surface);
   color: var(--ink);
-  font-size: 11px;
+  font-size: var(--text-ui);
 }
 
 .object-canvas-edge-editor button {
@@ -854,7 +716,7 @@
   border-radius: 4px;
   background: var(--surface-subtle);
   color: var(--ink);
-  font-size: 11px;
+  font-size: var(--text-ui);
   cursor: pointer;
 }
 
@@ -972,7 +834,7 @@
 }
 
 .object-canvas-node-title {
-  font-size: 12px;
+  font-size: var(--text-ui);
   font-weight: 600;
   color: var(--ink);
   overflow: hidden;
@@ -985,7 +847,7 @@
   height: 22px !important;
   margin: 0 !important;
   padding: 0 5px !important;
-  font-size: 12px !important;
+  font-size: var(--text-ui) !important;
   font-weight: 600 !important;
 }
 
@@ -1007,7 +869,7 @@
   border-radius: 4px;
   background: transparent;
   color: var(--ink-muted);
-  font-size: 10.5px;
+  font-size: var(--text-ui);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1067,7 +929,7 @@
   border: 1px solid var(--line);
   background: var(--surface-subtle);
   overflow-x: auto;
-  font-size: 12.5px;
+  font-size: var(--text-ui);
 }
 
 .object-canvas-editor-wrap {
@@ -1086,7 +948,7 @@
   border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--text-body);
 }
 
 .object-canvas-editor-wrap textarea {
@@ -1099,7 +961,7 @@
   border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--text-body);
   line-height: 1.55;
   resize: none;
 }
@@ -1126,7 +988,7 @@
   border-radius: 4px;
   background: transparent;
   color: var(--ink);
-  font-size: 11px;
+  font-size: var(--text-ui);
   text-align: left;
   cursor: pointer;
 }
@@ -1148,7 +1010,7 @@
 
 .object-canvas-placeholder {
   color: var(--ink-faint);
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   font-style: italic;
 }
 
@@ -1228,54 +1090,6 @@
 
 /* Floating Bottom-Right HUD */
 
-.object-canvas-hud {
-  position: absolute;
-  right: 10px;
-  bottom: 10px;
-  max-width: calc(100% - 20px);
-  z-index: 7;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding: 4px 6px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--surface-translucent);
-  color: var(--ink);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  box-shadow: var(--shadow-sm);
-}
-
-.object-canvas-hud::-webkit-scrollbar {
-  display: none;
-}
-
-.object-canvas-hud.is-inline {
-  right: 8px;
-  bottom: 8px;
-  max-width: calc(100% - 16px);
-  gap: 3px;
-  padding: 3px 5px;
-}
-
-.object-canvas-hud.is-inline .object-canvas-btn {
-  height: 25px;
-  padding: 0 6px;
-  font-size: 11px;
-}
-
-.object-canvas-hud-divider {
-  flex: none;
-  width: 1px;
-  height: 16px;
-  background: var(--line);
-  margin: 0 2px;
-}
-
 .object-canvas-empty-hint {
   position: absolute;
   left: 50%;
@@ -1290,7 +1104,7 @@
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   text-align: center;
-  font-size: 12px;
+  font-size: var(--text-ui);
   line-height: 1.6;
   pointer-events: none;
 }
@@ -1348,7 +1162,7 @@
   border-radius: 5px;
   background: transparent;
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--text-ui);
   text-decoration: none;
   text-align: left;
   cursor: pointer;

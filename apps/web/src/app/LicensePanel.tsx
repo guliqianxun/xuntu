@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Badge, NoticeBanner, SectionBlock, SurfaceCard } from '../ui';
 import { api } from './api';
+import { languageTag } from './i18n';
 
 export type LicenseStatusData = {
   status: 'community' | 'active' | 'expired' | 'invalid';
@@ -24,7 +25,7 @@ function formatDate(ts: number | null): string {
   if (!ts || !Number.isFinite(ts)) return '永久有效';
   const date = new Date(ts * 1000);
   if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleDateString('zh-CN', {
+  return date.toLocaleDateString(languageTag(), {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',

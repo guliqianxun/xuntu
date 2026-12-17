@@ -11,7 +11,7 @@
   background: var(--surface-elevated);
   color: var(--ink);
   box-shadow: var(--shadow-popover);
-  font-size: 12px;
+  font-size: var(--text-ui);
 }
 .annotation-hit-picker header,
 .annotation-hit-label {

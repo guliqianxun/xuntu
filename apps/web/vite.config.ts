@@ -1,8 +1,9 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import i18n from './i18n/transform.ts';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [i18n(), react()],
   server: { proxy: { '/api': 'http://127.0.0.1:8010' } },
   build: {
     rollupOptions: {

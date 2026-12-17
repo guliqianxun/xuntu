@@ -20,7 +20,7 @@ from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 from urllib.parse import urljoin, urlsplit
 
 from fastapi import APIRouter
@@ -39,6 +39,8 @@ from xuntu.library.rss_adapters import (
     parse_adapter_payload,
     resolve_adapter_fetch_urls,
 )
+from xuntu.library.scholarly_sources import with_openalex_key
+from xuntu.library.topic_recommend import recommend, search_text, topic_params
 from xuntu.parsing.web_import_worker import absolutize_markdown_urls
 from xuntu.parsing.web_snapshot import (
     SSRFBlockedError,
@@ -236,6 +238,8 @@ def ensure_rss_schema(db: sqlite3.Connection) -> None:
     _ensure_column(db, "rss_feeds", "refresh_interval_minutes", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(db, "rss_feeds", "next_refresh_at", "REAL")
     _ensure_column(db, "rss_feeds", "config_updated_at", "REAL")
+    # Who cites whom among a recommendation source's entries and its collection, as last fetched.
+    _ensure_column(db, "rss_feeds", "map_json", "TEXT")
     _ensure_column(db, "rss_entries", "last_seen_at", "REAL")
     _ensure_column(db, "rss_entries", "curated_at", "REAL")
     _ensure_column(db, "rss_entries", "follow_up_at", "REAL")
@@ -376,6 +380,8 @@ def _enrich_entry(raw: dict[str, Any]) -> dict[str, Any]:
     pdf_url = _collapse_ws(raw.get("pdf_url")) or None
     html_url = _collapse_ws(raw.get("html_url")) or None
     arxiv_id, doi = _extract_arxiv_and_doi(link, uid, pdf_url, html_url, summary)
+    # A source that states the DOI is believed: read out of a link, an old one is cut at its "<".
+    doi = _collapse_ws(raw.get("doi")) or doi
     if arxiv_id:
         html_url = html_url or f"https://arxiv.org/html/{arxiv_id}"
         pdf_url = pdf_url or f"https://arxiv.org/pdf/{arxiv_id}"
@@ -666,6 +672,20 @@ def export_opml_xml(feeds: list[dict[str, Any]]) -> str:
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
 
 
+class FeedFetchError(ValueError):
+    """A source that answered with an HTTP error (`status`), or could not be reached (None)."""
+
+    def __init__(
+        self, message: str, *, status: int | None = None, retry_after: str | None = None
+    ) -> None:
+        super().__init__(message)
+        self.status = status
+        # The same request may work after this many seconds; None: there is no use in asking again.
+        self.retry_after: int | None = None
+        if status is None or status == 429:
+            self.retry_after = int(retry_after) if retry_after and retry_after.isdigit() else 2
+
+
 def fetch_rss_conditional(
     url: str,
     *,
@@ -685,6 +705,7 @@ def fetch_rss_conditional(
                 "application/rss+xml,application/atom+xml,application/feed+json,"
                 "application/json,text/html,application/xhtml+xml,application/xml,text/xml;q=0.9,*/*;q=0.5"
             ),
+            "Accept-Encoding": "gzip",
         }
         if etag:
             headers["If-None-Match"] = etag
@@ -749,12 +770,17 @@ def fetch_rss_conditional(
                     urljoin(current, location)
                 )
                 continue
-            raise ValueError(f"拉取订阅源失败（HTTP {exc.code}）") from exc
+            reason = "，请求过于频繁或当日免费额度已用完" if exc.code == 429 else ""
+            raise FeedFetchError(
+                f"拉取订阅源失败（HTTP {exc.code}{reason}）",
+                status=exc.code,
+                retry_after=exc.headers.get("Retry-After"),
+            ) from exc
         except urllib.error.URLError as exc:
-            raise ValueError(f"无法连接订阅源：{exc.reason}") from exc
+            raise FeedFetchError(f"无法连接订阅源：{exc.reason}") from exc
         except (OSError, http.client.HTTPException) as exc:
             # urllib leaves timeouts and dropped connections during the response unwrapped.
-            raise ValueError(f"无法连接订阅源：{exc or type(exc).__name__}") from exc
+            raise FeedFetchError(f"无法连接订阅源：{exc or type(exc).__name__}") from exc
     raise ValueError("订阅源重定向次数过多，已中止拉取")
 
 
@@ -1090,6 +1116,7 @@ def list_entries(
         "curated_desc": "COALESCE(e.curated_at, e.created_at) DESC, e.created_at DESC",
         "hot_desc": (
             "CAST(COALESCE("
+            "json_extract(e.metrics_json, '$.score'), "
             "json_extract(e.metrics_json, '$.upvotes'), "
             "json_extract(e.metrics_json, '$.period_stars'), "
             "json_extract(e.metrics_json, '$.trending_score'), "
@@ -1179,6 +1206,101 @@ def _prune_uncurated_entries_in_tx(db: sqlite3.Connection, feed_id: str, now: fl
     return deleted
 
 
+def _get_openalex(url: str) -> dict[str, Any]:
+    """One OpenAlex answer. A refresh asks seven times in a row, so one drop must not lose it all."""
+    attempt = 1
+    while True:
+        try:
+            body = fetch_rss_conditional(with_openalex_key(url), timeout=40)["body"]
+            break
+        except FeedFetchError as exc:
+            if exc.status == 401:
+                raise ValueError("OpenAlex 不认这个 API Key，请检查或清空后重试") from exc
+            # Searches without a key are throttled for seconds; a spent daily budget names hours.
+            if exc.retry_after is None or exc.retry_after > 30 or attempt == 4:
+                raise
+            time.sleep(exc.retry_after * attempt)
+            attempt += 1
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        raise ValueError("OpenAlex 返回了无法识别的内容")
+    return payload
+
+
+def _recommend_for_collection(
+    connect: Callable[[], sqlite3.Connection], feed_url: str, *, now: float
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    collection_id, keywords = topic_params(feed_url)
+    with closing(connect()) as db:
+        if _collection_name(db, collection_id) is None:
+            raise ValueError("这个推荐源对应的分类已不存在，可退订后为新的分类重新订阅")
+        papers = [
+            json.loads(row["payload"])
+            for row in db.execute(
+                """
+                SELECT payload FROM papers WHERE id IN (
+                    SELECT paper_id FROM local_memberships WHERE collection_id = ?
+                    UNION
+                    SELECT p.paper_id FROM paper_zotero_sources p
+                    JOIN zotero_memberships z
+                      ON p.source_id = z.source_id AND p.attachment_id = z.attachment_id
+                    WHERE z.collection_id = ?
+                )
+                """,
+                (collection_id, collection_id),
+            )
+        ]
+        _ids, _urls, arxiv_to_id, doi_to_id, title_to_id = _library_lookup_maps(db)
+    papers.sort(key=lambda paper: float(paper.get("created_at") or 0), reverse=True)
+
+    def in_library(work: dict[str, Any]) -> bool:
+        doi = str(work.get("doi") or "").lower().removeprefix("https://doi.org/")
+        return (
+            doi in doi_to_id
+            or doi.removeprefix("10.48550/arxiv.") in arxiv_to_id
+            or _collapse_ws(work.get("title")).lower() in title_to_id
+        )
+
+    entries, network = recommend(
+        papers, keywords, in_library=in_library, get=_get_openalex, now=now
+    )
+    return [_enrich_entry(entry) for entry in entries], network
+
+
+def feed_map(connect: Callable[[], sqlite3.Connection], feed_id: str) -> dict[str, Any]:
+    """The citation map of a recommendation source, with the entries its nodes stand for."""
+    with closing(connect()) as db:
+        ensure_rss_schema(db)
+        feed = db.execute("SELECT map_json FROM rss_feeds WHERE id = ?", (feed_id,)).fetchone()
+        if feed is None:
+            raise NotFound("订阅源不存在")
+        if not feed["map_json"]:
+            raise NotFound("这个源还没有脉络图，刷新一次后生成")
+        # `left_out` came later than the first maps kept.
+        network = {"left_out": 0, **json.loads(feed["map_json"])}
+        uids = [node["uid"] for node in network["nodes"]]
+        rows = db.execute(
+            f"""
+            SELECT e.*, f.title AS feed_title, f.category AS feed_category, f.source_kind AS feed_source_kind
+            FROM rss_entries e JOIN rss_feeds f ON f.id = e.feed_id
+            WHERE e.feed_id = ? AND e.entry_uid IN ({",".join("?" for _ in uids)})
+            """,
+            [feed_id, *uids],
+        ).fetchall()
+        lookup = _library_lookup_maps(db)
+    return {**network, "entries": [_row_to_entry(row, lookup) for row in rows]}
+
+
+def _collection_name(db: sqlite3.Connection, collection_id: str) -> str | None:
+    if not collection_id or not table_exists(db, "collections"):
+        return None
+    row = db.execute("SELECT name FROM collections WHERE id = ?", (collection_id,)).fetchone()
+    return str(row["name"]) if row is not None else None
+
+
 def refresh_feed(connect: Callable[[], sqlite3.Connection], feed_id: str) -> dict[str, Any]:
     """Refresh one feed serialized by a per-feed mutex so manual & timer polls never collide."""
     with _get_feed_lock(feed_id):
@@ -1194,24 +1316,29 @@ def _refresh_feed_locked(connect: Callable[[], sqlite3.Connection], feed_id: str
             raise NotFound("订阅源不存在")
         feed_url = str(row["feed_url"])
         source_kind_raw = str(row["source_kind"] or "") or detect_source_kind(feed_url)
-        source_kind: SourceKind = (
-            "hf_papers"
-            if source_kind_raw == "hf_papers"
-            else "hf_models"
-            if source_kind_raw == "hf_models"
-            else "github_trending"
-            if source_kind_raw == "github_trending"
-            else "rss"
+        source_kind: SourceKind = next(
+            (kind for kind in get_args(SourceKind) if kind == source_kind_raw), "rss"
         )
         etag = str(row["etag"] or "")
         last_modified = str(row["last_modified"] or "")
 
     now = time.time()
-    candidate_urls = resolve_adapter_fetch_urls(feed_url, source_kind, now=now)
+    # A recommendation is asked for in several steps, not read from one address.
+    candidate_urls = (
+        []
+        if source_kind == "openalex"
+        else resolve_adapter_fetch_urls(feed_url, source_kind, now=now)
+    )
     use_cond = len(candidate_urls) == 1
     try:
         fetched: dict[str, Any] | None = None
         parsed: dict[str, Any] | None = None
+        map_json: str | None = None
+        if source_kind == "openalex":
+            fetched = {"etag": "", "last_modified": ""}
+            recommended, network = _recommend_for_collection(connect, feed_url, now=now)
+            parsed = {"entries": recommended}
+            map_json = json.dumps(network, ensure_ascii=False)
         for idx, target_url in enumerate(candidate_urls):
             fetched = fetch_rss_conditional(
                 target_url,
@@ -1316,7 +1443,8 @@ def _refresh_feed_locked(connect: Callable[[], sqlite3.Connection], feed_id: str
             """
             UPDATE rss_feeds
             SET title = ?, site_url = ?, source_kind = ?, etag = ?, last_modified = ?,
-                last_checked_at = ?, next_refresh_at = ?, last_error = NULL, updated_at = ?
+                last_checked_at = ?, next_refresh_at = ?, last_error = NULL, updated_at = ?,
+                map_json = ?
             WHERE id = ?
             """,
             (
@@ -1328,6 +1456,7 @@ def _refresh_feed_locked(connect: Callable[[], sqlite3.Connection], feed_id: str
                 now,
                 next_refresh,
                 now,
+                map_json,
                 feed_id,
             ),
         )
@@ -1449,9 +1578,21 @@ def subscribe_feed(
             clean_category = "Hugging Face"
         elif source_kind == "github_trending":
             clean_category = "GitHub Trending"
+        elif source_kind == "openalex":
+            clean_category = "按分类推荐"
 
     with closing(connect()) as db, db:
         ensure_rss_schema(db)
+        if source_kind == "openalex":
+            collection_id, keywords = topic_params(clean_url)
+            name = _collection_name(db, collection_id)
+            if name is None:
+                raise Invalid("请选择一个已有的分类作为推荐的依据")
+            try:
+                search_text(keywords)
+            except ValueError as exc:
+                raise Invalid(str(exc)) from exc
+            clean_title = _collapse_ws(title) or name
         if db.in_transaction:
             db.commit()
         db.execute("BEGIN IMMEDIATE")
@@ -1459,6 +1600,16 @@ def subscribe_feed(
         existing = db.execute(
             "SELECT id, last_checked_at, created_at FROM rss_feeds WHERE feed_url = ?", (clean_url,)
         ).fetchone()
+        if existing is None and source_kind == "openalex":
+            # One source per collection: subscribing again with other keywords changes them.
+            existing = next(
+                (
+                    row
+                    for row in db.execute("SELECT * FROM rss_feeds WHERE source_kind = 'openalex'")
+                    if topic_params(str(row["feed_url"]))[0] == collection_id
+                ),
+                None,
+            )
         if existing is not None:
             feed_id = str(existing["id"])
             next_refresh = _compute_next_refresh(
@@ -1473,7 +1624,8 @@ def subscribe_feed(
                 db.execute(
                     """
                     UPDATE rss_feeds
-                    SET title = COALESCE(NULLIF(?, ''), title),
+                    SET feed_url = ?,
+                        title = COALESCE(NULLIF(?, ''), title),
                         category = COALESCE(NULLIF(?, ''), category),
                         source_kind = ?,
                         refresh_interval_minutes = ?,
@@ -1483,6 +1635,7 @@ def subscribe_feed(
                     WHERE id = ?
                     """,
                     (
+                        clean_url,
                         _collapse_ws(title),
                         clean_category,
                         source_kind,
@@ -1733,7 +1886,7 @@ def save_rss_entry_to_library(
         ensure_rss_schema(db)
         row = db.execute(
             """
-            SELECT e.*, f.source_kind AS feed_source_kind
+            SELECT e.*, f.source_kind AS feed_source_kind, f.feed_url AS feed_url
             FROM rss_entries e JOIN rss_feeds f ON f.id = e.feed_id
             WHERE e.id = ?
             """,
@@ -1761,7 +1914,11 @@ def save_rss_entry_to_library(
     title = str(entry.get("title") or "").strip()
     now = time.time()
 
+    is_recommended = entry.get("feed_source_kind") == "openalex"
     chosen_mode = mode
+    if is_recommended and mode in ("auto", "pdf"):
+        # The importer takes a DOI or arXiv link, looks for an open PDF and files the result.
+        chosen_mode = "web"
     if chosen_mode == "auto":
         if _is_link_only(
             link,
@@ -1895,6 +2052,9 @@ def save_rss_entry_to_library(
     }
     if chosen_mode == "arxiv_html" and "prefer_html_only" in submit_params:
         submit_kwargs["prefer_html_only"] = True
+    if is_recommended:
+        # Saved into the collection that asked for it, so the next refresh asks with it too.
+        submit_kwargs["collection_id"] = topic_params(str(entry["feed_url"]))[0]
     has_rss_hook = "rss_entry_id" in submit_params
     if has_rss_hook:
         submit_kwargs["rss_entry_id"] = entry_id
@@ -2171,6 +2331,10 @@ def create_rss_router(
     @router.post("/feeds/{feed_id}/refresh")
     def api_refresh_feed(feed_id: str) -> dict[str, Any]:
         return refresh_feed(connect, feed_id)
+
+    @router.get("/feeds/{feed_id}/map")
+    def api_feed_map(feed_id: str) -> dict[str, Any]:
+        return feed_map(connect, feed_id)
 
     @router.post("/refresh-all")
     def api_refresh_all() -> dict[str, Any]:

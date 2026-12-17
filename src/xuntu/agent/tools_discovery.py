@@ -26,11 +26,13 @@ from xuntu.agent.registry import (
 from xuntu.core.paper_types import paper_origin_url
 from xuntu.library.paper_hierarchy import table_exists
 from xuntu.library.scholarly_sources import (
+    OPENALEX_WORKS_URL,
     _collapse_ws,
     _extract_arxiv_id,
     _strip_arxiv_version,
     parse_arxiv_atom,
-    reconstruct_openalex_abstract,
+    parse_openalex_works,
+    with_openalex_key,
 )
 from xuntu.parsing.web_snapshot import (
     SSRFBlockedError,
@@ -40,7 +42,6 @@ from xuntu.parsing.web_snapshot import (
 from xuntu.reader.web_reader import find_duplicate_web_papers, normalize_exact_url
 
 ARXIV_API_URL = "https://export.arxiv.org/api/query"
-OPENALEX_WORKS_URL = "https://api.openalex.org/works"
 ARXIV_MIN_INTERVAL_SECONDS = 3.0
 HTTP_TIMEOUT_SECONDS = 18.0
 USER_AGENT = "Xuntu-PI-Agent/1.0 (https://github.com/xuntu)"
@@ -74,95 +75,6 @@ def _format_arxiv_query(query: str) -> str:
     if not terms:
         return ""
     return " AND ".join(f"all:{term}" for term in terms[:10])
-
-
-def parse_openalex_works(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    """Parse OpenAlex /works JSON payload into uniform ExternalPaperCard dicts."""
-    raw_results = payload.get("results")
-    if not isinstance(raw_results, list):
-        return []
-
-    works: list[dict[str, Any]] = []
-    for item in raw_results:
-        if not isinstance(item, dict):
-            continue
-        raw_id = str(item.get("id") or "").strip()
-        external_id = raw_id.rsplit("/", 1)[-1] or raw_id
-        title = _collapse_ws(str(item.get("display_name") or item.get("title") or ""))
-        if not external_id or not title:
-            continue
-
-        authors: list[str] = []
-        for authorship in item.get("authorships") or []:
-            if not isinstance(authorship, dict):
-                continue
-            author_obj = authorship.get("author") or {}
-            name = _collapse_ws(str(author_obj.get("display_name") or ""))
-            if name and name not in authors:
-                authors.append(name)
-            if len(authors) >= 12:
-                break
-
-        pub_date = item.get("publication_date") or (
-            str(item["publication_year"]) if item.get("publication_year") is not None else None
-        )
-        primary_loc = item.get("primary_location") or {}
-        source_obj = primary_loc.get("source") or {}
-        venue = _collapse_ws(str(source_obj.get("display_name") or "")) or None
-
-        open_access = item.get("open_access") or {}
-        landing_url = (
-            primary_loc.get("landing_page_url")
-            or open_access.get("oa_url")
-            or item.get("doi")
-            or raw_id
-        )
-        pdf_url = primary_loc.get("pdf_url") or open_access.get("oa_url")
-        if isinstance(landing_url, str) and landing_url.startswith("http://arxiv.org/"):
-            landing_url = landing_url.replace("http://", "https://", 1)
-
-        arxiv_id: str | None = None
-        ids_map = item.get("ids") or {}
-        for candidate in (
-            ids_map.get("arxiv"),
-            landing_url,
-            pdf_url,
-            open_access.get("oa_url"),
-        ):
-            if isinstance(candidate, str):
-                arxiv_id = _extract_arxiv_id(candidate)
-                if arxiv_id:
-                    break
-        html_url = f"https://arxiv.org/html/{arxiv_id}" if arxiv_id else None
-
-        doi_raw = item.get("doi")
-        doi = (
-            str(doi_raw).replace("https://doi.org/", "").strip()
-            if isinstance(doi_raw, str) and doi_raw.strip()
-            else None
-        )
-
-        cited_raw = item.get("cited_by_count")
-        cited_by_count = cited_raw if type(cited_raw) is int else None
-        abstract = reconstruct_openalex_abstract(item.get("abstract_inverted_index"))
-
-        works.append(
-            {
-                "source": "openalex",
-                "external_id": external_id,
-                "title": title,
-                "authors": authors,
-                "published": str(pub_date) if pub_date else None,
-                "venue": venue,
-                "abstract": abstract,
-                "landing_url": str(landing_url) if landing_url else None,
-                "html_url": html_url,
-                "pdf_url": str(pdf_url) if pdf_url else None,
-                "doi": doi,
-                "cited_by_count": cited_by_count,
-            }
-        )
-    return works
 
 
 def _local_library_index(
@@ -342,7 +254,7 @@ def _register_discovery_tools(agent: Agent[AgentTurnDeps, str]) -> None:
 
         url = f"{OPENALEX_WORKS_URL}?{urllib.parse.urlencode(query_params)}"
         try:
-            raw_json = await asyncio.to_thread(_http_get_text, url)
+            raw_json = await asyncio.to_thread(_http_get_text, with_openalex_key(url))
             payload = json.loads(raw_json)
             parsed = parse_openalex_works(payload)
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:

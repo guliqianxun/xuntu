@@ -151,6 +151,8 @@ def main() -> None:
         str(REPO_ROOT / "src"),
         "--add-data",
         f"{web_dist}{sep}web_dist",
+        "--add-data",
+        f"{REPO_ROOT / 'src' / 'xuntu' / 'locales'}{sep}xuntu/locales",
         "--collect-all",
         "pypdfium2",
         "--collect-all",

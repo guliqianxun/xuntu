@@ -2,25 +2,44 @@ import { useRef, useState } from 'react';
 import { api } from '../app/api';
 import { uploadFormatFile, useFormatPlugins } from './useFormatPlugins';
 
-type ImportedPaper = { id: string };
+type ImportedPaper = { id: string; doi?: string | null; arxiv_id?: string | null };
 
-export async function uploadSingleLocalFile(file: File): Promise<ImportedPaper> {
+/** One lookup at a time: Crossref and arXiv turn away a burst of them. */
+let metadataQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Uploads a file. A PDF that carries a DOI or an arXiv id then has its title, authors and venue
+ * filled in behind the scenes; one that cannot be looked up keeps what was read from the file.
+ */
+export async function uploadSingleLocalFile(
+  file: File,
+  onMetadata: () => void,
+): Promise<ImportedPaper> {
   const lower = file.name.toLowerCase();
   const isPdf = lower.endsWith('.pdf') || file.type === 'application/pdf';
-  return isPdf
-    ? api<ImportedPaper>(`/papers/upload?filename=${encodeURIComponent(file.name)}&parse=false`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/pdf' },
-        body: file,
-      })
-    : uploadFormatFile(file);
+  if (!isPdf) return uploadFormatFile(file);
+  const paper = await api<ImportedPaper>(
+    `/papers/upload?filename=${encodeURIComponent(file.name)}&parse=false`,
+    { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: file },
+  );
+  if (paper.doi || paper.arxiv_id) {
+    const url = `/papers/${encodeURIComponent(paper.id)}/metadata/extract?automatic=true`;
+    metadataQueue = metadataQueue
+      .then(() => api(url, { method: 'POST' }))
+      .then(onMetadata)
+      .catch(() => undefined);
+  }
+  return paper;
 }
 
 export function UploadPaper({
   onImported,
   onBatchImported,
+  onMetadata,
 }: {
   onImported: (paper: ImportedPaper) => void;
+  /** An uploaded paper got its title and authors; the list is out of date. */
+  onMetadata: () => void;
   onBatchImported?: (summary: {
     importedIds: string[];
     failed: { name: string; error: string }[];
@@ -42,7 +61,7 @@ export function UploadPaper({
     try {
       if (files.length === 1) {
         setProgress('正在导入文档…');
-        const paper = await uploadSingleLocalFile(files[0]);
+        const paper = await uploadSingleLocalFile(files[0], onMetadata);
         onImported(paper);
         return;
       }
@@ -53,7 +72,7 @@ export function UploadPaper({
         const file = files[idx];
         setProgress(`正在导入 ${idx + 1} / ${files.length}…`);
         try {
-          const paper = await uploadSingleLocalFile(file);
+          const paper = await uploadSingleLocalFile(file, onMetadata);
           importedIds.push(paper.id);
         } catch (failure) {
           failed.push({ name: file.name, error: (failure as Error).message });

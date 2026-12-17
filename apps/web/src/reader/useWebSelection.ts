@@ -57,7 +57,8 @@ export function useWebSelection({
     (rect: DOMRect | null): { left: number; top: number } | undefined => {
       const bounds = scrollRef.current?.getBoundingClientRect();
       if (!bounds || !rect) return undefined;
-      const half = Math.min(180, Math.max(105, Math.floor((bounds.width - 16) / 2)));
+      // Half of the popover's max width: with a translation in it, it is that wide.
+      const half = Math.min(230, Math.max(105, Math.floor((bounds.width - 16) / 2)));
       const left = Math.max(
         half,
         Math.min(Math.max(half, bounds.width - half), rect.left + rect.width / 2 - bounds.left),

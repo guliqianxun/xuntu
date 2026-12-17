@@ -60,7 +60,6 @@ export function FigureEditorDialog({
   paperId,
   target,
   onClose,
-  onCaptureInbox,
   onSendToGuide,
   onSaved,
   onAdjustPdfBox,
@@ -69,7 +68,6 @@ export function FigureEditorDialog({
   paperId: string;
   target: FigureEditorTarget;
   onClose: () => void;
-  onCaptureInbox?: (summaryText: string) => void;
   onSendToGuide?: (summaryText: string) => void;
   onSaved?: (targetKey: string, overlay: ImageAnnotationOverlay) => void;
   onAdjustPdfBox?: () => void;
@@ -737,22 +735,13 @@ export function FigureEditorDialog({
             {target.subtitle && <small>{target.subtitle}</small>}
           </div>
           <div className="fig-editor-header-actions">
-            {onCaptureInbox && (
-              <button
-                type="button"
-                className="button small"
-                onClick={() => onCaptureInbox(buildAnnotationSummary())}
-              >
-                收入 L0
-              </button>
-            )}
             {onSendToGuide && (
               <button
                 type="button"
                 className="button small"
                 onClick={() => onSendToGuide(buildAnnotationSummary())}
               >
-                关联论点
+                关联到框架
               </button>
             )}
             <button type="button" className="button small" onClick={() => void copyAnnotatedPng()}>

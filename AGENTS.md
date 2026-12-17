@@ -34,6 +34,7 @@
 
 - 任何用户或 RSS/Web 抓取提供的 URL 及其重定向每一跳都必须经过 `src/xuntu/parsing/web_snapshot.py` 的 `validate_public_url()`，拦截回环、私网、链路本地与云元数据 IP；XML 解析须拦截 DTD/Entity（防 XXE）。
 - 所有模型调用与解析服务仅使用已配置且脱敏隔离凭据的 Role-based AI Provider（`src/xuntu/core/ai_provider.py`），不得向前端明文回显 API Key。
+- **测试离线 DNS 约束**：凡覆盖 `validate_public_url()` 或 URL 抓取链路的后端测试（如 `web_reader`、`rss_feeds`、`web_snapshot`、`cloud_parse`），必须 monkeypatch `socket.getaddrinfo`（如 `_mock_public_dns`），禁止依赖本机代理/Fake-IP DNS 解析虚构域名（如 `*.example.org`），避免在干净的 GitHub Actions Runner 上报 NXDOMAIN 失败。
 
 ## 5. 前端 UI Craft 规范
 
@@ -42,7 +43,14 @@
 
 核心要点：优先使用现代原生 Web 平台能力（`popover="auto"` + CSS Anchor Positioning、原生 `<dialog>` + `@starting-style` + `transition-behavior: allow-discrete`、`<details name>`、`content-visibility: auto`、`document.startViewTransition`），严禁引入 Popper/Floating-UI 等第三方定位依赖。
 
-## 6. 质量门禁（提交前必须全绿）
+## 6. 界面语言（中文 / English / 日本語）
+
+- **源码只写中文，中文原文就是词典的键**。前端构建时由 `apps/web/i18n/transform.ts` 自动包裹中文字面量，不要手写 `t()`；新增或修改文案后，在 `apps/web/src/locales/{en,ja}.json` 补译文，`node tests/test-i18n.mjs` 会列出缺的和多余的键。
+- 参与比较、匹配、作对象键的字面量视为数据，不会翻译；其他必须保持中文的数据，在上方加 `i18n-ignore` 注释。
+- 后端报错与任务进度照旧以中文存储，由前端显示时翻译；导出文档用 `tr("…{0}…", 值)`，模型指令用 `answer_in_locale()`（`src/xuntu/core/locale.py`）。两者的译文都在 `src/xuntu/locales/{en,ja}.json`。
+- 「寻途」「寻之」在英文与日文界面写作 Xuntu、Xunzhi。
+
+## 7. 质量门禁（提交前必须全绿）
 
 ```bash
 uv run --frozen ruff check .
@@ -50,3 +58,4 @@ uv run --frozen mypy
 uv run --frozen pytest -q
 cd apps/web && npm run format && npm run check
 ```
+

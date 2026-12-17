@@ -10,8 +10,6 @@ import {
   emptyObjectCanvas,
   nodeFromAnnotation,
   nodeFromMaterial,
-  OBJECT_CANVAS_COLORS,
-  OBJECT_CANVAS_COLOR_LABELS,
   parseQuickNoteInput,
   updateCanvasNode,
   type ObjectCanvasColor,
@@ -19,12 +17,28 @@ import {
   type ObjectCanvasState,
   type StreamHighlightItem,
 } from './object-canvas';
-import { sourceFromAnnotation, type ReadingSource } from './reading-guide';
+import {
+  boardNoteId,
+  createInboxItem,
+  isBoardNote,
+  sourceFromAnnotation,
+  type AtomicInboxItem,
+  type AtomicInboxKind,
+  type ReadingClaim,
+  type ReadingSource,
+} from './reading-guide';
 
 export type { StreamHighlightItem };
 
 export type ObjectStreamPanelProps = {
   canvas: ObjectCanvasState | undefined;
+  /** The document's notes. This is where they are written and shown. */
+  notes?: AtomicInboxItem[];
+  /** With the board when a note on it changes too, so both are one step to undo. */
+  onNotesChange: (notes: AtomicInboxItem[], canvas?: ObjectCanvasState) => void;
+  onPromoteNote: (id: string) => void;
+  onAttachNote: (id: string, claimId: string) => void;
+  activeClaim?: ReadingClaim;
   materials?: DocumentMaterialItem[];
   annotations?: NativeAnnotation[];
   highlightItems?: StreamHighlightItem[];
@@ -36,10 +50,37 @@ export type ObjectStreamPanelProps = {
   onJumpMaterial?: (item: DocumentMaterialItem) => void;
   onStartCaptureMaterial?: (kind: MaterialKind) => void;
   onOpenInfiniteCanvas: (focusNodeId?: string) => void;
+  /** The way to the whiteboard and the claim framework. */
+  arrangeMenu?: ReactNode;
   renderMarkdown?: (markdown: string) => ReactNode;
 };
 
 type StreamFilter = 'all' | 'notes' | 'materials' | 'highlights';
+
+/** What the composer offers; 摘记 only appears on older notes, a passage is kept by highlighting it. */
+const NOTE_KINDS = ['observation', 'question', 'term'] as const;
+const NOTE_KIND_LABELS: Record<AtomicInboxKind, string> = {
+  observation: '观察',
+  question: '疑问',
+  term: '术语',
+  snippet: '摘记',
+};
+const NOTE_TONES: Record<AtomicInboxKind, ObjectCanvasColor> = {
+  observation: 'teal',
+  question: 'rose',
+  term: 'violet',
+  snippet: 'slate',
+};
+
+/** One note as the stream shows it: kept with the document, on the board, or both. */
+type NoteCard = {
+  id: string;
+  title: string;
+  markdown: string;
+  source?: ReadingSource;
+  item?: AtomicInboxItem;
+  node?: ObjectCanvasNode;
+};
 
 export function resolveMaterialCitationJump(
   cite: RichCitationRef,
@@ -120,6 +161,11 @@ function sourceBadgeLabel(source: ReadingSource | undefined): string {
 
 export function ObjectStreamPanel({
   canvas,
+  notes = [],
+  onNotesChange,
+  onPromoteNote,
+  onAttachNote,
+  activeClaim,
   materials = [],
   annotations,
   highlightItems,
@@ -131,6 +177,7 @@ export function ObjectStreamPanel({
   onJumpMaterial,
   onStartCaptureMaterial,
   onOpenInfiniteCanvas,
+  arrangeMenu,
   renderMarkdown,
 }: ObjectStreamPanelProps) {
   const activeCanvas = canvas ?? emptyObjectCanvas();
@@ -138,7 +185,7 @@ export function ObjectStreamPanel({
   const [composerFocused, setComposerFocused] = useState(false);
   const [attachSelection, setAttachSelection] = useState(true);
   const [attachPage, setAttachPage] = useState(true);
-  const [noteColor, setNoteColor] = useState<ObjectCanvasColor>('teal');
+  const [noteKind, setNoteKind] = useState<AtomicInboxKind>('observation');
   const [filter, setFilter] = useState<StreamFilter>('all');
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -158,10 +205,25 @@ export function ObjectStreamPanel({
     [resolvedHighlights, filter],
   );
 
-  const canvasNotes = useMemo(
-    () => activeCanvas.nodes.filter((n) => n.kind === 'note'),
-    [activeCanvas.nodes],
-  );
+  const noteCards = useMemo<NoteCard[]>(() => {
+    const onBoard = new Map(activeCanvas.nodes.map((node) => [node.id, node]));
+    const kept = notes.map((item) => {
+      const node = onBoard.get(boardNoteId(item));
+      onBoard.delete(boardNoteId(item));
+      return {
+        id: item.id,
+        title: item.title,
+        markdown: item.body,
+        source: item.source,
+        item,
+        node,
+      };
+    });
+    const boardOnly = [...onBoard.values()].filter(
+      (node) => node.kind === 'note' && !isBoardNote(node),
+    );
+    return [...kept, ...boardOnly.map((node) => ({ ...node, node }))];
+  }, [notes, activeCanvas.nodes]);
 
   const materialOnCanvasMap = useMemo(() => {
     const map = new Map<string, ObjectCanvasNode>();
@@ -202,15 +264,52 @@ export function ObjectStreamPanel({
         : attachPage && currentPage >= 1
           ? { page: currentPage }
           : undefined;
+    onNotesChange([
+      createInboxItem({
+        kind: noteKind,
+        title,
+        body: markdown,
+        attribution: noteKind === 'question' ? 'question' : 'inference',
+        source: attachedSource,
+      }),
+      ...notes,
+    ]);
+    setQuickDraft('');
+  }
+
+  function saveNote(card: NoteCard) {
+    const title = editTitle.trim() || card.title;
+    const nextCanvas =
+      card.node && updateCanvasNode(activeCanvas, card.node.id, { title, markdown: editMarkdown });
+    if (card.item) {
+      const next = notes.map((item) =>
+        item.id === card.id ? { ...item, title, body: editMarkdown } : item,
+      );
+      onNotesChange(next, nextCanvas);
+    } else if (nextCanvas) onCanvasChange(nextCanvas);
+    setEditingNoteId(null);
+  }
+
+  function deleteNote(card: NoteCard) {
+    const nextCanvas = card.node && deleteCanvasNode(activeCanvas, card.node.id);
+    if (card.item) {
+      onNotesChange(
+        notes.filter((item) => item.id !== card.id),
+        nextCanvas,
+      );
+    } else if (nextCanvas) onCanvasChange(nextCanvas);
+  }
+
+  function sendNoteToCanvas(item: AtomicInboxItem) {
+    if (disabled) return;
     const node = createCanvasNoteNode({
       position: nextSpawnPosition(),
-      title,
-      markdown,
-      color: noteColor,
-      source: attachedSource,
+      title: item.title,
+      markdown: item.body,
+      color: NOTE_TONES[item.kind],
+      source: item.source,
     });
-    onCanvasChange(addCanvasNode(activeCanvas, node));
-    setQuickDraft('');
+    onCanvasChange(addCanvasNode(activeCanvas, { ...node, id: boardNoteId(item) }));
   }
 
   function sendMaterialToCanvas(item: DocumentMaterialItem) {
@@ -248,19 +347,19 @@ export function ObjectStreamPanel({
   }
 
   type UnifiedCard =
-    | { kind: 'note'; page: number; sortKey: string; node: ObjectCanvasNode }
+    | { kind: 'note'; page: number; sortKey: string; card: NoteCard }
     | { kind: 'material'; page: number; sortKey: string; item: DocumentMaterialItem }
     | { kind: 'highlight'; page: number; sortKey: string; hl: StreamHighlightItem };
 
   const streamCards = useMemo(() => {
     const list: UnifiedCard[] = [];
     if (filter === 'all' || filter === 'notes') {
-      canvasNotes.forEach((node, idx) => {
+      noteCards.forEach((card, idx) => {
         list.push({
           kind: 'note',
-          page: node.source?.page ?? 0,
+          page: card.source?.page ?? 0,
           sortKey: `0-${String(idx).padStart(4, '0')}`,
-          node,
+          card,
         });
       });
     }
@@ -289,10 +388,10 @@ export function ObjectStreamPanel({
       if (b.page === 0 && a.page > 0) return 1;
       return a.page - b.page || a.sortKey.localeCompare(b.sortKey);
     });
-  }, [filter, canvasNotes, materials, commentedHighlights]);
+  }, [filter, noteCards, materials, commentedHighlights]);
 
   return (
-    <section className="object-stream-panel" aria-label="对象流与随手笔记">
+    <section className="object-stream-panel" aria-label="笔记列表">
       <div className="object-stream-hero">
         <div className="object-stream-hero-top">
           <span className="object-stream-hero-title">＋ 随手记笔记</span>
@@ -308,13 +407,7 @@ export function ObjectStreamPanel({
                 + 框选截图
               </button>
             )}
-            <button
-              type="button"
-              className="object-stream-open-canvas-btn"
-              onClick={() => onOpenInfiniteCanvas()}
-            >
-              打开无限白板 ↗
-            </button>
+            {arrangeMenu}
           </div>
         </div>
 
@@ -332,7 +425,7 @@ export function ObjectStreamPanel({
             rows={composerExpanded ? 2 : 1}
             value={quickDraft}
             disabled={disabled}
-            placeholder="记下 #标题、想法或公式 $...$（Ctrl/⌘ + Enter 保存）"
+            placeholder="记下 # 标题、想法或公式 $...$（Ctrl/⌘ + Enter 保存）"
             onChange={(event) => setQuickDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -357,7 +450,7 @@ export function ObjectStreamPanel({
                       onClick={() => setAttachSelection((prev) => !prev)}
                       title={pendingSource.quote || `关联 p.${pendingSource.page}`}
                     >
-                      {attachSelection ? '✓ ' : ''}关联当前选区 · p.{pendingSource.page}
+                      {attachSelection ? '✓ ' : ''}关联选中的原文 · p.{pendingSource.page}
                     </button>
                   ) : (
                     <button
@@ -370,17 +463,18 @@ export function ObjectStreamPanel({
                       {attachPage ? '✓ ' : ''}锚定 p.{currentPage}
                     </button>
                   )}
-                  <div className="object-stream-color-dots" role="group" aria-label="笔记颜色">
-                    {OBJECT_CANVAS_COLORS.map((c) => (
+                  <div className="object-stream-note-kinds" role="group" aria-label="笔记类型">
+                    {NOTE_KINDS.map((kind) => (
                       <button
-                        key={c}
+                        key={kind}
                         type="button"
                         tabIndex={composerExpanded ? 0 : -1}
-                        className={`object-stream-color-dot canvas-swatch-${c}`}
-                        aria-label={`设为${OBJECT_CANVAS_COLOR_LABELS[c]}色`}
-                        aria-pressed={noteColor === c}
-                        onClick={() => setNoteColor(c)}
-                      />
+                        className="object-stream-anchor-chip"
+                        aria-pressed={noteKind === kind}
+                        onClick={() => setNoteKind(kind)}
+                      >
+                        {NOTE_KIND_LABELS[kind]}
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -391,7 +485,7 @@ export function ObjectStreamPanel({
                   disabled={disabled || !quickDraft.trim()}
                   onClick={submitQuickNote}
                 >
-                  + 记入对象流
+                  记下
                 </button>
               </div>
             </div>
@@ -399,14 +493,14 @@ export function ObjectStreamPanel({
         </div>
       </div>
 
-      <div className="object-stream-filters" role="group" aria-label="筛选研究对象">
+      <div className="object-stream-filters" role="group" aria-label="筛选笔记">
         <button
           type="button"
           className="object-stream-filter-chip"
           aria-pressed={filter === 'all'}
           onClick={() => setFilter('all')}
         >
-          全部 {canvasNotes.length + materials.length + commentedHighlights.length}
+          全部 {noteCards.length + materials.length + commentedHighlights.length}
         </button>
         <button
           type="button"
@@ -414,7 +508,7 @@ export function ObjectStreamPanel({
           aria-pressed={filter === 'notes'}
           onClick={() => setFilter('notes')}
         >
-          笔记 {canvasNotes.length}
+          笔记 {noteCards.length}
         </button>
         <button
           type="button"
@@ -436,30 +530,36 @@ export function ObjectStreamPanel({
 
       {streamCards.length === 0 ? (
         <div className="object-stream-empty">
-          暂无笔记或图表对象。可在上方随手记录想法、点击「+ 框选截图 /
-          图表」截取原文任意区域，或直接进入「打开无限白板 ↗」自由排布连线。
+          还没有笔记。在上方随手记下想法，或点「+ 框选截图」截取原文的一块。
         </div>
       ) : (
         <div className="object-stream-list">
           {streamCards.map((entry) => {
             if (entry.kind === 'note') {
-              const { node } = entry;
-              const isEditing = editingNoteId === node.id;
+              const { card } = entry;
+              const { item, node } = card;
+              const tone = node?.color || (item ? NOTE_TONES[item.kind] : 'teal');
+              const startEditing = () => {
+                if (disabled) return;
+                setEditingNoteId(card.id);
+                setEditTitle(card.title);
+                setEditMarkdown(card.markdown);
+              };
               return (
-                <article
-                  key={`note-${node.id}`}
-                  className={`object-stream-card tone-${node.color || 'teal'}`}
-                >
+                <article key={`note-${card.id}`} className={`object-stream-card tone-${tone}`}>
                   <div className="object-stream-card-head">
                     <div className="object-stream-card-title-row">
-                      <span className="object-stream-badge is-on-canvas">笔记 · 白板</span>
-                      <span className="object-stream-card-title" title={node.title}>
-                        {node.title}
+                      <span className="object-stream-badge">
+                        {item ? NOTE_KIND_LABELS[item.kind] : '笔记'}
+                      </span>
+                      {node && <span className="object-stream-badge is-on-canvas">已上板</span>}
+                      <span className="object-stream-card-title" title={card.title}>
+                        {card.title}
                       </span>
                     </div>
                   </div>
 
-                  {isEditing ? (
+                  {editingNoteId === card.id ? (
                     <div className="object-canvas-editor-wrap">
                       <input
                         aria-label="编辑笔记标题"
@@ -474,13 +574,7 @@ export function ObjectStreamPanel({
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                             e.preventDefault();
-                            onCanvasChange(
-                              updateCanvasNode(activeCanvas, node.id, {
-                                title: editTitle.trim() || node.title,
-                                markdown: editMarkdown,
-                              }),
-                            );
-                            setEditingNoteId(null);
+                            saveNote(card);
                           } else if (e.key === 'Escape') {
                             e.preventDefault();
                             setEditingNoteId(null);
@@ -488,19 +582,7 @@ export function ObjectStreamPanel({
                         }}
                       />
                       <div className="object-stream-card-actions">
-                        <button
-                          type="button"
-                          className="is-primary"
-                          onClick={() => {
-                            onCanvasChange(
-                              updateCanvasNode(activeCanvas, node.id, {
-                                title: editTitle.trim() || node.title,
-                                markdown: editMarkdown,
-                              }),
-                            );
-                            setEditingNoteId(null);
-                          }}
-                        >
+                        <button type="button" className="is-primary" onClick={() => saveNote(card)}>
                           保存
                         </button>
                         <button type="button" onClick={() => setEditingNoteId(null)}>
@@ -510,18 +592,10 @@ export function ObjectStreamPanel({
                     </div>
                   ) : (
                     <>
-                      {node.markdown.trim() && (
-                        <div
-                          className="object-stream-markdown"
-                          onDoubleClick={() => {
-                            if (disabled) return;
-                            setEditingNoteId(node.id);
-                            setEditTitle(node.title);
-                            setEditMarkdown(node.markdown);
-                          }}
-                        >
+                      {card.markdown.trim() && card.markdown.trim() !== card.title && (
+                        <div className="object-stream-markdown" onDoubleClick={startEditing}>
                           <FormattedCanvasMarkdown
-                            markdown={node.markdown}
+                            markdown={card.markdown}
                             renderMarkdown={renderMarkdown}
                             onCitationClick={(cite) =>
                               resolveMaterialCitationJump(
@@ -535,34 +609,48 @@ export function ObjectStreamPanel({
                         </div>
                       )}
                       <div className="object-stream-card-actions">
-                        {node.source && (
-                          <button type="button" onClick={() => onOpenSource(node.source!)}>
-                            定位 {sourceBadgeLabel(node.source)}
-                          </button>
-                        )}
                         <button
                           type="button"
                           className="is-primary"
-                          onClick={() => onOpenInfiniteCanvas(node.id)}
-                        >
-                          打开无限白板 ↗
-                        </button>
-                        <button
-                          type="button"
                           disabled={disabled}
-                          onClick={() => {
-                            setEditingNoteId(node.id);
-                            setEditTitle(node.title);
-                            setEditMarkdown(node.markdown);
-                          }}
+                          onClick={() =>
+                            node ? onOpenInfiniteCanvas(node.id) : item && sendNoteToCanvas(item)
+                          }
                         >
+                          {node ? '白板查看 ↗' : '放入白板'}
+                        </button>
+                        {card.source && (
+                          <button type="button" onClick={() => onOpenSource(card.source!)}>
+                            定位 {sourceBadgeLabel(card.source)}
+                          </button>
+                        )}
+                        {item && (
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => onPromoteNote(item.id)}
+                          >
+                            升格为论点
+                          </button>
+                        )}
+                        {item && activeClaim && (
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            title={`挂入论点「${activeClaim.title || '未命名论点'}」的论证补充`}
+                            onClick={() => onAttachNote(item.id, activeClaim.id)}
+                          >
+                            挂入论点
+                          </button>
+                        )}
+                        <button type="button" disabled={disabled} onClick={startEditing}>
                           编辑
                         </button>
                         <button
                           type="button"
                           className="is-danger"
                           disabled={disabled}
-                          onClick={() => onCanvasChange(deleteCanvasNode(activeCanvas, node.id))}
+                          onClick={() => deleteNote(card)}
                         >
                           删除
                         </button>
@@ -625,12 +713,6 @@ export function ObjectStreamPanel({
                     >
                       定位 {item.locationLabel || `p.${item.page}`} ↵
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenInfiniteCanvas(existingCanvasNode?.id)}
-                    >
-                      打开无限白板 ↗
-                    </button>
                   </div>
                 </article>
               );
@@ -669,9 +751,6 @@ export function ObjectStreamPanel({
                   </button>
                   <button type="button" onClick={() => onOpenSource(hl.source)}>
                     定位 {hl.locationLabel} ↵
-                  </button>
-                  <button type="button" onClick={() => onOpenInfiniteCanvas(existingHlNode?.id)}>
-                    打开无限白板 ↗
                   </button>
                 </div>
               </article>

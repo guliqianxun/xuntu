@@ -267,10 +267,10 @@ export function AnalyticsCenterDialog({
                     </small>
                   </div>
                   <div className="analytics-kpi-card">
-                    <span>原文高亮与原子笔记</span>
+                    <span>原文高亮与笔记</span>
                     <strong>{data.totals.total_highlights}</strong>
                     <small>
-                      高亮标注 {data.totals.total_highlights} · 原子笔记{' '}
+                      高亮标注 {data.totals.total_highlights} · 笔记{' '}
                       {data.totals.total_atomic_notes}
                     </small>
                   </div>
@@ -570,7 +570,7 @@ export function AnalyticsCenterDialog({
                     <div>
                       <h4>关键概念术语（{data.insights.key_terms.length}）</h4>
                       {data.insights.key_terms.length === 0 ? (
-                        <p className="muted">暂无阅读收件箱术语条目。</p>
+                        <p className="muted">还没有记为术语的笔记。</p>
                       ) : (
                         <div className="analytics-chip-cloud">
                           {data.insights.key_terms.slice(0, 16).map((item) => (

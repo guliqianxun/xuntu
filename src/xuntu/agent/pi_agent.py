@@ -50,6 +50,7 @@ from xuntu.core.ai_provider import (
     run_agent_with_retry_result,
 )
 from xuntu.core.errors import DomainError
+from xuntu.core.locale import answer_in_locale
 from xuntu.core.paper_types import PublicPaper
 from xuntu.core.settings import SettingsStore
 
@@ -112,7 +113,7 @@ _BASE_INSTRUCTIONS = """你是 Xuntu（寻途）内置的科研文献检索、�
 - 当用户围绕某一篇具体论文询问特定局部细节时，优先调用 `read_paper_sections` 在该 `paper_id` 内部按关键词或页码精准检索正文片段（支持未解析 PDF 的原生文本回退），不要反复用全库 `search_local_library` 换词空搜。
 - 当用户希望把论文的核心论点、批注笔记、局限质疑与关键图表/表格/公式整理映射到无限白板（Object Canvas）时，主动调用 `propose_build_object_canvas` 生成带真实页码与原稿图表裁切预览的白板关系图提案。
 - 当用户反馈某篇论文的公式显示为红色、出现未定义命令（如 `\\TV`）或渲染异常时，调用 `propose_latex_macros`：它会自动读取 arXiv 源码中作者的宏定义；源码覆盖不到的命令才通过 `guessed_macros` 给出推测定义，并向用户说明哪些是推测。
-- 用户判定为「问题」等级（如「垃圾堆」）的文献默认不出现在 `list_library_overview` 与 `search_local_library` 的结果里（概览的 `flagged_papers_hidden` 是被隐去的篇数）。工具结果带 `user_critique` 时，凡引用或讨论这篇文献，必须先原样说明用户的判定和问题点（含页码或段落），不得把它当作可靠证据使用。
+- 用户判定为「问题」等级（如「垃圾堆」）的文献默认不出现在 `list_library_overview` 与 `search_local_library` 的结果里（概览的 `flagged_papers_hidden` 是被隐去的篇数）。工具结果带 `user_critique` 时，凡引用或讨论这篇文献，必须先原样说明用户的判定和问题点（含页码或段落），不得把它当作可靠证据使用；判定注明「只当清单、标准或工具查用」的，可以引用它的条目、清单或数值来查用，但不得拿它的结论支撑论点。
 - 严格控制检索预算：单轮最多进行 2–4 次检索工具调用。如果仍未查到更多原文细节，必须立即停止检索，基于已有证据诚实说明“目前已看到的内容”与“缺失的部分”，严禁无限循环换词重试。
 - 严禁编造论文标题、作者、arXiv ID、引用数、页码或本地文献结论；未查到就明确说明。
 - 你没有直接修改数据库或后台队列的权限：任何写操作（分类整理、白板建图、RSS 订阅、网页抓取与公式宏库）都只能通过 `propose_*` 工具生成「待用户确认的操作建议」，并向用户简要说明将发生的变化、等待用户点击确认。
@@ -700,7 +701,7 @@ class PiAgentService:
             agent: Agent[AgentTurnDeps, str] = Agent(
                 model=model,
                 deps_type=AgentTurnDeps,
-                instructions=self._build_instructions(current_paper_id),
+                instructions=answer_in_locale(self._build_instructions(current_paper_id)),
             )
             self._registry.bind_tools(agent)
             started_at = time.time()
@@ -811,7 +812,7 @@ class PiAgentService:
         agent: Agent[AgentTurnDeps, str] = Agent(
             model=model,
             deps_type=AgentTurnDeps,
-            instructions=self._build_instructions(current_paper_id),
+            instructions=answer_in_locale(self._build_instructions(current_paper_id)),
         )
         self._registry.bind_tools(agent)
         started_at = time.time()

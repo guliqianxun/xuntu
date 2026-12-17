@@ -37,6 +37,7 @@ src/xuntu/
                metadata_extractor、search_index（FTS5 + 中文二元）、
                rss_feeds/rss_adapters（订阅信箱与 RssScheduler）、paper_critique（判语/朱批）
   reader/      双模态阅读接口：paper_reader、reader_workspace、web_reader、
+               reading_positions（PDF 阅读位置，浏览器只留即时副本，较新的为准）、
                figure_editor（图表裁剪/公式 OCR/墨迹）、latex_macros、
                annotations、pdf_annotations/positions/anchor_policy、machine_text_*
   knowledge/   精读梳理与带溯源导出：workbench_store（SQLite 规范化工作台表）、
@@ -60,15 +61,19 @@ apps/web/src/
                馆藏中心（AnalyticsCenterDialog、PaperComparisonDialog、UsageHabitsPane）
   reader/      连续 PDF 阅读器（PaperReader）、网页快照阅读器（WebArticleReader）、
                划选「译/查/留」（SelectionGloss）、图表面板、墨迹与统一带溯源导出菜单
-  guide/       渐进式阅读侧栏（ReadingGuide）、对象流、原子箱、关系图与无限白板（InfiniteObjectCanvas）
+  guide/       阅读侧栏（ReadingGuide）：笔记列表（ObjectStreamPanel）、论点框架、关系图与白板（InfiniteObjectCanvas）
   critique/    判语印章、朱批标记与 AI 审读候选采纳流
   agent/       「寻之」SSE 流式抽屉与两步确认提案卡片
-  ui/          通用原子组件与零信任 Markdown + KaTeX 渲染
+  ui/          通用原子组件、零信任 Markdown + KaTeX 渲染，以及白板与推荐脉络共用的画布底座
+               （canvas-geometry、useCanvasCamera、canvas.css：不认识上面放的是什么）
 
 apps/desktop/
-  electron/    Electron 主进程、零特权 preload 与跨平台路径/导航安全策略（Win / Linux / macOS）
+  electron/    Electron 主进程、preload（只有运行标记和无参数的更新操作）、软件更新（updates.cjs）
+               与跨平台路径/导航安全策略（Win / Linux / macOS）
   splash/      严格 CSP 启动页（等待 Sidecar 握手或展示启动异常）
   scripts/     PyInstaller Sidecar 打包脚本、三端图标生成（.ico / .icns / PNG）与 Linux 构建镜像
+
+apps/site/     官网 moxunzhi.com（静态页）与桌面端更新源 /updates/，发布步骤见 apps/site/README.md
 ```
 
 ## 核心数据流
@@ -77,10 +82,10 @@ apps/desktop/
 flowchart LR
   Inbox["聚合信箱 (RSS / HF / GitHub) · 上传 PDF · Zotero"] --> Store["不可变原件仓 (SHA-256) + SQLite"]
   Store --> Parse["VLM / 云端混合解析 · 网页快照 · arXiv 伴随 HTML"]
-  Store --> Reader["PDF / 网页双模态精读器 (译 / 查 / 留 · 高亮 · 公式图表)"]
+  Store --> Reader["PDF / 网页双模态精读器 (译 / 查 · 高亮 · 公式图表)"]
   Parse --> Reader
-  Reader --> Anchor["可变高亮 -> 草稿跟随 -> 锁定固化锚点"]
-  Anchor --> Synth["阅读指南 · 无限白板 · 审读朱批 · 多篇对比 · 寻之"]
+  Reader --> Anchor["可变高亮 -> 草稿跟随 -> 锁定出处"]
+  Anchor --> Synth["笔记与论点框架 · 白板 · 审读朱批 · 多篇对比 · 寻之"]
   Anchor --> Export["一键带溯源导出 (Markdown / Obsidian ZIP / Word / HTML / JSON)"]
   Synth --> Export
   Store --> Usage["本机使用统计与异常分桶 -> 主动导出脱敏报告"]

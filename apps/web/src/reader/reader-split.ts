@@ -1,3 +1,5 @@
+import type { ReadingTab } from '../guide/reading-guide';
+
 export const READER_SPLIT_KEY = 'xuntu:reader-split:v1';
 export const DEFAULT_SIDEBAR_RATIO = 0.34;
 export const READER_SPLIT_GUTTER = 8;
@@ -51,4 +53,44 @@ export function readerSplitAtPointer(width: number, left: number, clientX: numbe
   const available = Math.max(1, width - READER_SPLIT_GUTTER);
   return readerSplitGeometry(width, 1 - (clientX - left - READER_SPLIT_GUTTER / 2) / available)
     .ratio;
+}
+
+export const READER_SIDEBAR_KEY = 'xuntu:reader-sidebar:v1';
+const READING_TABS: readonly ReadingTab[] = [
+  'outline',
+  'materials',
+  'annotations',
+  'framework',
+  'relations',
+  'details',
+];
+export type ReaderSidebarState = { open: boolean; tab: ReadingTab };
+
+/**
+ * The sidebar as the reader last left it. With nothing stored, or a damaged entry, it is closed: a
+ * first document opens on its own text.
+ */
+export function readReaderSidebar(
+  storage: StorageProvider = () => localStorage,
+): ReaderSidebarState {
+  try {
+    const value = JSON.parse(storage().getItem(READER_SIDEBAR_KEY) || 'null');
+    return {
+      open: value?.open === true,
+      tab: READING_TABS.includes(value?.tab) ? value.tab : 'outline',
+    };
+  } catch {
+    return { open: false, tab: 'outline' };
+  }
+}
+
+export function saveReaderSidebar(
+  state: ReaderSidebarState,
+  storage: StorageProvider = () => localStorage,
+) {
+  try {
+    storage().setItem(READER_SIDEBAR_KEY, JSON.stringify(state));
+  } catch {
+    // Storage is unavailable (private mode, quota): the sidebar just starts from its default.
+  }
 }

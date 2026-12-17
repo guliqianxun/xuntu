@@ -1,5 +1,3 @@
-import type { ReadingTab } from '../guide/reading-guide';
-import type { NoteGraphAnchor, NoteGraphStatus } from '../knowledge/note-graph.js';
 import {
   addAreaAnnotation,
   replaceHighlightSelection,
@@ -9,7 +7,12 @@ import {
   type HighlightPatch,
 } from './highlight-editor-state';
 import type { MachineTextLayout } from './machine-text-selection';
-import { addHighlights, type PdfRect, type SelectionExcerpt } from './paper-reader-state';
+import {
+  addHighlights,
+  type FixedAnchor,
+  type PdfRect,
+  type SelectionExcerpt,
+} from './paper-reader-state';
 import { readPdfSelectionParts, type SelectablePdfPage } from './pdf-selection';
 import type { AnnotationWorkspace } from './useAnnotationWorkspace';
 
@@ -28,29 +31,23 @@ export function pdfAnnotationCommands(
     setAnnotationError,
   }: AnnotationWorkspace,
   {
-    noteStatus,
     excerpt,
     setExcerpt,
     selectionPageRegistry,
     machineLayout,
     setSelectedId,
     setHistorical,
-    setNotesOpen,
-    setReadingTab,
     setMessage,
     areaMode,
     altAreaHeld,
     setAreaMode,
   }: {
-    noteStatus: NoteGraphStatus;
     excerpt: SelectionExcerpt[] | null;
     setExcerpt: (value: SelectionExcerpt[] | null) => void;
     selectionPageRegistry: { current: Map<number, SelectablePdfPage> };
     machineLayout: MachineTextLayout | null;
     setSelectedId: (id: string | null) => void;
-    setHistorical: (anchor: NoteGraphAnchor | null) => void;
-    setNotesOpen: (open: boolean) => void;
-    setReadingTab: (tab: ReadingTab) => void;
+    setHistorical: (anchor: FixedAnchor | null) => void;
     setMessage: (message: string) => void;
     areaMode: boolean;
     altAreaHeld: boolean;
@@ -59,7 +56,7 @@ export function pdfAnnotationCommands(
 ) {
   function resizeAreaAnnotation(annotationId: string, nextRect: PdfRect) {
     const current = workspaceRef.current;
-    if (!current || busy || pendingSave.current || noteStatus.busy || conflict) return;
+    if (!current || busy || pendingSave.current || conflict) return;
     try {
       const document = updateAreaAnnotationRect(
         current.document,
@@ -77,8 +74,7 @@ export function pdfAnnotationCommands(
   function updateHighlightRangeById(targetId: string, providedExcerpt?: SelectionExcerpt) {
     const current = workspaceRef.current;
     const nextExcerpt = providedExcerpt ?? (excerpt?.length === 1 ? excerpt[0] : null);
-    if (!current || !nextExcerpt || busy || pendingSave.current || noteStatus.busy || conflict)
-      return;
+    if (!current || !nextExcerpt || busy || pendingSave.current || conflict) return;
     try {
       const selection = window.getSelection();
       if (selection && !selection.isCollapsed) {
@@ -104,18 +100,17 @@ export function pdfAnnotationCommands(
       setHistorical(null);
       setExcerpt(null);
       window.getSelection()?.removeAllRanges();
-      setMessage('已更新高亮范围；草稿态引用已自动同步，已锁定的证据锚点保持不变。');
+      setMessage('已更新高亮范围；引用它的草稿已同步，已锁定的出处不变。');
       void saveAnnotations().catch(() => {});
     } catch (error) {
       setAnnotationError((error as Error).message);
     }
   }
 
-  /** Returns whether a highlight was created, so callers only focus its comment on success. */
-  function createHighlight(color: string, openComment = false): boolean {
+  /** Returns the highlights created, one per page the selection covers; none when it was refused. */
+  function createHighlight(color: string): string[] {
     const current = workspaceRef.current;
-    if (!current || !excerpt || busy || pendingSave.current || noteStatus.busy || conflict)
-      return false;
+    if (!current || !excerpt || busy || pendingSave.current || conflict) return [];
     try {
       const selection = window.getSelection();
       if (
@@ -135,10 +130,6 @@ export function pdfAnnotationCommands(
       replaceWorkspace({ ...current, document });
       setSelectedId(ids[0]);
       setHistorical(null);
-      if (openComment) {
-        setNotesOpen(true);
-        setReadingTab('annotations');
-      }
       setExcerpt(null);
       window.getSelection()?.removeAllRanges();
       setMessage(
@@ -147,24 +138,16 @@ export function pdfAnnotationCommands(
           : '已创建高亮，正在保存。',
       );
       void saveAnnotations().catch(() => {});
-      return true;
+      return ids;
     } catch (error) {
       setAnnotationError((error as Error).message);
-      return false;
+      return [];
     }
   }
 
   function createArea(pageNumber: number, rect: PdfRect) {
     const current = workspaceRef.current;
-    if (
-      !current ||
-      (!areaMode && !altAreaHeld) ||
-      busy ||
-      pendingSave.current ||
-      noteStatus.busy ||
-      conflict
-    )
-      return;
+    if (!current || (!areaMode && !altAreaHeld) || busy || pendingSave.current || conflict) return;
     try {
       const id = crypto.randomUUID();
       replaceWorkspace({
@@ -191,7 +174,7 @@ export function pdfAnnotationCommands(
 
   function editHighlight(id: string, patch: HighlightPatch) {
     const current = workspaceRef.current;
-    if (!current || busy || pendingSave.current || noteStatus.busy || conflict) return;
+    if (!current || busy || pendingSave.current || conflict) return;
     try {
       const document = updateHighlight(current.document, id, patch, new Date().toISOString());
       if (document === current.document) return;
@@ -204,7 +187,7 @@ export function pdfAnnotationCommands(
 
   function deleteHighlight(id: string) {
     const current = workspaceRef.current;
-    if (!current || busy || pendingSave.current || noteStatus.busy || conflict) return;
+    if (!current || busy || pendingSave.current || conflict) return;
     try {
       replaceWorkspace({ ...current, document: removeHighlight(current.document, id) });
       setSelectedId(null);

@@ -41,9 +41,21 @@ import { WebArticleToolbar } from './WebArticleToolbar';
 import { webFigureTargetKey } from './WebInlineFigure';
 import { WebContextMenu, WebSelectionPopover } from './WebSelectionMenus';
 import { GLOSS_COLOR, PillGloss } from './SelectionGloss';
-import { glossComment, startGloss, startLookup, type Gloss } from './selection-gloss';
+import {
+  glossComment,
+  placeOfHit,
+  startGloss,
+  startLookup,
+  type Gloss,
+  type ShowHit,
+} from './selection-gloss';
+import { goTo, settleHere, type ReadingPlace } from './reading-place';
+import { useReadingPlace } from './useReadingPlace';
 import type { WebSelectionDraft } from './web-article-selection';
 import { useWebSelection } from './useWebSelection';
+import { useReaderSidebar } from './useReaderSidebar';
+import { ConversationMentions, KeptConversations } from '../agent/KeptConversations';
+import { useKeptConversations } from '../agent/kept-conversations';
 import {
   HIGHLIGHTER_WIDTHS,
   INK_COLORS,
@@ -89,8 +101,8 @@ export function WebArticleReader({
   guidePageCount,
   renderMath = true,
   hasCompanionPdf = false,
-  requestedJumpBlock,
   onJumpToPdfPage,
+  onOpenPaper,
   onNavigationBlockedChange,
 }: {
   paperId: string;
@@ -100,13 +112,14 @@ export function WebArticleReader({
   guidePageCount?: number;
   renderMath?: boolean;
   hasCompanionPdf?: boolean;
-  requestedJumpBlock?: { blockId: string; nonce: string } | null;
   onJumpToPdfPage?: (page: number) => void;
+  onOpenPaper?: (paperId: string, place?: ReadingPlace) => void;
   onNavigationBlockedChange?: (blocked: boolean) => void;
 }) {
   const [snapshot, setSnapshot] = useState<WebSnapshot | null>(null);
   const { critique, error: critiqueError, mark, focusRequest } = useCritique(paperId);
   const review = useReview(paperId);
+  const kept = useKeptConversations(paperId);
   const [pdfSharedMaterials, setPdfSharedMaterials] = useState<DocumentMaterialItem[]>([]);
   const [highlights, setHighlights] = useState<WebHighlight[]>([]);
   const [selectedHlId, setSelectedHlId] = useState<string | null>(null);
@@ -116,23 +129,14 @@ export function WebArticleReader({
   const [showInlineNotes, setShowInlineNotes] = useState(true);
   const [flashingHlId, setFlashingHlId] = useState<string | null>(null);
   const [flashingBlockId, setFlashingBlockId] = useState<string | null>(null);
-  const [notesOpen, setNotesOpen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth > 900 : true,
-  );
+  const { notesOpen, setNotesOpen, readingTab, setReadingTab } = useReaderSidebar();
   const [zoom, setZoom] = useState(1);
   const [currentSectionIdx, setCurrentSectionIdx] = useState(0);
   const [rawMathBlocks, setRawMathBlocks] = useState<Set<string>>(() => new Set());
-  const [readingTab, setReadingTab] = useState<ReadingTab>('outline');
   const [incomingWebSource, setIncomingWebSource] = useState<{
     id: string;
     source: ReadingSource;
     autoCreateClaim?: boolean;
-  } | null>(null);
-  const [incomingInboxCapture, setIncomingInboxCapture] = useState<{
-    id: string;
-    source: ReadingSource;
-    title?: string;
-    body?: string;
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -299,7 +303,7 @@ export function WebArticleReader({
     await persistHighlights(next, '已保存页内批注。');
   }
 
-  function jumpToBlock(blockId: string) {
+  function showBlock(blockId: string) {
     const el = blockElsRef.current.get(blockId);
     if (!el) return;
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -309,15 +313,43 @@ export function WebArticleReader({
     flashTimerRef.current = window.setTimeout(() => setFlashingBlockId(null), 1600);
   }
 
-  useEffect(() => {
-    if (!requestedJumpBlock || !snapshot) return;
-    if (snapshot.blocks.some((b) => b.block_id === requestedJumpBlock.blockId)) {
-      jumpToBlock(requestedJumpBlock.blockId);
-    }
-  }, [requestedJumpBlock, snapshot]);
+  const backTo = useReadingPlace({
+    paperId,
+    title,
+    pane: scrollRef,
+    ready: Boolean(snapshot),
+    here: () => {
+      const top = scrollRef.current?.getBoundingClientRect().top ?? 0;
+      for (const { block_id } of snapshot?.blocks ?? []) {
+        const box = blockElsRef.current.get(block_id)?.getBoundingClientRect();
+        if (box && box.bottom > top) return { block: block_id, offset: Math.round(top - box.top) };
+      }
+      return null;
+    },
+    go: (place) => {
+      const scroll = scrollRef.current;
+      const el = 'block' in place ? blockElsRef.current.get(place.block) : undefined;
+      if (!('block' in place) || !scroll || !el) return false;
+      if (place.offset === undefined) showBlock(place.block);
+      else
+        scroll.scrollTop +=
+          el.getBoundingClientRect().top - scroll.getBoundingClientRect().top + place.offset;
+      return true;
+    },
+    where: () => '刚才读到的地方',
+  });
+
+  /** Every jump in the article goes through here, so every jump can be taken back. */
+  const jumpToBlock = useCallback(
+    (blockId: string) => {
+      if (blockElsRef.current.has(blockId)) goTo(paperId, { block: blockId });
+    },
+    [paperId],
+  );
 
   function jumpToHighlight(hl: WebHighlight) {
     setSelectedHlId(hl.id);
+    jumpToBlock(hl.blockId);
     const escapedId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(hl.id) : hl.id;
     const markEl = articleRef.current?.querySelector<HTMLElement>(
       `[data-web-hl-id="${escapedId}"]`,
@@ -328,9 +360,7 @@ export function WebArticleReader({
       setFlashingHlId(hl.id);
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
       flashTimerRef.current = window.setTimeout(() => setFlashingHlId(null), 1800);
-      return;
     }
-    jumpToBlock(hl.blockId);
   }
 
   function handleOpenSource(source: ReadingSource) {
@@ -343,7 +373,7 @@ export function WebArticleReader({
         }
         setMessage(
           source.evidenceState === 'confirmed'
-            ? `已定位到锁定证据锚点（${targetHl.blockId}）。`
+            ? `已定位到锁定的出处（${targetHl.blockId}）。`
             : `已定位到原文高亮（${targetHl.blockId}）。`,
         );
         return;
@@ -356,7 +386,7 @@ export function WebArticleReader({
       }
       setMessage(
         source.evidenceState === 'confirmed'
-          ? `已定位到锁定证据锚点（${source.webAnchor.blockId}）。`
+          ? `已定位到锁定的出处（${source.webAnchor.blockId}）。`
           : `已定位到原文段落（${source.webAnchor.blockId}）。`,
       );
       return;
@@ -411,6 +441,16 @@ export function WebArticleReader({
     void startLookup({ paperId, quote: selection.quote, anchor: selection, term }, setGloss);
   }
 
+  const jumpToLookupHit: ShowHit = (hit, inPaper = paperId) => {
+    if (inPaper === paperId && hit.block_id) {
+      track('web.gloss.jump');
+      jumpToBlock(hit.block_id);
+    } else {
+      track('reader.gloss.open');
+      onOpenPaper?.(inPaper, placeOfHit(hit));
+    }
+  };
+
   /** 留: the selection becomes a purple highlight whose note is the translation. */
   async function keepGloss() {
     const translation = gloss?.translation;
@@ -443,8 +483,9 @@ export function WebArticleReader({
     });
   }
 
+  /** Returns the highlight once it is saved. */
   async function createHighlightFromSelection(color: string, openComment = false) {
-    if (!selection || busy || persistBusyRef.current) return;
+    if (!selection || busy || persistBusyRef.current) return null;
     const nextItem: WebHighlight = {
       id: crypto.randomUUID(),
       blockId: selection.blockId,
@@ -469,6 +510,7 @@ export function WebArticleReader({
       setInlineDraftComment('');
       setInlineEditingHlId(nextItem.id);
     }
+    return saved ? nextItem : null;
   }
 
   /** 审读: the highlight an adopted candidate is written on, at the passage it quotes. */
@@ -508,62 +550,34 @@ export function WebArticleReader({
     void persistHighlights(next, '已更新高亮颜色。');
   }
 
-  function sendSelectionToGuide(autoCreateClaim = false) {
-    if (!selection) return;
-    const source = webSelectionToReadingSource(selection);
-    setIncomingWebSource({
-      id: crypto.randomUUID(),
-      source,
-      autoCreateClaim,
-    });
-    setNotesOpen(true);
-    setReadingTab(autoCreateClaim ? 'details' : 'framework');
-    setSelection(null);
-    setContextMenu(null);
-    window.getSelection()?.removeAllRanges();
-  }
-
-  function captureSelectionToInbox() {
-    if (!selection) return;
-    const source = webSelectionToReadingSource(selection);
-    setIncomingInboxCapture({
-      id: crypto.randomUUID(),
-      source,
-      body: selection.quote,
-    });
-    setSelection(null);
-    setContextMenu(null);
-    window.getSelection()?.removeAllRanges();
-    setMessage('已收入 L0 原子收件箱（可在「梳理 → 框架」查看或升格）。');
-  }
-
-  function captureHighlightToInbox(
-    hl: WebHighlight,
-    notice = '已收入 L0 原子收件箱（可在「梳理 → 框架」查看或升格）。',
+  /** A passage goes to the guide as what is kept of it: a highlight, a figure, a table, a formula. */
+  function sendSourceToGuide(
+    source: ReadingSource,
+    tab: ReadingTab = 'framework',
+    autoCreateClaim = false,
   ) {
-    setIncomingInboxCapture({
-      id: crypto.randomUUID(),
-      source: webHighlightToReadingSource(hl),
-      title: hl.comment.trim() || undefined,
-      body: hl.quote,
-    });
-    setMessage(notice);
+    setIncomingWebSource({ id: crypto.randomUUID(), source, autoCreateClaim });
+    setNotesOpen(true);
+    setReadingTab(tab);
   }
 
-  function sendHighlightToGuide(hl: WebHighlight, tab: ReadingTab, autoCreateClaim = false) {
-    setIncomingWebSource({
-      id: crypto.randomUUID(),
-      source: webHighlightToReadingSource(hl),
-      autoCreateClaim,
-    });
-    setReadingTab(tab);
+  /** The passage is highlighted first, so the claim rests on something that is kept on the page. */
+  async function claimSelection() {
+    const kind = selection?.kind;
+    const made = await createHighlightFromSelection(HIGHLIGHT_COLORS[0].color);
+    if (made)
+      sendSourceToGuide(
+        { ...webHighlightToReadingSource(made), kind: kind ?? 'text' },
+        'details',
+        true,
+      );
   }
 
   function deleteHighlight(id: string) {
     if (selectedHlId === id) setSelectedHlId(null);
     void persistHighlights(
       highlights.filter((item) => item.id !== id),
-      '已删除高亮（已锁定的证据锚点不受影响）。',
+      '已删除高亮（已锁定的出处不受影响）。',
     );
   }
 
@@ -642,7 +656,7 @@ export function WebArticleReader({
         onJumpToPdfPage(item.page);
       }
     },
-    [snapshot, onJumpToPdfPage],
+    [snapshot, jumpToBlock, onJumpToPdfPage, setNotesOpen],
   );
 
   const handleStartWebCaptureMaterial = useCallback(
@@ -657,7 +671,7 @@ export function WebArticleReader({
         `已打开「图表公式」面板，可手动录入${kind === 'equation' ? '公式' : kind === 'table' ? '表格' : '插图'}条目。`,
       );
     },
-    [hasCompanionPdf, onJumpToPdfPage],
+    [hasCompanionPdf, onJumpToPdfPage, setReadingTab],
   );
 
   const contextHighlight = useMemo(() => {
@@ -688,7 +702,8 @@ export function WebArticleReader({
     if (!outlineEntries.length) return;
     const nextIdx = Math.max(0, Math.min(outlineEntries.length - 1, currentSectionIdx + direction));
     setCurrentSectionIdx(nextIdx);
-    jumpToBlock(outlineEntries[nextIdx].blockId);
+    settleHere();
+    showBlock(outlineEntries[nextIdx].blockId);
   }
 
   function openFigureBlockEditor(
@@ -780,6 +795,22 @@ export function WebArticleReader({
 
   const annotationsPanel = (
     <>
+      <KeptConversations
+        paperId={paperId}
+        items={kept}
+        selectedHighlightId={selectedHlId}
+        onJumpHighlight={(id) => {
+          const target = highlights.find((item) => item.id === id);
+          if (target) jumpToHighlight(target);
+        }}
+        onJumpPage={
+          onJumpToPdfPage &&
+          ((next) => {
+            if (window.innerWidth <= 900) setNotesOpen(false);
+            onJumpToPdfPage(next);
+          })
+        }
+      />
       <WebHighlightsPanel
         highlights={highlights}
         selectedHlId={selectedHlId}
@@ -799,9 +830,11 @@ export function WebArticleReader({
             void persistHighlights(highlights, '已保存批注。');
           }
         }}
-        onCaptureInbox={captureHighlightToInbox}
-        onSendToGuide={sendHighlightToGuide}
+        onSendToGuide={(hl, tab, autoCreateClaim) =>
+          sendSourceToGuide(webHighlightToReadingSource(hl), tab, autoCreateClaim)
+        }
         onDelete={deleteHighlight}
+        extra={(hl) => <ConversationMentions items={kept} highlightId={hl.id} />}
       />
       <CritiquePanel
         paperId={paperId}
@@ -848,6 +881,7 @@ export function WebArticleReader({
         outlineCount={outlineEntries.length}
         currentSectionIdx={currentSectionIdx}
         currentSectionTitle={currentSectionTitle}
+        backTo={backTo}
         zoom={zoom}
         formatBadge={formatBadge}
         busy={busy}
@@ -918,8 +952,6 @@ export function WebArticleReader({
               onCopy={() => copyQuote(selection.quote)}
               onTranslate={translateWebSelection}
               onLookup={() => lookupWebSelection()}
-              onCaptureInbox={captureSelectionToInbox}
-              onSendToGuide={() => sendSelectionToGuide(false)}
               onDismiss={() => {
                 setSelection(null);
                 setCodeLineAnchor(null);
@@ -931,12 +963,7 @@ export function WebArticleReader({
                     keepDisabled={busy}
                     onKeep={() => void keepGloss()}
                     onLookupTerm={lookupWebSelection}
-                    onJump={(hit) => {
-                      if (hit.block_id) {
-                        track('web.gloss.jump');
-                        jumpToBlock(hit.block_id);
-                      }
-                    }}
+                    onJump={jumpToLookupHit}
                   />
                 )
               }
@@ -963,28 +990,11 @@ export function WebArticleReader({
                   contextMenu.kind === 'selection' ? '已复制选区纯净文字。' : '已复制高亮文字。',
                 );
               }}
-              onCaptureInbox={() => {
-                if (contextMenu.kind === 'selection') {
-                  captureSelectionToInbox();
-                } else if (contextHighlight) {
-                  captureHighlightToInbox(
-                    contextHighlight,
-                    '已将该标注收入 L0 原子收件箱（可在「梳理 → 框架」查看或升格）。',
-                  );
-                }
-              }}
-              onSendToGuide={(createClaim) => {
-                if (contextMenu.kind === 'selection') {
-                  sendSelectionToGuide(createClaim);
-                } else if (contextHighlight) {
-                  setSelectedHlId(contextHighlight.id);
-                  setNotesOpen(true);
-                  sendHighlightToGuide(
-                    contextHighlight,
-                    createClaim ? 'details' : 'framework',
-                    createClaim,
-                  );
-                }
+              onLinkHighlight={(hl) => sendSourceToGuide(webHighlightToReadingSource(hl))}
+              onClaim={() => {
+                if (contextMenu.kind === 'selection') void claimSelection();
+                else if (contextHighlight)
+                  sendSourceToGuide(webHighlightToReadingSource(contextHighlight), 'details', true);
               }}
               onUpdateColor={updateHighlightColor}
               onFocusComment={(id) => {
@@ -1000,9 +1010,10 @@ export function WebArticleReader({
                 }
               }}
               onMarkProblem={(hl, severity) => {
-                setNotesOpen(true);
-                setReadingTab('annotations');
-                mark(hl.id, severity).catch((failure: Error) => setError(failure.message));
+                // The mark lands on the highlight; its note takes the cursor only if already on screen.
+                mark(hl.id, severity, notesOpen && readingTab === 'annotations').catch(
+                  (failure: Error) => setError(failure.message),
+                );
               }}
               onDeleteHighlight={(id) => {
                 if (inlineEditingHlId === id) {
@@ -1110,11 +1121,9 @@ export function WebArticleReader({
                           onCommit={commitInlineComment}
                           onStartEdit={startInlineEdit}
                           onUpdateColor={updateHighlightColor}
-                          onCaptureInbox={captureHighlightToInbox}
-                          onSendToFramework={(hl) => {
-                            setNotesOpen(true);
-                            sendHighlightToGuide(hl, 'framework');
-                          }}
+                          onSendToFramework={(hl) =>
+                            sendSourceToGuide(webHighlightToReadingSource(hl))
+                          }
                           onDelete={deleteHighlight}
                         />
                       }
@@ -1148,8 +1157,6 @@ export function WebArticleReader({
             onOpenSource={handleOpenSource}
             onProtectionChange={setGuideBlocked}
             pdf={null}
-            incomingSelection={null}
-            incomingInboxCapture={incomingInboxCapture}
             incomingWebSource={incomingWebSource}
             outline={outlinePanel}
             materialsPanel={
@@ -1160,23 +1167,7 @@ export function WebArticleReader({
                 onJump={jumpToWebMaterial}
                 onInspectImage={(item) => openMaterialImage(item, 'inspect')}
                 onEditImage={(item) => openMaterialImage(item, 'edit')}
-                onCaptureInbox={(item) => {
-                  setIncomingInboxCapture({
-                    id: crypto.randomUUID(),
-                    source: item.source,
-                    title: item.label,
-                    body: item.excerpt,
-                  });
-                  setMessage(`已将 ${item.label} 收入 L0 原子收件箱。`);
-                }}
-                onSendToGuide={(item) => {
-                  setIncomingWebSource({
-                    id: crypto.randomUUID(),
-                    source: item.source,
-                    autoCreateClaim: false,
-                  });
-                  setReadingTab('framework');
-                }}
+                onSendToGuide={(item) => sendSourceToGuide(item.source)}
               />
             }
             materialCount={documentMaterials.length}
@@ -1188,9 +1179,8 @@ export function WebArticleReader({
             infiniteCanvasComponent={InfiniteObjectCanvas}
             annotationsPanel={annotationsPanel}
             annotationCount={highlights.length}
-          >
-            {null}
-          </ReadingGuide>
+            conversationCount={kept.length}
+          />
         </aside>
       </ReaderSplitLayout>
 
@@ -1200,23 +1190,8 @@ export function WebArticleReader({
             paperId={paperId}
             target={figureEditor.target}
             onClose={() => setFigureEditor(null)}
-            onCaptureInbox={(summary) => {
-              setIncomingInboxCapture({
-                id: crypto.randomUUID(),
-                source: figureEditor.source,
-                title: figureEditor.target.title,
-                body: summary,
-              });
-              setMessage('已将图片标注收入 L0 原子收件箱。');
-            }}
             onSendToGuide={(summary) => {
-              setIncomingWebSource({
-                id: crypto.randomUUID(),
-                source: { ...figureEditor.source, quote: summary },
-                autoCreateClaim: false,
-              });
-              setNotesOpen(true);
-              setReadingTab('framework');
+              sendSourceToGuide({ ...figureEditor.source, quote: summary });
               setFigureEditor(null);
             }}
             onSaved={(savedKey, overlay) => {

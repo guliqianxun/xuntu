@@ -24,6 +24,7 @@ from xuntu.core.ai_provider import (
     build_pydantic_ai_model,
     resolve_role_model_config,
 )
+from xuntu.core.locale import answer_in_locale, tr
 from xuntu.knowledge.graph_synthesis import load_highlight_synthesis_sources
 from xuntu.library.metadata_extractor import format_paper_bibtex
 from xuntu.library.paper_hierarchy import table_exists
@@ -200,7 +201,7 @@ def _build_paper_row(
     # 1. problem_gap
     problem = str(framework.get("problem") or "").strip()
     gap = str(framework.get("gap") or "").strip()
-    pg_parts = [p for p in (problem, f"切入缺口：{gap}" if gap else "") if p]
+    pg_parts = [p for p in (problem, tr("切入缺口：{0}", gap) if gap else "") if p]
     pg_refs: list[dict[str, Any]] = []
     for fk in ("framework:problem", "framework:gap"):
         for src in sources_map.get(fk) or []:
@@ -212,7 +213,7 @@ def _build_paper_row(
         pg_parts.append(abstract[:260] + ("…" if len(abstract) > 260 else ""))
         pg_refs.append({"paper_id": pid, "citation_key": ck, "page": 1, "quote": abstract[:200]})
     problem_gap_cell = {
-        "summary": "\n".join(pg_parts) or "暂未填写研究问题（可在阅读侧栏或高亮后生成）",
+        "summary": "\n".join(pg_parts) or tr("暂未填写研究问题（可在阅读侧栏或高亮后生成）"),
         "evidence_refs": _dedupe_refs(pg_refs),
     }
 
@@ -220,7 +221,9 @@ def _build_paper_row(
     approach = str(framework.get("approach") or "").strip()
     contribution = str(framework.get("contribution") or "").strip()
     recall = str((guide or {}).get("recall") or "").strip()
-    app_parts = [p for p in (approach, f"核心贡献：{contribution}" if contribution else "") if p]
+    app_parts = [
+        p for p in (approach, tr("核心贡献：{0}", contribution) if contribution else "") if p
+    ]
     if not app_parts and recall:
         app_parts.append(recall)
     app_refs: list[dict[str, Any]] = []
@@ -230,7 +233,7 @@ def _build_paper_row(
             if ref:
                 app_refs.append(ref)
     approach_cell = {
-        "summary": "\n".join(app_parts) or "暂未记录核心方法（可通过高亮或 AI 梳理补充）",
+        "summary": "\n".join(app_parts) or tr("暂未记录核心方法（可通过高亮或 AI 梳理补充）"),
         "evidence_refs": _dedupe_refs(app_refs),
     }
 
@@ -258,12 +261,12 @@ def _build_paper_row(
         for unit in highlights[:4]:
             quote = str(unit.reading_source.get("quote") or "").strip()
             if quote:
-                claim_lines.append(f"· [高亮 p.{unit.page}] {quote[:140]}")
+                claim_lines.append(tr("· [高亮 p.{0}] {1}", unit.page, quote[:140]))
                 claim_refs.append(
                     {"paper_id": pid, "citation_key": ck, "page": unit.page, "quote": quote[:220]}
                 )
     claims_cell = {
-        "summary": "\n".join(claim_lines) or "暂无已梳理的论点或高亮摘录",
+        "summary": "\n".join(claim_lines) or tr("暂无已梳理的论点或高亮摘录"),
         "evidence_refs": _dedupe_refs(claim_refs, limit=5),
     }
 
@@ -272,10 +275,10 @@ def _build_paper_row(
     lim_refs: list[dict[str, Any]] = []
     checks = (guide.get("frameworkChecks") or {}) if isinstance(guide, dict) else {}
     for chk_key, chk_label in (
-        ("premises", "前提"),
-        ("boundaries", "边界"),
-        ("alternatives", "替代解释"),
-        ("tests", "待检验"),
+        ("premises", tr("前提")),
+        ("boundaries", tr("边界")),
+        ("alternatives", tr("替代解释")),
+        ("tests", tr("待检验")),
     ):
         chk = checks.get(chk_key)
         if isinstance(chk, dict) and str(chk.get("text") or "").strip():
@@ -299,7 +302,7 @@ def _build_paper_row(
             if len(lim_lines) >= 4:
                 break
     limitations_cell = {
-        "summary": "\n".join(lim_lines[:4]) or "暂无前提或失效边界记录",
+        "summary": "\n".join(lim_lines[:4]) or tr("暂无前提或失效边界记录"),
         "evidence_refs": _dedupe_refs(lim_refs),
     }
 
@@ -344,13 +347,13 @@ def build_comparison_matrix(
         if len(set(years)) >= 2
         else (f" ({years[0]})" if years else "")
     )
-    resolved_title = title.strip() or f"跨文献对比 · {len(rows)} 篇{span}"
+    resolved_title = title.strip() or tr("跨文献对比 · {0} 篇{1}", len(rows), span)
     summary_lines = [
-        f"共对比 **{len(rows)}** 篇文献（按年份升序排列）："
+        tr("共对比 **{0}** 篇文献（按年份升序排列）：", len(rows))
         + " → ".join(f"[{r['citation_key']}]" for r in rows)
     ]
     if focus.strip():
-        summary_lines.append(f"对比关注点：{focus.strip()}")
+        summary_lines.append(tr("对比关注点：{0}", focus.strip()))
 
     now = time.time()
     return {
@@ -486,7 +489,7 @@ async def _run_comparison_agent(
     agent = Agent(
         model=model,
         output_type=PromptedOutput(SynthesizedComparisonOutput),
-        instructions=MULTI_PAPER_PROMPT,
+        instructions=answer_in_locale(MULTI_PAPER_PROMPT),
         model_settings=ModelSettings(
             max_tokens=max(int(model_cfg.get("max_output_tokens", 4096)), 4096),
             temperature=0.1,
@@ -698,13 +701,13 @@ def export_comparison_markdown_bundle(
     matrix: dict[str, Any], papers_by_id: dict[str, dict[str, Any]]
 ) -> str:
     """Export comparison matrix table, prose synthesis, and BibTeX bibliography entries."""
-    lines: list[str] = [f"# {matrix.get('title') or '跨文献对比矩阵'}", ""]
+    lines: list[str] = [f"# {matrix.get('title') or tr('跨文献对比矩阵')}", ""]
     if matrix.get("focus_question"):
-        lines.append(f"**研究关注点**：{matrix['focus_question']}")
+        lines.append(tr("**研究关注点**：{0}", matrix["focus_question"]))
         lines.append("")
 
     columns = matrix.get("columns") or []
-    headers = ["文献 / 年份", *[str(col.get("label") or col.get("key")) for col in columns]]
+    headers = [tr("文献 / 年份"), *[tr(str(col.get("label") or col.get("key"))) for col in columns]]
     lines.append("| " + " | ".join(headers) + " |")
     lines.append("| " + " | ".join("---" for _ in headers) + " |")
 
@@ -728,12 +731,12 @@ def export_comparison_markdown_bundle(
 
     lines.append("")
     if matrix.get("synthesis_markdown"):
-        lines.append("## 跨文献综合对比")
+        lines.append(tr("## 跨文献综合对比"))
         lines.append("")
         lines.append(str(matrix["synthesis_markdown"]).strip())
         lines.append("")
 
-    lines.append("## BibTeX 参考文献")
+    lines.append(tr("## BibTeX 参考文献"))
     lines.append("")
     lines.append("```bibtex")
     bib_entries: list[str] = []

@@ -6,6 +6,11 @@
     'Noto Serif SC', 'Source Han Serif SC', Georgia, 'Times New Roman', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
+  /* Small text, by what it is for: nothing in the interface goes below --text-aux. */
+  --text-aux: 12px; /* page numbers, times, counts, badges */
+  --text-ui: 13px; /* buttons, tabs, menus, forms, hints */
+  --text-body: 14px; /* what is read: notes, quotes, translations, summaries, answers */
+
   --app-toolbar-height: 56px;
   --reader-head-height: 48px;
   --reader-toolbar-height: 40px;
@@ -326,7 +331,7 @@
   border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--ink-secondary);
-  font-size: 13px;
+  font-size: var(--text-ui);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -343,4 +348,13 @@
   50% {
     stroke-opacity: 0.96;
   }
+}
+
+/* The same characters are drawn differently in Japanese: ask for Japanese fonts first. */
+:root:lang(ja) {
+  --font-sans:
+    Inter, system-ui, -apple-system, 'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans CJK JP', sans-serif;
+  --font-serif:
+    'Noto Serif JP', 'Source Han Serif', 'Yu Mincho', Georgia, 'Times New Roman', system-ui,
+    sans-serif;
 }

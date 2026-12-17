@@ -35,7 +35,7 @@
   border-radius: 999px;
   background: transparent;
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--text-ui);
   font-weight: 500;
   cursor: pointer;
   transition:
@@ -126,7 +126,7 @@
   border: none;
   background: transparent;
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--text-ui);
   padding: 4px 8px;
   border-radius: 999px;
   cursor: pointer;
@@ -142,7 +142,7 @@
 }
 
 .pdf-ink-status {
-  font-size: 11px;
+  font-size: var(--text-aux);
   color: var(--ink-muted);
   padding: 0 2px;
 }
@@ -156,7 +156,7 @@
   border-radius: 999px;
   background: var(--accent-solid);
   color: var(--ink-on-accent);
-  font-size: 12px;
+  font-size: var(--text-ui);
   font-weight: 600;
   padding: 4px 12px;
   cursor: pointer;

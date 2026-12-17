@@ -1,0 +1,38 @@
+/* 引用悬停: the bibliography entry a citation link points at, shown beside the link. */
+.anchored-popover.citation-hover[popover] {
+  --target-anchor: --citation-hover-link;
+  width: max-content;
+  max-width: min(440px, calc(100vw - 16px));
+  max-height: min(320px, 50dvh);
+  overflow: auto;
+  padding: 10px 12px;
+}
+@supports (anchor-name: --x) and (position-area: bottom span-right) {
+  .anchored-popover.citation-hover[popover] {
+    position-area: bottom span-right;
+    /* The gap sits on both sides so a card flipped above the link keeps it too. */
+    margin: 4px 0;
+  }
+}
+.citation-hover-meta {
+  margin: 0 0 4px;
+  font-size: var(--text-aux);
+  color: var(--ink-muted);
+}
+.citation-hover-text {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.citation-hover-text strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.citation-hover-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}

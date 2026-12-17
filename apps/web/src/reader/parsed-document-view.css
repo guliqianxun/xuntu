@@ -29,7 +29,7 @@
 }
 
 .parsed-doc-badge {
-  font-size: 12px;
+  font-size: var(--text-aux);
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 999px;
@@ -42,7 +42,7 @@
 }
 
 .parsed-doc-count {
-  font-size: 12px;
+  font-size: var(--text-aux);
   color: var(--ink-muted);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -55,7 +55,7 @@
 }
 
 .parsed-doc-pill {
-  font-size: 12px;
+  font-size: var(--text-ui);
   line-height: 1.4;
   padding: 3px 9px;
   border-radius: 6px;
@@ -97,7 +97,7 @@
   padding: 32px 20px;
   text-align: center;
   color: var(--ink-muted);
-  font-size: 14px;
+  font-size: var(--text-body);
   font-family: var(--font-sans);
 }
 
@@ -133,7 +133,7 @@
 }
 
 .parsed-doc-page-jump {
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   font-weight: 600;
   padding: 2px 10px;
   border-radius: 999px;
@@ -144,7 +144,7 @@
 }
 
 .parsed-doc-page-stats {
-  font-size: 11.5px;
+  font-size: var(--text-aux);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -208,14 +208,14 @@
 }
 
 .parsed-doc-author-name {
-  font-size: 13px;
+  font-size: var(--text-ui);
   font-weight: 600;
   color: var(--ink);
   line-height: 1.35;
 }
 
 .parsed-doc-author-meta {
-  font-size: 11px;
+  font-size: var(--text-aux);
   color: var(--ink-muted);
   line-height: 1.35;
   word-break: break-word;
@@ -249,7 +249,7 @@
 }
 
 .parsed-doc-block.is-list-item {
-  font-size: 14px;
+  font-size: var(--text-body);
   line-height: 1.7;
   padding-left: 18px;
   white-space: normal;
@@ -257,7 +257,7 @@
 }
 
 .parsed-doc-block.is-note {
-  font-size: 12.5px;
+  font-size: var(--text-body);
   line-height: 1.55;
   color: var(--ink-muted);
   white-space: normal;
@@ -289,7 +289,7 @@
 }
 
 .parsed-doc-item-tag {
-  font-size: 11px;
+  font-size: var(--text-aux);
   color: var(--ink-muted);
 }
 
@@ -301,7 +301,7 @@
 }
 
 .parsed-doc-mini-btn {
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   line-height: 1.35;
   padding: 2px 8px;
   border-radius: var(--radius-xs);
@@ -357,7 +357,7 @@
   width: 100%;
   box-sizing: border-box;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--text-ui);
   line-height: 1.5;
   padding: 8px 10px;
   border-radius: 6px;
@@ -369,7 +369,7 @@
 
 .parsed-doc-eq-warn {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-ui);
   color: var(--status-danger-ink);
 }
 
@@ -381,7 +381,7 @@
 
 .parsed-doc-block.is-code {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-ui);
   background: var(--code-bg);
   padding: 10px 12px;
   overflow-x: auto;
@@ -404,7 +404,7 @@
 }
 
 .parsed-doc-caption {
-  font-size: 12.5px;
+  font-size: var(--text-body);
   font-weight: 500;
   color: var(--ink-secondary);
   margin-top: 8px;
@@ -425,7 +425,7 @@
 .parsed-doc-table-wrap table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: var(--text-body);
   background: var(--surface);
   border-top: 2px solid var(--ink-secondary);
   border-bottom: 2px solid var(--ink-secondary);
@@ -496,7 +496,7 @@
   border: none;
   background: transparent;
   color: var(--ink-muted);
-  font-size: 12px;
+  font-size: var(--text-ui);
   padding: 3px 8px;
   border-radius: var(--radius-xs);
   cursor: pointer;
@@ -516,7 +516,7 @@
   justify-content: space-between;
   gap: 6px;
   padding: 4px 2px 6px;
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   color: var(--ink-muted);
   flex-wrap: wrap;
 }
@@ -535,7 +535,7 @@
   border: none;
   background: transparent;
   color: var(--ink-muted);
-  font-size: 11.5px;
+  font-size: var(--text-ui);
   padding: 2px 7px;
   border-radius: 4px;
   cursor: pointer;

@@ -1,6 +1,7 @@
 import { useId, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import { track } from '../app/usage';
+import { CopyBibtexButton, ReaderBackButton, ReaderSidebarButton } from './PaperReaderToolbar';
 import { ReaderIcon } from './ReaderIcon';
 import { WebTextSearch } from './WebTextSearch';
 import type { WebSnapshot } from './web-article-state';
@@ -14,6 +15,7 @@ export function WebArticleToolbar({
   outlineCount,
   currentSectionIdx,
   currentSectionTitle,
+  backTo,
   zoom,
   formatBadge,
   busy,
@@ -36,6 +38,8 @@ export function WebArticleToolbar({
   outlineCount: number;
   currentSectionIdx: number;
   currentSectionTitle: string;
+  /** After a jump, the place it was made from. */
+  backTo: string | null;
   zoom: number;
   formatBadge: { className: string; label: string };
   /** A highlight save is in flight (the reload button waits for it). */
@@ -105,6 +109,7 @@ export function WebArticleToolbar({
             ))}
           </select>
         </label>
+        <ReaderBackButton to={backTo} />
         <span className="reader-toolbar-divider" aria-hidden="true" />
         <span className={`paper-icon ${formatBadge.className}`}>{formatBadge.label}</span>
       </div>
@@ -167,20 +172,14 @@ export function WebArticleToolbar({
             />
           </svg>
         </button>
-        <button
-          type="button"
-          className="reader-icon-button"
-          aria-label={notesOpen ? '收起阅读侧栏' : '打开研读与笔记'}
-          aria-expanded={notesOpen}
-          aria-controls={`paper-notes-${paperId}`}
-          title={notesOpen ? '收起阅读侧栏' : '打开研读与笔记'}
-          onClick={() => {
+        <ReaderSidebarButton
+          paperId={paperId}
+          open={notesOpen}
+          onToggle={() => {
             track('web.notes');
             onToggleNotes();
           }}
-        >
-          <ReaderIcon name="notes" />
-        </button>
+        />
         <WebTextSearch
           blocks={snapshot?.blocks || []}
           active={searchActive}
@@ -220,6 +219,7 @@ export function WebArticleToolbar({
                 打开原始网页 ↗
               </a>
             )}
+            <CopyBibtexButton paperId={paperId} />
             <button
               type="button"
               className="button small"

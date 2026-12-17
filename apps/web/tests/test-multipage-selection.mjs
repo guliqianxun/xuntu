@@ -871,7 +871,6 @@ const create = runInNewContext(
     excerpt: mixed,
     busy: false,
     pendingSave: pendingCreation,
-    noteStatus: { busy: false },
     conflict: false,
     window: {
       getSelection: () => ({ ...mixedSelection, removeAllRanges: () => events.push('clear') }),
@@ -885,8 +884,6 @@ const create = runInNewContext(
       events.push(['replace', workspace.document.annotations.length]),
     setSelectedId: (id) => events.push(['selected', id]),
     setHistorical: () => {},
-    setNotesOpen: () => events.push('comment'),
-    setReadingTab: () => {},
     setExcerpt: () => {},
     setMessage: () => {},
     saveAnnotations: () => {
@@ -896,11 +893,11 @@ const create = runInNewContext(
     setAnnotationError: (message) => creationErrors.push(message),
   },
 );
-create('#ffd400', true);
-assert.deepEqual(events, [['replace', 3], ['selected', 'created-0'], 'comment', 'clear', 'save']);
+assert.deepEqual([...create('#ffd400')], ['created-0', 'created-1', 'created-2']);
+assert.deepEqual(events, [['replace', 3], ['selected', 'created-0'], 'clear', 'save']);
 assert.deepEqual(creationErrors, []);
 selectedPages.current.delete(2);
-create('#ffd400');
+assert.deepEqual([...create('#ffd400')], []);
 assert.equal(
   events.filter((event) => event === 'save').length,
   1,
@@ -920,49 +917,6 @@ assert.equal(
   'An active save blocks a second capture before registry inspection',
 );
 assert.equal(events.filter((event) => event === 'save').length, 1);
-
-// The reading-guide selection uses the same fresh DOM/provenance check as annotation capture.
-let readingCaptureNode;
-function findReadingCapture(node) {
-  if (ts.isFunctionDeclaration(node) && node.name?.text === 'captureReadingSelection')
-    readingCaptureNode = node;
-  ts.forEachChild(node, findReadingCapture);
-}
-findReadingCapture(reader);
-assert.ok(readingCaptureNode);
-const readingSources = [],
-  readingErrors = [];
-const readingPages = { current: new Map(mixedPages.map((page) => [page.pageNumber, page])) };
-const captureReading = runInNewContext(
-  ts.transpileModule(readingCaptureNode.getText(reader), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022 },
-  }).outputText + '\ncaptureReadingSelection;',
-  {
-    excerpt: mixed,
-    window: { getSelection: () => ({ ...mixedSelection, removeAllRanges: () => {} }) },
-    selectionPageRegistry: readingPages,
-    machineLayout: layout,
-    readPdfSelectionParts,
-    structuredClone,
-    crypto: { randomUUID: () => 'reading-source' },
-    setGuideSelection: (value) => readingSources.push(value),
-    setNotesOpen: () => {},
-    setExcerpt: () => {},
-    setMessage: () => {},
-    setAnnotationError: (value) => readingErrors.push(value),
-  },
-);
-captureReading();
-assert.deepEqual(readingSources[0].parts, mixed);
-assert.notEqual(readingSources[0].parts, mixed, 'Keep an independent selection snapshot');
-assert.deepEqual(readingSources[0].parts[1].xuntu_text_source, mixed[1].xuntu_text_source);
-readingPages.current.delete(2);
-captureReading();
-assert.equal(readingSources.length, 1, 'A stale mixed selection cannot create reading evidence');
-assert.equal(readingErrors.length, 1);
-console.log(
-  'Reading selection: real capture handler preserves mixed-page provenance and rejects stale DOM selection.',
-);
 
 // Zero-advance PDF.js kerning spaces between underlined/styled glyphs are omitted while real word spaces remain.
 {

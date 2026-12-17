@@ -3,7 +3,14 @@ import { api } from '../app/api.ts';
 
 /** The user's judgement of a paper and the problems found in it (backend: paper_critique.py). */
 /** A grade the user defined: the seal's character, its name, and whether it marks a problem. */
-export type VerdictGrade = { key: string; seal: string; label: string; negative: boolean };
+/** `reference_only`: 器, worth keeping to look things up in, never as support for a claim. */
+export type VerdictGrade = {
+  key: string;
+  seal: string;
+  label: string;
+  negative: boolean;
+  reference_only: boolean;
+};
 /** '' = not classified: a 朱批 can be just ✗ or ？ with a note. */
 export type ProblemKind =
   '' | 'factual' | 'method' | 'overclaim' | 'logic' | 'citation' | 'irreproducible';
@@ -178,10 +185,11 @@ export function useCritique(paperId: string) {
     };
   }, [paperId]);
   const mark = useCallback(
-    (highlightId: string, severity: ProblemSeverity) =>
-      markProblem(paperId, highlightId, severity).then((id) =>
-        setFocusRequest((previous) => ({ id, seq: (previous?.seq ?? 0) + 1 })),
-      ),
+    // `focusNote`: only when the 朱批 list is on screen, so a later visit never grabs the cursor.
+    (highlightId: string, severity: ProblemSeverity, focusNote = true) =>
+      markProblem(paperId, highlightId, severity).then((id) => {
+        if (focusNote) setFocusRequest((previous) => ({ id, seq: (previous?.seq ?? 0) + 1 }));
+      }),
     [paperId],
   );
   return { critique, error, mark, focusRequest };

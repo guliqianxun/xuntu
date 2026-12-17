@@ -77,7 +77,7 @@ export function HighlightEditor({
           placeholder="记录自己的解释或疑问；上方原文保持不变"
         />
       </label>
-      <p className="muted">删除{label}不影响已锁定的证据锚点与已保存的笔记出处。</p>
+      <p className="muted">删除{label}不影响已锁定的出处与已保存的笔记。</p>
       {readOnlyReason && <p role="status">{readOnlyReason}</p>}
       {!readOnlyReason && deleteDisabledReason && <p role="status">{deleteDisabledReason}</p>}
       <button

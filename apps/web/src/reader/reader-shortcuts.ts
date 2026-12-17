@@ -40,6 +40,7 @@ export function readerShortcutAction(context: ShortcutContext) {
     return `highlight-${c.key}` as
       'highlight-1' | 'highlight-2' | 'highlight-3' | 'highlight-4' | 'highlight-5';
   }
+  if (c.key === 'Enter' && c.canHighlight) return 'comment';
   if (c.key === 'Enter' && c.canEdit && !c.hasTextSelection) return 'edit';
   if ((c.key === 'Delete' || c.key === 'Backspace') && c.canDelete && !c.hasTextSelection)
     return 'delete';

@@ -40,7 +40,7 @@ export function PendingReadingSource({
     <article
       className={`pending-source-card ${placing ? 'is-placing' : ''} ${ghost ? 'is-dragging' : ''}`}
       tabIndex={disabled ? -1 : 0}
-      aria-label="待关联原文卡片"
+      aria-label="待归入的原文卡片"
       aria-description="拖到空白画布新增节点，拖到已有节点追加原文。也可按回车后选择位置。"
       title="拖入画布或节点"
       onPointerDown={(event) => {
@@ -109,7 +109,7 @@ export function PendingReadingSource({
         className="reader-icon-button"
         disabled={disabled}
         aria-pressed={placing}
-        aria-label={placing ? '取消放置原文' : '放置待关联原文'}
+        aria-label={placing ? '取消放置原文' : '放置待归入的原文'}
         title={placing ? '取消放置' : '放入画布'}
         onClick={onPlace}
       >

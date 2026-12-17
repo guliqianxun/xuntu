@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DATA_MIGRATION_EVENT, type LibraryPaper } from '../library/library-state';
 import { emitRssChanged } from '../library/rss-types';
 import { Badge, ChoiceCardGroup, SurfaceCard, type ChoiceCardOption } from '../ui';
+import { CarryPanel } from './CarryPanel';
 import { OPEN_SETTINGS_EVENT, type SettingsSection } from './ServerSettings';
 import { api, ApiError } from './api';
 import {
   getCachedMigrationStatus,
   setCachedMigrationStatus,
+  type MigrationConflict,
   type MigrationStatus,
   type MissingPdfItem,
 } from './runtime-cache';
@@ -30,6 +32,7 @@ export type MigrationImportResult = {
   artifacts_restored: number;
   settings_applied: boolean;
   missing_pdf_count: number;
+  conflict_count: number;
   warnings: string[];
 };
 
@@ -96,7 +99,7 @@ export function DataMigrationPanel({
   const [status, setStatus] = useState<MigrationStatus | null>(() => getCachedMigrationStatus());
   const [loadingStatus, setLoadingStatus] = useState(() => !getCachedMigrationStatus());
   const [busyAction, setBusyAction] = useState<
-    null | 'export' | 'import' | 'relink-library' | 'attach-files'
+    null | 'export' | 'carry' | 'import' | 'relink-library' | 'attach-files'
   >(null);
   const [progressText, setProgressText] = useState('');
   const [error, setError] = useState('');
@@ -142,17 +145,34 @@ export function DataMigrationPanel({
     void refreshStatus();
   }, [refreshStatus]);
 
-  async function runExport() {
-    setBusyAction('export');
-    setError('');
-    setNotice('');
-    try {
-      const params = new URLSearchParams({
+  const runExport = () =>
+    downloadBundle(
+      'export',
+      new URLSearchParams({
         scope: exportScope,
         include_parse_artifacts: String(exportParseArtifacts),
         include_agent: String(exportAgent),
         include_settings: String(exportSettings),
+      }),
+    );
+
+  async function dismissConflict(conflict: MigrationConflict) {
+    setError('');
+    try {
+      await api(`/migration/conflicts/${conflict.paper_id}/${conflict.name}`, {
+        method: 'DELETE',
       });
+      await refreshStatus();
+    } catch (failure) {
+      setError((failure as Error).message);
+    }
+  }
+
+  async function downloadBundle(action: 'export' | 'carry', params: URLSearchParams) {
+    setBusyAction(action);
+    setError('');
+    setNotice('');
+    try {
       const response = await fetch(`/api/migration/export?${params.toString()}`);
       if (!response.ok) {
         const body = await response
@@ -161,10 +181,9 @@ export function DataMigrationPanel({
         throw new ApiError(response.status, body.detail);
       }
       const blob = await response.blob();
-      const fallback = `xuntu-${exportScope}.zip`;
       const filename = parseContentDispositionFilename(
         response.headers.get('Content-Disposition'),
-        fallback,
+        `xuntu-${params.get('scope')}.zip`,
       );
       const url = URL.createObjectURL(blob);
       try {
@@ -211,6 +230,8 @@ export function DataMigrationPanel({
       if (result.web_assets_restored) parts.push(`恢复网页图片 ${result.web_assets_restored} 张`);
       if (result.artifacts_restored)
         parts.push(`恢复解析/笔记附件 ${result.artifacts_restored} 个`);
+      if (result.conflict_count)
+        parts.push(`两边都改过 ${result.conflict_count} 份（较早的那份也留着）`);
       setNotice(
         parts.length > 0
           ? `迁移包导入完成：${parts.join('，')}。`
@@ -384,6 +405,13 @@ export function DataMigrationPanel({
           </div>
         </section>
 
+        <CarryPanel
+          busy={busy}
+          exporting={busyAction === 'carry'}
+          formatBytes={formatBytes}
+          onExport={(params) => void downloadBundle('carry', params)}
+        />
+
         <SurfaceCard as="section" padding="md" className="migration-card">
           <div className="migration-card-head">
             <h3>导出迁移包</h3>
@@ -513,6 +541,37 @@ export function DataMigrationPanel({
                   ))}
                 </ul>
               )}
+            </div>
+          )}
+
+          {!!status?.conflicts?.length && (
+            <div className="migration-result-box">
+              <strong>两边都改过</strong>
+              <p>已用较晚的那份，另一份留在这里。指南可以下载后在文档的「导入记录」里换回来。</p>
+              <ul className="migration-conflicts">
+                {status.conflicts.map((conflict) => (
+                  <li key={`${conflict.paper_id}/${conflict.name}`}>
+                    <span title={conflict.title}>
+                      {conflict.kind === 'guide' ? '指南' : '自由笔记'} · {conflict.title}
+                    </span>
+                    <a
+                      className="text-button"
+                      href={`/api/migration/conflicts/${conflict.paper_id}/${conflict.name}`}
+                      download
+                    >
+                      下载另一份
+                    </a>
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={busy}
+                      onClick={() => void dismissConflict(conflict)}
+                    >
+                      不要了
+                    </button>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
         </SurfaceCard>

@@ -65,6 +65,11 @@
   color: var(--accent-ink);
 }
 
+.critique-seal.is-tool {
+  border-color: var(--ink-secondary);
+  color: var(--ink-secondary);
+}
+
 .critique-seals {
   display: flex;
   gap: 6px;
@@ -94,6 +99,10 @@
 
 .critique-seal-button:is([aria-pressed='true'], [aria-checked='true']) .critique-seal.is-good {
   background: var(--accent-soft);
+}
+
+.critique-seal-button:is([aria-pressed='true'], [aria-checked='true']) .critique-seal.is-tool {
+  background: var(--surface-muted);
 }
 
 /* Handwritten fields: no box, just vermilion ink on the page. (Out-ranks .reading-guide textarea.) */
@@ -154,7 +163,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.8rem;
+  font-size: var(--text-ui);
   color: var(--muted);
 }
 
@@ -291,7 +300,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.8rem;
+  font-size: var(--text-ui);
 }
 
 .critique-review-notice,

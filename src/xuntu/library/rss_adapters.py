@@ -10,7 +10,7 @@ from pathlib import PurePosixPath
 from typing import Any, Literal
 from urllib.parse import parse_qs, unquote, urlparse, urlsplit
 
-SourceKind = Literal["rss", "hf_papers", "hf_models", "github_trending"]
+SourceKind = Literal["rss", "hf_papers", "hf_models", "github_trending", "openalex"]
 
 _HF_ARXIV_IN_TEXT_RE = re.compile(
     r"(?:arxiv\.org/(?:abs|html|pdf)/|huggingface\.co/papers/|arxiv:)((?:\d{4}\.\d{4,5}|[a-z\-]+/\d{7})(?:v\d+)?)",
@@ -59,6 +59,8 @@ def detect_source_kind(url: str) -> SourceKind:
         path == "/trending" or path.startswith("/trending/")
     ):
         return "github_trending"
+    if host == "api.openalex.org" and path == "/works":
+        return "openalex"
     return "rss"
 
 

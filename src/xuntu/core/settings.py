@@ -262,6 +262,7 @@ class CredentialsUpdate(BaseModel):
     deepseek_api_key: str | None = Field(default=None, max_length=512)
     model_api_key: str | None = Field(default=None, max_length=512)
     xuntu_cloud_api_key: str | None = Field(default=None, max_length=512)
+    openalex_api_key: str | None = Field(default=None, max_length=512)
     profile_keys: dict[str, str] | None = None
 
     @model_validator(mode="before")

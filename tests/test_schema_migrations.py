@@ -16,14 +16,14 @@ def _index_names(db: sqlite3.Connection) -> set[str]:
     return {str(row[0]) for row in rows}
 
 
-def test_fresh_db_migrates_to_v2_and_is_idempotent(tmp_path: Path) -> None:
+def test_fresh_db_migrates_to_latest_and_is_idempotent(tmp_path: Path) -> None:
     db_path = tmp_path / "fresh.sqlite3"
     with closing(sqlite3.connect(db_path)) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 0
 
         version = run_schema_migrations(db)
-        assert version == LATEST_SCHEMA_VERSION == 2
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert version == LATEST_SCHEMA_VERSION == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
 
         rows_first = db.execute(
             "SELECT version, name, applied_at FROM schema_migrations ORDER BY version"
@@ -31,19 +31,20 @@ def test_fresh_db_migrates_to_v2_and_is_idempotent(tmp_path: Path) -> None:
         assert [(r[0], r[1]) for r in rows_first] == [
             (1, "v1_baseline_ledger"),
             (2, "v2_indexes_and_compatibility"),
+            (3, "v3_reading_positions"),
         ]
         assert all(isinstance(r[2], float) and r[2] > 0 for r in rows_first)
 
         # Second run must be a no-op with identical timestamps.
         second_version = run_schema_migrations(db)
-        assert second_version == 2
+        assert second_version == 3
         rows_second = db.execute(
             "SELECT version, name, applied_at FROM schema_migrations ORDER BY version"
         ).fetchall()
         assert rows_second == rows_first
 
 
-def test_legacy_unversioned_db_upgrades_cleanly_to_v2(tmp_path: Path) -> None:
+def test_legacy_unversioned_db_upgrades_cleanly_to_latest(tmp_path: Path) -> None:
     db_path = tmp_path / "legacy.sqlite3"
     with closing(sqlite3.connect(db_path)) as db:
         db.row_factory = sqlite3.Row
@@ -99,8 +100,8 @@ def test_legacy_unversioned_db_upgrades_cleanly_to_v2(tmp_path: Path) -> None:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 0
 
         version = run_schema_migrations(db)
-        assert version == 2
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert version == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
 
         applied = [
             int(row["version"])
@@ -108,7 +109,7 @@ def test_legacy_unversioned_db_upgrades_cleanly_to_v2(tmp_path: Path) -> None:
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
         ]
-        assert applied == [1, 2]
+        assert applied == [1, 2, 3]
 
         # Existing rows and organization ledger remain intact.
         assert (
@@ -136,6 +137,28 @@ def test_legacy_unversioned_db_upgrades_cleanly_to_v2(tmp_path: Path) -> None:
             "idx_rss_entries_starred_pub",
         }
         assert expected_indexes.issubset(indexes)
+
+
+def test_library_already_at_v2_gains_reading_positions_and_keeps_its_rows(tmp_path: Path) -> None:
+    with closing(sqlite3.connect(tmp_path / "v2.sqlite3")) as db:
+        db.executescript(
+            """
+            CREATE TABLE papers (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+            INSERT INTO papers VALUES ('p1', '{"id": "p1"}');
+            CREATE TABLE schema_migrations (
+                version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at REAL NOT NULL
+            );
+            INSERT INTO schema_migrations VALUES
+                (1, 'v1_baseline_ledger', 11.0), (2, 'v2_indexes_and_compatibility', 12.0);
+            PRAGMA user_version = 2;
+            """
+        )
+        assert run_schema_migrations(db) == 3
+        ledger = db.execute("SELECT version, applied_at FROM schema_migrations").fetchall()
+        assert ledger[:2] == [(1, 11.0), (2, 12.0)], "earlier migrations are not run again"
+        assert [row[0] for row in ledger] == [1, 2, 3]
+        assert db.execute("SELECT COUNT(*) FROM papers").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM reading_positions").fetchone()[0] == 0
 
 
 def test_future_schema_version_rejected_with_runtime_error(tmp_path: Path) -> None:

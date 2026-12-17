@@ -1,0 +1,2 @@
+# Installers are too big to host here. Installed copies only know /updates/, so they can move later.
+/updates/download/* https://github.com/guliqianxun/xuntu/releases/download/:splat 302

@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, session, shell } = require('electron');
 const { spawn, execFile } = require('node:child_process');
 const path = require('node:path');
 const readline = require('node:readline');
@@ -13,10 +13,15 @@ const {
   resolveSidecarBinary,
   shouldUseWaylandHint,
 } = require('./paths.cjs');
+const { shellText } = require('./text.cjs');
+const { createUpdater, resolveUpdateMode } = require('./updates.cjs');
+
+const t = (text, value) => shellText(app.getLocale(), text, value);
 
 const APP_ID = 'io.xuntu.desktop';
 const WINDOW_TITLE = 'xuntu · 科研论文工作台';
 const SMOKE_EXIT_ON_READY = process.env.XUNTU_SMOKE_EXIT_ON_READY === '1';
+const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 // Configure Linux Wayland + Chinese IME (fcitx5/ibus) cleanly when running in a Wayland session.
 if (shouldUseWaylandHint(process.platform, process.env)) {
@@ -89,53 +94,53 @@ function buildApplicationMenu() {
     {
       label: app.name,
       submenu: [
-        { role: 'about', label: '关于 xuntu' },
+        { role: 'about', label: t('关于 xuntu') },
         { type: 'separator' },
-        { role: 'services', label: '服务' },
+        { role: 'services', label: t('服务') },
         { type: 'separator' },
-        { role: 'hide', label: '隐藏 xuntu' },
-        { role: 'hideOthers', label: '隐藏其他' },
-        { role: 'unhide', label: '全部显示' },
+        { role: 'hide', label: t('隐藏 xuntu') },
+        { role: 'hideOthers', label: t('隐藏其他') },
+        { role: 'unhide', label: t('全部显示') },
         { type: 'separator' },
-        { role: 'quit', label: '退出 xuntu' },
+        { role: 'quit', label: t('退出 xuntu') },
       ],
     },
     {
-      label: '编辑',
+      label: t('编辑'),
       submenu: [
-        { role: 'undo', label: '撤销' },
-        { role: 'redo', label: '重做' },
+        { role: 'undo', label: t('撤销') },
+        { role: 'redo', label: t('重做') },
         { type: 'separator' },
-        { role: 'cut', label: '剪切' },
-        { role: 'copy', label: '拷贝' },
-        { role: 'paste', label: '粘贴' },
-        { role: 'pasteAndMatchStyle', label: '粘贴并匹配样式' },
-        { role: 'delete', label: '删除' },
-        { role: 'selectAll', label: '全选' },
+        { role: 'cut', label: t('剪切') },
+        { role: 'copy', label: t('拷贝') },
+        { role: 'paste', label: t('粘贴') },
+        { role: 'pasteAndMatchStyle', label: t('粘贴并匹配样式') },
+        { role: 'delete', label: t('删除') },
+        { role: 'selectAll', label: t('全选') },
       ],
     },
     {
-      label: '视图',
+      label: t('视图'),
       submenu: [
-        { role: 'reload', label: '重新加载' },
-        { role: 'forceReload', label: '强制重新加载' },
-        { role: 'toggleDevTools', label: '开发者工具' },
+        { role: 'reload', label: t('重新加载') },
+        { role: 'forceReload', label: t('强制重新加载') },
+        { role: 'toggleDevTools', label: t('开发者工具') },
         { type: 'separator' },
-        { role: 'resetZoom', label: '实际大小' },
-        { role: 'zoomIn', label: '放大' },
-        { role: 'zoomOut', label: '缩小' },
+        { role: 'resetZoom', label: t('实际大小') },
+        { role: 'zoomIn', label: t('放大') },
+        { role: 'zoomOut', label: t('缩小') },
         { type: 'separator' },
-        { role: 'togglefullscreen', label: '切换全屏' },
+        { role: 'togglefullscreen', label: t('切换全屏') },
       ],
     },
     {
-      label: '窗口',
+      label: t('窗口'),
       submenu: [
-        { role: 'minimize', label: '最小化' },
-        { role: 'zoom', label: '缩放' },
+        { role: 'minimize', label: t('最小化') },
+        { role: 'zoom', label: t('缩放') },
         { type: 'separator' },
-        { role: 'front', label: '前置全部窗口' },
-        { role: 'close', label: '关闭窗口' },
+        { role: 'front', label: t('前置全部窗口') },
+        { role: 'close', label: t('关闭窗口') },
       ],
     },
   ];
@@ -162,6 +167,11 @@ function installSecurityHeaders() {
     callback(allowed);
   });
 
+  // Without a title the save dialog shows the page's blob: address.
+  session.defaultSession.on('will-download', (_event, item) => {
+    item.setSaveDialogOptions({ title: t('保存到…') });
+  });
+
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     if (!sidecarOrigin || !details.url.startsWith(sidecarOrigin)) {
       callback({ responseHeaders: details.responseHeaders });
@@ -178,7 +188,7 @@ function installSecurityHeaders() {
 
 function createMainWindow() {
   const win = new BrowserWindow({
-    title: WINDOW_TITLE,
+    title: t(WINDOW_TITLE),
     width: 1380,
     height: 880,
     minWidth: 960,
@@ -343,6 +353,41 @@ function shutdownSidecar() {
   return shutdownPromise;
 }
 
+function installUpdater() {
+  const mode = SMOKE_EXIT_ON_READY ? 'off' : resolveUpdateMode({ isPackaged: app.isPackaged });
+  const updater = createUpdater({
+    autoUpdater: mode === 'off' ? null : require('electron-updater').autoUpdater,
+    mode,
+    stopBackend: shutdownSidecar,
+    relaunch: () => {
+      app.relaunch();
+      app.exit(0);
+    },
+    notify: (state) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('updates:changed', state);
+      }
+    },
+  });
+
+  const handle = (channel, action) => {
+    ipcMain.handle(channel, (event) => {
+      // Only the workbench page itself may drive the updater.
+      if (!sidecarOrigin || event.senderFrame?.origin !== sidecarOrigin) {
+        throw new Error('untrusted sender');
+      }
+      return action();
+    });
+  };
+  handle('updates:state', () => updater.getState());
+  handle('updates:check', () => updater.check());
+  handle('updates:download', () => updater.download());
+  handle('updates:install', () => updater.install());
+
+  void updater.check({ silent: true });
+  setInterval(() => void updater.check({ silent: true }), UPDATE_CHECK_INTERVAL_MS).unref();
+}
+
 function startSidecar() {
   const resolved = resolveSidecarBinary({
     platform: process.platform,
@@ -354,7 +399,7 @@ function startSidecar() {
 
   if (!resolved.path) {
     const first = resolved.candidates[0] || 'xuntu-sidecar';
-    reportSplashError(`未找到内置后端程序 (${first})`);
+    reportSplashError(t('未找到内置后端程序 ({0})', first));
     if (SMOKE_EXIT_ON_READY) {
       console.error(`XUNTU_ELECTRON_SMOKE_ERR missing sidecar (${first})`);
       app.exit(1);
@@ -383,7 +428,7 @@ function startSidecar() {
       windowsHide: true,
     });
   } catch (err) {
-    reportSplashError(`启动后端进程失败：${err.message}`);
+    reportSplashError(t('启动后端进程失败：{0}', err.message));
     return;
   }
 
@@ -438,7 +483,7 @@ function startSidecar() {
   child.on('error', (err) => {
     if (isShuttingDown) return;
     reportedError = true;
-    reportSplashError(`启动后端进程失败：${err.message}`);
+    reportSplashError(t('启动后端进程失败：{0}', err.message));
     if (SMOKE_EXIT_ON_READY) {
       console.error('XUNTU_ELECTRON_SMOKE_ERR', err.message);
       app.exit(1);
@@ -452,8 +497,8 @@ function startSidecar() {
     if (isShuttingDown || ready || reportedError) return;
     const detail = stderrTail[stderrTail.length - 1];
     const message = detail
-      ? `后端服务意外退出（${detail}），请检查数据目录锁或日志文件 desktop-sidecar.log。`
-      : '后端服务意外退出，请检查数据目录锁或日志文件 desktop-sidecar.log。';
+      ? t('后端服务意外退出（{0}），请检查数据目录锁或日志文件 desktop-sidecar.log。', detail)
+      : t('后端服务意外退出，请检查数据目录锁或日志文件 desktop-sidecar.log。');
     reportSplashError(message);
     if (SMOKE_EXIT_ON_READY) {
       console.error('XUNTU_ELECTRON_SMOKE_ERR', message);
@@ -478,6 +523,7 @@ if (gotSingleInstanceLock) {
     installSecurityHeaders();
     createMainWindow();
     startSidecar();
+    installUpdater();
 
     if (SMOKE_EXIT_ON_READY) {
       setTimeout(() => {

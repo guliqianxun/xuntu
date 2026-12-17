@@ -13,6 +13,7 @@
 | [pdf-reader.md](pdf-reader.md) | PDF / 网页阅读器与研读侧栏操作说明 |
 | [demo.md](demo.md) | 本地运行与交互示例 |
 | [deployment.md](deployment.md) | Docker Compose 部署、镜像构建与升级步骤 |
+| [apps/site/README.md](../apps/site/README.md) | 官网部署，以及发布新版本给桌面端的步骤 |
 | [backup-and-restore.md](backup-and-restore.md) | `xuntu-backup@1` 数据备份、跨机迁移与断链 PDF 重连 |
 | [reader-performance.md](reader-performance.md) | 阅读加载性能基线与复测方法 |
 | [SECURITY.md](../SECURITY.md) | 本机绑定边界、网络防线、凭据隔离与漏洞报告 |

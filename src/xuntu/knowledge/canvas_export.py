@@ -33,6 +33,7 @@ from typing import Any, Literal
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from xml.sax.saxutils import escape as sax_escape
 
+from xuntu.core.locale import language_tag, tr
 from xuntu.knowledge.workbench_store import WorkbenchStore, snapshot_id_for
 from xuntu.library.paper_store import SourceIntegrityError, open_verified_pdf
 from xuntu.parsing.parse_artifacts import CANONICAL_PROVIDERS, load_verified_parse
@@ -586,7 +587,7 @@ def _format_source_locator(
         return 1, bid
     raw_page = source.get("page")
     if isinstance(raw_page, int) and not isinstance(raw_page, bool) and raw_page >= 1:
-        return raw_page, "全文" if media_kind == "web" else f"p.{raw_page}"
+        return raw_page, tr("全文") if media_kind == "web" else f"p.{raw_page}"
     pos = source.get("position")
     if isinstance(pos, Mapping) and isinstance(pos.get("pageIndex"), int):
         p = int(pos["pageIndex"]) + 1
@@ -752,7 +753,7 @@ def _load_curation_and_data_materials(
                         {
                             "id": fid,
                             "kind": "figure",
-                            "label": str(fig.get("label") or f"图 {f_idx + 1}"),
+                            "label": str(fig.get("label") or tr("图 {0}", f_idx + 1)),
                             "title": str(fig.get("caption") or ""),
                             "page": page_num,
                             "rect": rect,
@@ -770,7 +771,7 @@ def _load_curation_and_data_materials(
                         {
                             "id": tid,
                             "kind": "table",
-                            "label": str(tbl.get("label") or f"表 {t_idx + 1}"),
+                            "label": str(tbl.get("label") or tr("表 {0}", t_idx + 1)),
                             "title": str(tbl.get("caption") or ""),
                             "page": page_num,
                             "rect": rect,
@@ -1083,7 +1084,7 @@ def _build_nodes_and_edges_from_object_canvas(
             page, locator_label = _format_source_locator(source, media_kind)
             if page is None and isinstance(item.get("page"), int) and int(item["page"]) >= 1:
                 page = int(item["page"])
-                locator_label = "全文" if media_kind == "web" else f"p.{page}"
+                locator_label = tr("全文") if media_kind == "web" else f"p.{page}"
             quote_text = _xml_safe_text(source.get("quote") or "").strip() if source else ""
 
             asset: ExportAsset | None = None
@@ -1107,7 +1108,7 @@ def _build_nodes_and_edges_from_object_canvas(
                     y=y,
                     width=width,
                     height=height,
-                    title=title or ("分组" if kind == "group" else raw_id),
+                    title=title or (tr("分组") if kind == "group" else raw_id),
                     markdown=markdown,
                     color=_normalize_canvas_color(item.get("color")),
                     material_kind=mat_kind,
@@ -1137,7 +1138,7 @@ def _build_nodes_and_edges_from_object_canvas(
             to_side = _coerce_canvas_side(raw_e.get("toSide"), inferred_to)
             e_kind = _xml_safe_text(raw_e.get("kind") or "").strip()
             raw_label = _xml_safe_text(raw_e.get("label") or "").strip()
-            label = raw_label or RELATION_LABELS.get(e_kind, e_kind)
+            label = raw_label or tr(RELATION_LABELS.get(e_kind, e_kind))
             edges.append(
                 ExportEdge(
                     id=eid,
@@ -1151,6 +1152,54 @@ def _build_nodes_and_edges_from_object_canvas(
             )
 
     return nodes, edges
+
+
+def _note_group(
+    raw_notes: Any, *, media_kind: str, x: int, y: int, on_board: frozenset[str] = frozenset()
+) -> tuple[list[ExportNode], int]:
+    """The reader's notes as one group of cards, and the height it takes; those on the board are left out."""
+    notes = [
+        item
+        for item in (raw_notes if isinstance(raw_notes, list) else [])
+        if isinstance(item, Mapping) and f"note:{item.get('id')}" not in on_board
+    ]
+    if not notes:
+        return [], 0
+    cols = min(3, len(notes))
+    rows = (len(notes) + cols - 1) // cols
+    nodes = [
+        ExportNode(
+            id="synth-group-inbox",
+            kind="group",
+            x=x,
+            y=y,
+            width=cols * 380 + 40,
+            height=rows * 220 + 70,
+            title=tr("笔记（术语 / 观察 / 疑问）"),
+        )
+    ]
+    for index, item in enumerate(notes):
+        source = item.get("source") if isinstance(item.get("source"), Mapping) else None
+        page, locator = _format_source_locator(source, media_kind)
+        kind = tr(INBOX_KIND_LABELS.get(str(item.get("kind") or ""), tr("原子记录")))
+        title = _xml_safe_text(item.get("title") or "").strip()
+        nodes.append(
+            ExportNode(
+                id=f"synth-inbox-{item.get('id') or f'inbox-{index + 1}'}",
+                kind="note",
+                x=x + 20 + (index % 3) * 380,
+                y=y + 50 + (index // 3) * 220,
+                width=350,
+                height=190,
+                title=f"[{kind}] {title}" if title else kind,
+                markdown=_xml_safe_text(item.get("body") or "").strip(),
+                color="3",
+                page=page,
+                quote=_xml_safe_text(source.get("quote") or "").strip() if source else "",
+                locator_label=locator,
+            )
+        )
+    return nodes, rows * 220 + 110
 
 
 def _synthesize_fallback_board(
@@ -1185,7 +1234,7 @@ def _synthesize_fallback_board(
                 from_side=fs,
                 to_side=ts,
                 kind=kind,
-                label=label or RELATION_LABELS.get(kind, kind),
+                label=label or tr(RELATION_LABELS.get(kind, kind)),
             )
         )
 
@@ -1202,16 +1251,16 @@ def _synthesize_fallback_board(
             for key, label in FRAMEWORK_LABELS:
                 val = _xml_safe_text(fw.get(key) or "").strip()
                 if val:
-                    fw_lines.append(f"- **{label}**：{val}")
+                    fw_lines.append(f"- **{tr(label)}**：{val}")
         if recall:
-            fw_lines.append(f"\n**综合判断**：{recall}")
+            fw_lines.append(tr("\n**综合判断**：{0}", recall))
         if isinstance(checks, Mapping):
             for c_key, c_label in CHECK_LABELS:
                 entry = checks.get(c_key)
                 if isinstance(entry, Mapping):
                     c_txt = _xml_safe_text(entry.get("text") or "").strip()
                     if c_txt:
-                        fw_lines.append(f"- **{c_label}**：{c_txt}")
+                        fw_lines.append(f"- **{tr(c_label)}**：{c_txt}")
 
         if fw_lines:
             root_hub_id = "synth-framework"
@@ -1223,11 +1272,11 @@ def _synthesize_fallback_board(
                     y=cursor_y,
                     width=440,
                     height=260,
-                    title="研究框架与核心概括",
+                    title=tr("研究框架与核心概括"),
                     markdown="\n".join(fw_lines),
                     color="5",
                     page=1,
-                    locator_label="全文" if media_kind == "web" else "p.1",
+                    locator_label=tr("全文") if media_kind == "web" else "p.1",
                 )
             )
             cursor_y += 330
@@ -1254,9 +1303,9 @@ def _synthesize_fallback_board(
             c_parts: list[str] = []
             for field_key, prefix in (
                 ("statement", ""),
-                ("detail", "**展开细节**："),
-                ("question", "**待检验问题**："),
-                ("reflection", "**反思备注**："),
+                ("detail", tr("**展开细节**：")),
+                ("question", tr("**待检验问题**：")),
+                ("reflection", tr("**反思备注**：")),
             ):
                 f_val = _xml_safe_text(claim.get(field_key) or "").strip()
                 if f_val:
@@ -1272,7 +1321,9 @@ def _synthesize_fallback_board(
                     y=claim_y,
                     width=400,
                     height=250,
-                    title=_xml_safe_text(claim.get("title") or f"核心论点 {c_idx + 1}").strip(),
+                    title=_xml_safe_text(
+                        claim.get("title") or tr("核心论点 {0}", c_idx + 1)
+                    ).strip(),
                     markdown="\n\n".join(c_parts),
                     color="4",
                     tex=c_formula,
@@ -1282,7 +1333,7 @@ def _synthesize_fallback_board(
                 )
             )
             if root_hub_id is not None:
-                add_edge(f"edge-fw-{cid}", root_hub_id, claim_node_id, "leads_to", "统领论点")
+                add_edge(f"edge-fw-{cid}", root_hub_id, claim_node_id, "leads_to", tr("统领论点"))
 
             # Supporting relations on the left column
             raw_relations = claim.get("relations")
@@ -1313,7 +1364,7 @@ def _synthesize_fallback_board(
                         curation_by_id=curation_by_id,
                         registry=registry,
                     )
-                r_title = _xml_safe_text(rel.get("title") or f"证据 {r_idx + 1}").strip()
+                r_title = _xml_safe_text(rel.get("title") or tr("证据 {0}", r_idx + 1)).strip()
                 r_expl = _xml_safe_text(rel.get("explanation") or "").strip()
                 nodes.append(
                     ExportNode(
@@ -1339,7 +1390,7 @@ def _synthesize_fallback_board(
                     rel_node_id,
                     claim_node_id,
                     r_kind,
-                    RELATION_LABELS.get(r_kind, r_kind),
+                    tr(RELATION_LABELS.get(r_kind, r_kind)),
                 )
                 left_y += 330 if asset is not None else 240
 
@@ -1351,7 +1402,7 @@ def _synthesize_fallback_board(
                 nid = str(anote.get("id") or f"anote-{n_idx + 1}")
                 anote_id = f"synth-anote-{nid}"
                 n_kind = str(anote.get("kind") or "reason")
-                n_label = ARGUMENT_NOTE_LABELS.get(n_kind, "补充笔记")
+                n_label = tr(ARGUMENT_NOTE_LABELS.get(n_kind, tr("补充笔记")))
                 nodes.append(
                     ExportNode(
                         id=anote_id,
@@ -1379,10 +1430,10 @@ def _synthesize_fallback_board(
                 comp_md = "\n".join(
                     f"- **{lbl}**：{_xml_safe_text(comp.get(k) or '').strip()}"
                     for k, lbl in (
-                        ("baseline", "对照方法"),
-                        ("proposal", "本文方案"),
-                        ("conditions", "可比条件"),
-                        ("judgement", "比较结论"),
+                        ("baseline", tr("对照方法")),
+                        ("proposal", tr("本文方案")),
+                        ("conditions", tr("可比条件")),
+                        ("judgement", tr("比较结论")),
                     )
                     if _xml_safe_text(comp.get(k) or "").strip()
                 )
@@ -1394,12 +1445,14 @@ def _synthesize_fallback_board(
                         y=right_y,
                         width=340,
                         height=220,
-                        title=f"对比：{dim}",
+                        title=tr("对比：{0}", dim),
                         markdown=comp_md,
                         color="5",
                     )
                 )
-                add_edge(f"edge-comp-{comp_idx}", comp_id, claim_node_id, "compares", "比较论点")
+                add_edge(
+                    f"edge-comp-{comp_idx}", comp_id, claim_node_id, "compares", tr("比较论点")
+                )
                 right_y += 250
 
             cursor_y = max(claim_y + 290, left_y + 40, right_y + 40)
@@ -1416,7 +1469,7 @@ def _synthesize_fallback_board(
             for u_idx, unote in enumerate(unassigned_notes):
                 nid = str(unote.get("id") or f"unote-{u_idx + 1}")
                 n_kind = str(unote.get("kind") or "reason")
-                n_label = ARGUMENT_NOTE_LABELS.get(n_kind, "研读批注")
+                n_label = tr(ARGUMENT_NOTE_LABELS.get(n_kind, tr("研读批注")))
                 unote_node_id = f"synth-unote-{nid}"
                 nodes.append(
                     ExportNode(
@@ -1435,60 +1488,24 @@ def _synthesize_fallback_board(
                     add_edge(f"edge-unote-{nid}", unote_node_id, root_hub_id, "limits", n_label)
             cursor_y += ((len(unassigned_notes) + 1) // 2) * 220 + 40
 
-        # Inbox items
         raw_inbox = guide.get("inbox")
-        inbox_items: list[Any] = raw_inbox if isinstance(raw_inbox, list) else []
-        valid_inbox = [i for i in inbox_items if isinstance(i, Mapping)]
-        if valid_inbox:
-            cols = min(3, len(valid_inbox))
-            rows_cnt = (len(valid_inbox) + cols - 1) // cols
-            nodes.append(
-                ExportNode(
-                    id="synth-group-inbox",
-                    kind="group",
-                    x=0,
-                    y=cursor_y,
-                    width=cols * 380 + 40,
-                    height=rows_cnt * 220 + 70,
-                    title="原子收件箱（术语 / 观察 / 疑问）",
-                )
-            )
-            for i_idx, item in enumerate(valid_inbox):
-                iid = str(item.get("id") or f"inbox-{i_idx + 1}")
-                i_src = item.get("source") if isinstance(item.get("source"), Mapping) else None
-                if i_src and isinstance(i_src.get("annotationId"), str):
-                    used_annotation_ids.add(i_src["annotationId"])
-                i_page, i_loc = _format_source_locator(i_src, media_kind)
-                i_quote = _xml_safe_text(i_src.get("quote") or "").strip() if i_src else ""
-                ikind = INBOX_KIND_LABELS.get(str(item.get("kind") or ""), "原子记录")
-                raw_t = _xml_safe_text(item.get("title") or "").strip()
-                nodes.append(
-                    ExportNode(
-                        id=f"synth-inbox-{iid}",
-                        kind="note",
-                        x=20 + (i_idx % 3) * 380,
-                        y=cursor_y + 50 + (i_idx // 3) * 220,
-                        width=350,
-                        height=190,
-                        title=f"[{ikind}] {raw_t}" if raw_t else ikind,
-                        markdown=_xml_safe_text(item.get("body") or "").strip(),
-                        color="3",
-                        page=i_page,
-                        quote=i_quote,
-                        locator_label=i_loc,
-                    )
-                )
-            cursor_y += rows_cnt * 220 + 110
+        note_nodes, height = _note_group(raw_inbox, media_kind=media_kind, x=0, y=cursor_y)
+        nodes.extend(note_nodes)
+        cursor_y += height
+        for item in raw_inbox if isinstance(raw_inbox, list) else []:
+            source = item.get("source") if isinstance(item, Mapping) else None
+            if isinstance(source, Mapping) and isinstance(source.get("annotationId"), str):
+                used_annotation_ids.add(source["annotationId"])
 
     # Ensure we have a central overview hub if no ReadingGuide framework existed yet
     if root_hub_id is None:
         root_hub_id = "synth-paper-overview"
-        authors_str = "、".join(_paper_authors(paper)) or "未记录作者"
-        year_str = str(paper.get("year") or "未知年份")
+        authors_str = "、".join(_paper_authors(paper)) or tr("未记录作者")
+        year_str = str(paper.get("year") or tr("未知年份"))
         meta_lines = [
-            f"- **作者**：{authors_str}",
-            f"- **年份**：{year_str}",
-            f"- **原文指纹**：`{str(paper.get('sha256') or '')[:16]}…`",
+            tr("- **作者**：{0}", authors_str),
+            tr("- **年份**：{0}", year_str),
+            tr("- **原文指纹**：`{0}…`", str(paper.get("sha256") or "")[:16]),
         ]
         if paper.get("abstract"):
             meta_lines.append(f"\n{_xml_safe_text(paper['abstract']).strip()[:400]}")
@@ -1500,11 +1517,13 @@ def _synthesize_fallback_board(
                 y=cursor_y,
                 width=440,
                 height=220,
-                title=_xml_safe_text(paper.get("title") or paper.get("id") or "文献概览").strip(),
+                title=_xml_safe_text(
+                    paper.get("title") or paper.get("id") or tr("文献概览")
+                ).strip(),
                 markdown="\n".join(meta_lines),
                 color="5",
                 page=1,
-                locator_label="全文" if media_kind == "web" else "p.1",
+                locator_label=tr("全文") if media_kind == "web" else "p.1",
             )
         )
         cursor_y += 280
@@ -1555,7 +1574,7 @@ def _synthesize_fallback_board(
                         asset = registry.register(png)
                     except (ValueError, CanvasExportError):
                         asset = None
-                title = comment or raw_text or f"框选图表区域 ({loc_label})"
+                title = comment or raw_text or tr("框选图表区域 ({0})", loc_label)
                 md = raw_text if (comment and raw_text and raw_text != comment) else ""
                 material_cards.append(
                     ExportNode(
@@ -1587,7 +1606,7 @@ def _synthesize_fallback_board(
                         y=0,
                         width=350,
                         height=210,
-                        title=f"{badge_prefix}原文摘录 ({loc_label})",
+                        title=tr("{0}原文摘录 ({1})", badge_prefix, loc_label),
                         markdown="\n\n".join(md_parts),
                         color=_normalize_canvas_color(ann.get("color")) or "2",
                         page=page_num,
@@ -1613,7 +1632,7 @@ def _synthesize_fallback_board(
                     y=0,
                     width=350,
                     height=210,
-                    title=f"网页高亮 ({bid})",
+                    title=tr("网页高亮 ({0})", bid),
                     markdown=_xml_safe_text(hl.get("comment") or "").strip(),
                     color=_normalize_canvas_color(hl.get("color")) or "2",
                     page=1,
@@ -1641,7 +1660,7 @@ def _synthesize_fallback_board(
                         except (WebSnapshotError, CanvasExportError):
                             asset = None
                     cap = _xml_safe_text(
-                        blk.get("caption") or blk.get("alt") or f"插图 {bid}"
+                        blk.get("caption") or blk.get("alt") or tr("插图 {0}", bid)
                     ).strip()
                     material_cards.append(
                         ExportNode(
@@ -1651,7 +1670,7 @@ def _synthesize_fallback_board(
                             y=0,
                             width=360,
                             height=300 if asset else 200,
-                            title=cap[:100] or f"插图 ({bid})",
+                            title=cap[:100] or tr("插图 ({0})", bid),
                             markdown=cap if len(cap) > 100 else "",
                             color="3",
                             material_kind="figure",
@@ -1671,7 +1690,7 @@ def _synthesize_fallback_board(
                                 y=0,
                                 width=360,
                                 height=200,
-                                title=f"公式 ({bid})",
+                                title=tr("公式 ({0})", bid),
                                 color="3",
                                 material_kind="equation",
                                 tex=tex,
@@ -1682,7 +1701,7 @@ def _synthesize_fallback_board(
                 elif b_kind == "table" and len(material_cards) < 12:
                     tbl_txt = _xml_safe_text(block_searchable_text(dict(blk))).strip()
                     if tbl_txt:
-                        cap = _xml_safe_text(blk.get("caption") or f"表格 ({bid})").strip()
+                        cap = _xml_safe_text(blk.get("caption") or tr("表格 ({0})", bid)).strip()
                         material_cards.append(
                             ExportNode(
                                 id=f"synth-web-tbl-{bid}",
@@ -1716,7 +1735,7 @@ def _synthesize_fallback_board(
         label = _xml_safe_text(mat.get("label") or "").strip()
         m_title = _xml_safe_text(mat.get("title") or mat.get("caption") or "").strip()
         display_title = (
-            f"{label}：{m_title}".strip("：") if (label or m_title) else f"图表 {m_idx + 1}"
+            f"{label}：{m_title}".strip("：") if (label or m_title) else tr("图表 {0}", m_idx + 1)
         )
         m_tex = _xml_safe_text(mat.get("tex") or "").strip()
         m_excerpt = _xml_safe_text(mat.get("excerpt") or "").strip()
@@ -1751,7 +1770,7 @@ def _synthesize_fallback_board(
                 y=cursor_y,
                 width=cols * 390 + 40,
                 height=rows_cnt * 340 + 70,
-                title="图表与原材对象",
+                title=tr("图表与原材对象"),
             )
         )
         for idx, card in enumerate(material_cards):
@@ -1763,7 +1782,7 @@ def _synthesize_fallback_board(
                 card.id,
                 root_hub_id,
                 "illustrates",
-                f"图表证据 ({card.locator_label})" if card.locator_label else "图表证据",
+                tr("图表证据 ({0})", card.locator_label) if card.locator_label else tr("图表证据"),
             )
         cursor_y += rows_cnt * 340 + 110
 
@@ -1779,7 +1798,7 @@ def _synthesize_fallback_board(
                 y=cursor_y,
                 width=cols * 380 + 40,
                 height=rows_cnt * 240 + 70,
-                title="原文高亮与批注摘录",
+                title=tr("原文高亮与批注摘录"),
             )
         )
         for idx, card in enumerate(highlight_cards):
@@ -1791,7 +1810,7 @@ def _synthesize_fallback_board(
                 card.id,
                 root_hub_id,
                 "supports",
-                f"原文摘录 ({card.locator_label})" if card.locator_label else "原文摘录",
+                tr("原文摘录 ({0})", card.locator_label) if card.locator_label else tr("原文摘录"),
             )
 
     return nodes, edges
@@ -1866,6 +1885,16 @@ def build_canvas_export_bundle(
             curation_by_id=curation_by_id,
             registry=registry,
         )
+        # Notes are written beside the board, and only some are put on it. The rest go below it.
+        if nodes and isinstance(guide, Mapping):
+            note_nodes, _ = _note_group(
+                guide.get("inbox"),
+                media_kind=media_kind,
+                x=min(node.x for node in nodes),
+                y=max(node.y + node.height for node in nodes) + 80,
+                on_board=frozenset(node.id for node in nodes),
+            )
+            nodes.extend(note_nodes)
         synthesized_fallback = False
     else:
         nodes, edges = [], []
@@ -2037,22 +2066,22 @@ def _render_obsidian_markdown(bundle: CanvasExportBundle) -> str:
     lines.append("")
 
     meta_bits = [
-        f"**作者**：{'、'.join(bundle.authors) if bundle.authors else '未记录'}",
-        f"**年份**：{bundle.year or '未知'}",
+        tr("**作者**：{0}", "、".join(bundle.authors) if bundle.authors else tr("未记录")),
+        tr("**年份**：{0}", bundle.year or tr("未知")),
         f"**SHA-256**：`{bundle.sha256}`",
     ]
     lines.append(" · ".join(meta_bits))
     lines.append("")
 
-    lines.append("## 1. 核心笔记与图表对象")
+    lines.append(tr("## 1. 核心笔记与图表对象"))
     lines.append("")
     content_nodes = [n for n in bundle.nodes if n.kind != "group"]
     if not content_nodes:
-        lines.append("_暂无笔记或图表对象。_")
+        lines.append(tr("_暂无笔记或图表对象。_"))
         lines.append("")
     else:
         for idx, node in enumerate(content_nodes, start=1):
-            badge = "图表/原材" if node.kind == "material" else "研读笔记"
+            badge = tr("图表/原材") if node.kind == "material" else tr("研读笔记")
             loc = f" `{node.locator_label}`" if node.locator_label else ""
             lines.append(f"### {idx}. [{badge}] {node.title}{loc}")
             lines.append("")
@@ -2073,13 +2102,13 @@ def _render_obsidian_markdown(bundle: CanvasExportBundle) -> str:
                 lines.append(node.markdown)
                 lines.append("")
 
-    lines.append("## 2. 对象关联脉络")
+    lines.append(tr("## 2. 对象关联脉络"))
     lines.append("")
     by_id = {n.id: n for n in bundle.nodes}
     if not bundle.edges:
-        lines.append("_暂无显式对象连线。_")
+        lines.append(tr("_暂无显式对象连线。_"))
     else:
-        lines.append("| 起点对象 | 关系 | 终点对象 |")
+        lines.append(tr("| 起点对象 | 关系 | 终点对象 |"))
         lines.append("| --- | --- | --- |")
         for edge in bundle.edges:
             src_title = (
@@ -2088,9 +2117,9 @@ def _render_obsidian_markdown(bundle: CanvasExportBundle) -> str:
             dst_title = (
                 by_id[edge.to_node].title if edge.to_node in by_id else edge.to_node
             ).replace("|", "\\|")
-            rel_txt = (edge.label or RELATION_LABELS.get(edge.kind, edge.kind) or "关联").replace(
-                "|", "\\|"
-            )
+            rel_txt = (
+                edge.label or tr(RELATION_LABELS.get(edge.kind, edge.kind)) or tr("关联")
+            ).replace("|", "\\|")
             lines.append(f"| {src_title} | {rel_txt} | {dst_title} |")
     lines.append("")
     return "\n".join(lines)
@@ -2110,7 +2139,7 @@ def export_obsidian_canvas_zip(
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(f"{stem}.canvas", canvas_json.encode("utf-8"))
-        zf.writestr(f"{stem} - 研读笔记.md", note_md.encode("utf-8"))
+        zf.writestr(tr("{0} - 研读笔记.md", stem), note_md.encode("utf-8"))
         for asset in bundle.assets:
             zf.writestr(asset.zip_rel_path, asset.data)
     return buf.getvalue()
@@ -2268,15 +2297,15 @@ def _docx_relations_table(bundle: CanvasExportBundle) -> str:
 
     rows_xml: list[str] = [
         "<w:tr>"
-        + cell_xml("起点对象", header=True, width_dxa=3400)
-        + cell_xml("关系", header=True, width_dxa=2200)
-        + cell_xml("终点对象", header=True, width_dxa=3400)
+        + cell_xml(tr("起点对象"), header=True, width_dxa=3400)
+        + cell_xml(tr("关系"), header=True, width_dxa=2200)
+        + cell_xml(tr("终点对象"), header=True, width_dxa=3400)
         + "</w:tr>"
     ]
     if not bundle.edges:
         rows_xml.append(
             "<w:tr>"
-            + cell_xml("（暂无显式连线）", width_dxa=3400)
+            + cell_xml(tr("（暂无显式连线）"), width_dxa=3400)
             + cell_xml("—", width_dxa=2200)
             + cell_xml("—", width_dxa=3400)
             + "</w:tr>"
@@ -2295,7 +2324,7 @@ def _docx_relations_table(bundle: CanvasExportBundle) -> str:
                 if (dst_node and dst_node.locator_label)
                 else (dst_node.title if dst_node else edge.to_node)
             )
-            rel_txt = edge.label or RELATION_LABELS.get(edge.kind, edge.kind) or "关联"
+            rel_txt = edge.label or tr(RELATION_LABELS.get(edge.kind, edge.kind)) or tr("关联")
             rows_xml.append(
                 "<w:tr>"
                 + cell_xml(src_txt, width_dxa=3400)
@@ -2350,26 +2379,31 @@ def export_rich_docx_report(
 
     body_parts: list[str] = []
     body_parts.append(_docx_paragraph(bundle.title, style="Title"))
-    authors_str = "、".join(bundle.authors) if bundle.authors else "未记录作者"
+    authors_str = "、".join(bundle.authors) if bundle.authors else tr("未记录作者")
     body_parts.append(
         _docx_paragraph(
-            f"作者：{authors_str}  |  年份：{bundle.year or '未知'}  |  文献 ID：{bundle.paper_id}",
+            tr(
+                "作者：{0}  |  年份：{1}  |  文献 ID：{2}",
+                authors_str,
+                bundle.year or tr("未知"),
+                bundle.paper_id,
+            ),
             muted=True,
         )
     )
-    body_parts.append(_docx_paragraph(f"原文 SHA-256：{bundle.sha256}", muted=True))
+    body_parts.append(_docx_paragraph(tr("原文 SHA-256：{0}", bundle.sha256), muted=True))
     if bundle.origin_url:
-        body_parts.append(_docx_paragraph(f"来源链接：{bundle.origin_url}", muted=True))
+        body_parts.append(_docx_paragraph(tr("来源链接：{0}", bundle.origin_url), muted=True))
 
     # Section 1
-    body_parts.append(_docx_paragraph("1. 核心笔记与图表对象", style="Heading1"))
+    body_parts.append(_docx_paragraph(tr("1. 核心笔记与图表对象"), style="Heading1"))
     content_nodes = [n for n in bundle.nodes if n.kind != "group"]
     doc_pr_counter = 1
     if not content_nodes:
-        body_parts.append(_docx_paragraph("暂无已记录的笔记或图表对象。"))
+        body_parts.append(_docx_paragraph(tr("暂无已记录的笔记或图表对象。")))
     else:
         for idx, node in enumerate(content_nodes, start=1):
-            kind_tag = "图表对象" if node.kind == "material" else "核心笔记"
+            kind_tag = tr("图表对象") if node.kind == "material" else tr("核心笔记")
             loc_tag = f" [{node.locator_label}]" if node.locator_label else ""
             body_parts.append(
                 _docx_paragraph(f"{idx}. [{kind_tag}] {node.title}{loc_tag}", style="Heading2")
@@ -2385,7 +2419,7 @@ def export_rich_docx_report(
                 )
                 doc_pr_counter += 1
             if node.tex:
-                body_parts.append(_docx_paragraph(node.tex, bold_prefix="公式："))
+                body_parts.append(_docx_paragraph(node.tex, bold_prefix=tr("公式：")))
             if node.quote and node.quote not in node.markdown:
                 quote_loc = f"（{node.locator_label}）" if node.locator_label else ""
                 body_parts.append(_docx_paragraph(f"{node.quote}{quote_loc}", style="Quote"))
@@ -2396,7 +2430,7 @@ def export_rich_docx_report(
                         body_parts.append(_docx_paragraph(stripped))
 
     # Section 2
-    body_parts.append(_docx_paragraph("2. 对象关联脉络表", style="Heading1"))
+    body_parts.append(_docx_paragraph(tr("2. 对象关联脉络表"), style="Heading1"))
     body_parts.append(_docx_relations_table(bundle))
     body_parts.append(
         "<w:sectPr>"
@@ -2489,7 +2523,7 @@ def _render_svg_overview(bundle: CanvasExportBundle, data_uris: Mapping[str, str
     by_id = {n.id: n for n in bundle.nodes}
     svg_parts: list[str] = [
         f'<svg class="canvas-overview-svg" viewBox="{min_x} {min_y} {vb_w} {vb_h}" '
-        'xmlns="http://www.w3.org/2000/svg" role="img" aria-label="对象白板脉络总览">',
+        f'xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{tr("对象白板脉络总览")}">',
         "<defs>"
         '<marker id="xuntu-arrow" viewBox="0 0 10 10" refX="9" refY="5" '
         'markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
@@ -2524,7 +2558,7 @@ def _render_svg_overview(bundle: CanvasExportBundle, data_uris: Mapping[str, str
             f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
             'stroke="#64748b" stroke-width="2" marker-end="url(#xuntu-arrow)"/>'
         )
-        lbl = edge.label or RELATION_LABELS.get(edge.kind, edge.kind)
+        lbl = edge.label or tr(RELATION_LABELS.get(edge.kind, edge.kind))
         if lbl:
             short_lbl = lbl[:22]
             pill_w = max(56, len(short_lbl) * 14 + 16)
@@ -2624,7 +2658,7 @@ def export_standalone_html_report(
     cards_html: list[str] = []
     for idx, node in enumerate((n for n in bundle.nodes if n.kind != "group"), start=1):
         accent = _css_hex_for_color(node.color, "#0284c7" if node.kind == "material" else "#2563eb")
-        kind_badge = "图表 / 原材" if node.kind == "material" else "核心笔记"
+        kind_badge = tr("图表 / 原材") if node.kind == "material" else tr("核心笔记")
         loc_html = (
             f'<span class="locator-badge">{_html_escape(node.locator_label)}</span>'
             if node.locator_label
@@ -2666,7 +2700,7 @@ def export_standalone_html_report(
         dst = by_id.get(edge.to_node)
         src_txt = src.title if src else edge.from_node
         dst_txt = dst.title if dst else edge.to_node
-        rel_txt = edge.label or RELATION_LABELS.get(edge.kind, edge.kind) or "关联"
+        rel_txt = edge.label or tr(RELATION_LABELS.get(edge.kind, edge.kind)) or tr("关联")
         rel_rows_html.append(
             "<tr>"
             f"<td>{_html_escape(src_txt)}</td>"
@@ -2675,22 +2709,22 @@ def export_standalone_html_report(
             "</tr>"
         )
     if not rel_rows_html:
-        rel_rows_html.append('<tr><td colspan="3" class="muted-cell">暂无显式对象连线</td></tr>')
+        rel_rows_html.append(
+            f'<tr><td colspan="3" class="muted-cell">{tr("暂无显式对象连线")}</td></tr>'
+        )
 
-    authors_str = "、".join(bundle.authors) if bundle.authors else "未记录作者"
+    authors_str = "、".join(bundle.authors) if bundle.authors else tr("未记录作者")
     safe_url_html = ""
     if bundle.origin_url.lower().startswith(("http://", "https://")):
         esc_url = _html_escape(bundle.origin_url)
-        safe_url_html = (
-            f' · <span>来源：<a href="{esc_url}" rel="noopener noreferrer">{esc_url}</a></span>'
-        )
+        safe_url_html = f' · <span>{tr("来源：")}<a href="{esc_url}" rel="noopener noreferrer">{esc_url}</a></span>'
 
     return f"""<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="{language_tag()}">
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
-  <title>{_html_escape(bundle.title)} — 寻途图文研读报告</title>
+  <title>{_html_escape(bundle.title)} — {tr("寻途图文研读报告")}</title>
   <style>
     :root {{
       color-scheme: light;
@@ -2861,32 +2895,32 @@ def export_standalone_html_report(
     <header class="report-header">
       <h1>{_html_escape(bundle.title)}</h1>
       <p class="meta-line">
-        <span>作者：{_html_escape(authors_str)}</span> ·
-        <span>年份：{_html_escape(bundle.year or "未知")}</span> ·
-        <span>文献标识：<code>{_html_escape(bundle.paper_id)}</code></span>{safe_url_html}
+        <span>{tr("作者：{0}", _html_escape(authors_str))}</span> ·
+        <span>{tr("年份：{0}", _html_escape(bundle.year or tr("未知")))}</span> ·
+        <span>{tr("文献标识：")}<code>{_html_escape(bundle.paper_id)}</code></span>{safe_url_html}
       </p>
-      <p class="meta-line">原文 SHA-256：<code>{_html_escape(bundle.sha256)}</code></p>
+      <p class="meta-line">{tr("原文 SHA-256：{0}", "")}<code>{_html_escape(bundle.sha256)}</code></p>
     </header>
 
     <section class="report-section">
-      <h2>对象白板脉络总览</h2>
+      <h2>{tr("对象白板脉络总览")}</h2>
       <div class="svg-frame">
         {svg_diagram}
       </div>
     </section>
 
     <section class="report-section">
-      <h2>1. 核心笔记与图表对象</h2>
+      <h2>{tr("1. 核心笔记与图表对象")}</h2>
       <div class="cards-grid">
         {"".join(cards_html)}
       </div>
     </section>
 
     <section class="report-section">
-      <h2>2. 对象关联脉络表</h2>
+      <h2>{tr("2. 对象关联脉络表")}</h2>
       <table class="relations-table">
         <thead>
-          <tr><th>起点对象</th><th>关系</th><th>终点对象</th></tr>
+          <tr><th>{tr("起点对象")}</th><th>{tr("关系")}</th><th>{tr("终点对象")}</th></tr>
         </thead>
         <tbody>
           {"".join(rel_rows_html)}

@@ -2,12 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { api } from '../app/api';
 import { isSynthesisTab, type ReadingSource, type ReadingTab } from '../guide/reading-guide';
-import type { NoteGraphAnchor } from '../knowledge/note-graph.js';
 import type { CustomMaterialPayload, MaterialOverrideRecord } from './DocumentMaterialsPanel';
 import type { DocumentMaterialItem, MaterialKind } from './document-materials';
 import type { FigureEditorTarget } from './FigureEditorDialog';
 import { buildPdfCropUrl, sanitizeTargetKey } from './figure-editor-state';
-import type { PdfRect, SelectionExcerpt } from './paper-reader-state';
+import type { FixedAnchor, PdfRect, SelectionExcerpt } from './paper-reader-state';
 import { usePdfMaterials, type MaterialsSourceMode } from './usePdfMaterials';
 
 type MaterialCapture =
@@ -35,7 +34,7 @@ type ReaderHost = {
   setReadingTab: (tab: ReadingTab) => void;
   setNotesOpen: (open: boolean) => void;
   setSelectedId: (id: string | null) => void;
-  setHistorical: (anchor: NoteGraphAnchor | null) => void;
+  setHistorical: (anchor: FixedAnchor | null) => void;
   setExcerpt: (excerpt: SelectionExcerpt[] | null) => void;
   setAreaMode: (on: boolean) => void;
   setMessage: (message: string) => void;
@@ -610,7 +609,7 @@ export function usePdfMaterialCapture({
           if (!isSynthesisTab(readingTab)) {
             setReadingTab('framework');
           }
-          setMessage(`已框选截图「${created.label}」（p.${pageNumber}）并自动收入对象流与白板。`);
+          setMessage(`已框选截图「${created.label}」（p.${pageNumber}）并自动收入笔记与白板。`);
         } else {
           setReadingTab('materials');
           setMessage(`已框选并加入「图表公式」目录：${created.label}（p.${pageNumber}）。`);

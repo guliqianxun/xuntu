@@ -27,7 +27,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from playwright.sync_api import Page, sync_playwright
+from playwright.sync_api import Locator, Page, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -135,6 +135,26 @@ def step(rec: Recorder, name: str, action) -> None:
     rec.snap(name)
 
 
+def drive_notes(rec: Recorder, sidebar: Locator, kind: str) -> None:
+    """The notes list, the two other views, and the way back from each with a draft intact."""
+    draft = sidebar.get_by_label("随手记笔记输入")
+
+    def arrange(view):
+        sidebar.get_by_role("button", name="换种方式整理").click()
+        sidebar.locator(".reading-arrange-menu button", has_text=view).click()
+
+    def back():
+        sidebar.get_by_role("button", name="返回笔记").click()
+        assert draft.input_value() == "half a note", "the draft was lost"
+
+    step(rec, f"{kind}-notes", lambda: sidebar.get_by_role("tab", name="笔记").click())
+    step(rec, f"{kind}-notes-draft", lambda: draft.fill("half a note"))
+    step(rec, f"{kind}-framework", lambda: arrange("论点框架"))
+    step(rec, f"{kind}-framework-back", back)
+    step(rec, f"{kind}-whiteboard", lambda: arrange("白板"))
+    step(rec, f"{kind}-whiteboard-back", back)
+
+
 def drive_pdf(page: Page, rec: Recorder, base: str, paper_id: str) -> None:
     toolbar = page.get_by_role("toolbar", name="PDF 阅读工具")
     sidebar = page.locator("aside.paper-reader-notes")
@@ -154,7 +174,11 @@ def drive_pdf(page: Page, rec: Recorder, base: str, paper_id: str) -> None:
     def synced():
         toolbar.locator(".paper-reader-sync[title=标注已同步]").wait_for()
 
+    def open_sidebar():
+        page.get_by_role("button", name="打开阅读侧栏").click()
+
     step(rec, "pdf-open", open_reader)
+    step(rec, "pdf-sidebar-opened", open_sidebar)
     step(rec, "pdf-text-selected", lambda: drag_select(page, line(1)))
     step(
         rec,
@@ -295,7 +319,7 @@ def drive_pdf(page: Page, rec: Recorder, base: str, paper_id: str) -> None:
     step(
         rec,
         "pdf-sidebar-reopened",
-        lambda: toolbar.get_by_role("button", name="打开文档研读与笔记").click(),
+        lambda: toolbar.get_by_role("button", name="打开阅读侧栏").click(),
     )
     step(rec, "pdf-ink-on", lambda: toolbar.get_by_role("button", name="画笔标注").click())
     step(rec, "pdf-ink-off", lambda: toolbar.get_by_role("button", name="画笔标注").click())
@@ -342,8 +366,7 @@ def drive_pdf(page: Page, rec: Recorder, base: str, paper_id: str) -> None:
             page.wait_for_timeout(800),
         ),
     )
-    step(rec, "pdf-synthesis-open", lambda: sidebar.get_by_role("button", name="梳理").click())
-    step(rec, "pdf-synthesis-closed", lambda: sidebar.locator(".reading-synthesis-toggle").click())
+    drive_notes(rec, sidebar, "pdf")
     step(
         rec,
         "pdf-sidebar-collapsed",
@@ -367,6 +390,11 @@ def drive_web(page: Page, rec: Recorder, base: str, paper_id: str) -> None:
         page.locator(".paper-reader-sync[title=网页快照与标注已同步保存]").wait_for()
 
     step(rec, "web-open", open_reader)
+    step(
+        rec,
+        "web-sidebar-opened",
+        lambda: page.get_by_role("button", name="打开阅读侧栏").click(),
+    )
     step(rec, "web-text-selected", lambda: drag_select(page, paragraph("alpha-bravo-charlie")))
     step(
         rec,
@@ -509,8 +537,7 @@ def drive_web(page: Page, rec: Recorder, base: str, paper_id: str) -> None:
         ),
     )
     step(rec, "web-materials-zoom-closed", lambda: page.keyboard.press("Escape"))
-    step(rec, "web-synthesis-open", lambda: sidebar.locator(".reading-synthesis-toggle").click())
-    step(rec, "web-synthesis-closed", lambda: sidebar.locator(".reading-synthesis-toggle").click())
+    drive_notes(rec, sidebar, "web")
     step(
         rec,
         "web-sidebar-collapsed",
@@ -586,7 +613,7 @@ def main() -> int:
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel="chrome", headless=not args.headed)
-            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page = browser.new_page(viewport={"width": 1440, "height": 1000}, locale="zh-CN")
             page.set_default_timeout(8000)
             page.on("pageerror", lambda error: errors.append(f"pageerror: {error}"))
             page.on(

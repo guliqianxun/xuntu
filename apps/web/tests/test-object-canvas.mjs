@@ -9,28 +9,31 @@ import {
   addCanvasNode,
   autoLayoutCanvas,
   canvasToMarkdownOutline,
-  clampCanvasZoom,
   connectCanvasNodes,
   createCanvasGroupNode,
   createCanvasNoteNode,
-  cubicBezierEdgePath,
   defaultNodeDimensions,
   deleteCanvasEdge,
   deleteCanvasNode,
   emptyObjectCanvas,
-  fitCanvasBounds,
   nextCanvasEdgeKind,
+  nodeBox,
   nodeFromAnnotation,
   nodeFromMaterial,
-  nodePortPoint,
   parseQuickNoteInput,
-  screenToWorld,
   toObsidianCanvasJson,
   updateCanvasEdge,
   updateCanvasNode,
+} from '../src/guide/object-canvas.ts';
+import {
+  boxPortPoint,
+  clampCanvasZoom,
+  cubicBezierEdgePath,
+  fitCanvasBounds,
+  screenToWorld,
   worldToScreen,
   zoomAtScreenPoint,
-} from '../src/guide/object-canvas.ts';
+} from '../src/ui/canvas-geometry.ts';
 import {
   emptyGuide,
   readGuide,
@@ -69,7 +72,7 @@ import {
     createCanvasNoteNode({ position: { x: -1200, y: -900 }, title: 'Top-left negative' }),
     createCanvasNoteNode({ position: { x: -600, y: -400 }, title: 'Bottom-right negative' }),
   ];
-  const fit = fitCanvasBounds(negNodes, 960, 640);
+  const fit = fitCanvasBounds(negNodes.map(nodeBox), 960, 640);
   assert.ok(fit.zoom >= 0.15 && fit.zoom <= 3);
   const topLeftScreen = worldToScreen({ x: -1200, y: -900 }, fit);
   assert.ok(topLeftScreen.x >= 40 && topLeftScreen.y >= 40, 'Negative nodes brought into viewport');
@@ -314,8 +317,8 @@ import {
     label: '适用范围',
   });
 
-  const pStart = nodePortPoint(m, 'right');
-  const pEnd = nodePortPoint(n, 'left');
+  const pStart = boxPortPoint(nodeBox(m), 'right');
+  const pEnd = boxPortPoint(nodeBox(n), 'left');
   const bezier = cubicBezierEdgePath(pStart, 'right', pEnd, 'left');
   assert.match(bezier.path, /^M -100 -90 C /);
   assert.ok(Number.isFinite(bezier.midX) && Number.isFinite(bezier.midY));
@@ -489,7 +492,7 @@ import {
       if (name === './reading-guide-example') return exampleModule;
       if (name === './reading-graph') return graphModule;
       if (name === './ReadingSourcePreview') return { ReadingSourcePreview: 'source-preview-stub' };
-      if (name === './AtomicInboxPanel') return { AtomicInboxPanel: 'inbox-stub' };
+      if (name === './ArrangeMenu') return { ArrangeMenu: 'arrange-menu-stub' };
       if (name === './FrameworkReview') return { FrameworkReview: 'framework-stub' };
       if (name === './ReadingRelationGraph') return { ReadingRelationGraph: 'relation-graph-stub' };
       if (name === '../reader/ReaderIcon') return { ReaderIcon: 'icon-stub' };
@@ -521,11 +524,9 @@ import {
       onOpenSource() {},
       onProtectionChange() {},
       pdf: null,
-      incomingSelection: null,
       outline: { type: 'outline-stub', props: {} },
       objectStreamComponent: 'object-stream-stub',
       infiniteCanvasComponent: 'infinite-canvas-stub',
-      children: null,
       ...extra,
     });
     effects.forEach((fn) => fn());
@@ -587,6 +588,23 @@ import {
     'Updated by Xunzhi Agent',
     'Deferred reload applies once drag completes',
   );
+
+  // From the board one step leads back to the notes, which stayed mounted with any draft in them.
+  const hiddenNotes = v.all.find((n) => n.props?.id === 'reading-panel-notes');
+  assert.equal(hiddenNotes.props.hidden, true);
+  v.visible.find((n) => n.props?.className === 'reading-back-notes').props.onClick();
+  v = renderGuide();
+  assert.ok(v.visible.some((n) => n.type === 'object-stream-stub'));
+  assert.ok(!v.visible.some((n) => n.type === 'infinite-canvas-stub'));
+  assert.ok(!v.visible.some((n) => n.props?.className === 'reading-synthesis-bar'));
+
+  // The menu in the notes says the board already holds something, and opens either view.
+  const menu = v.visible.find((n) => n.type === 'object-stream-stub').props.arrangeMenu;
+  assert.equal(menu.props.contents.board, 1);
+  assert.equal(menu.props.contents.framework, false);
+  menu.props.onSelect('classic');
+  v = renderGuide();
+  assert.ok(v.visible.some((n) => n.props?.className === 'reading-synthesis-tabs'));
 
   for (const slot of slots) slot?.cleanup?.();
   assert.equal((listeners.get('xuntu:reading-guide-updated') || []).length, 0);

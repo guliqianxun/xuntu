@@ -26,6 +26,7 @@ CredentialName = Literal[
     "deepseek_api_key",
     "model_api_key",
     "xuntu_cloud_api_key",
+    "openalex_api_key",
 ]
 
 CREDENTIAL_NAMES: tuple[CredentialName, ...] = (
@@ -34,6 +35,7 @@ CREDENTIAL_NAMES: tuple[CredentialName, ...] = (
     "deepseek_api_key",
     "model_api_key",
     "xuntu_cloud_api_key",
+    "openalex_api_key",
 )
 
 _DPAPI_PREFIX = "dpapi:v1:"

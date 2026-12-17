@@ -110,7 +110,13 @@ def test_problems_anchor_to_saved_highlights_and_flagged_papers_leave_retrieval(
         listed = {p["id"]: p["critique"] for p in client.get("/api/papers").json()}
         assert listed[bad] == {
             "verdict": "trash",
-            "grade": {"key": "trash", "seal": "废", "label": "垃圾堆", "negative": True},
+            "grade": {
+                "key": "trash",
+                "seal": "废",
+                "label": "垃圾堆",
+                "negative": True,
+                "reference_only": False,
+            },
             "reason": "结论夸大",
             "problem_count": 1,
         }
@@ -175,6 +181,7 @@ def test_grades_are_the_users_own_and_a_stamped_one_cannot_be_dropped(
         offered = client.get("/api/verdict-grades").json()
         assert [(g["key"], g["seal"], g["negative"]) for g in offered] == [
             ("good", "佳", False),
+            ("tool", "器", False),
             ("trash", "废", True),
         ]
         saved = client.put(
@@ -188,7 +195,7 @@ def test_grades_are_the_users_own_and_a_stamped_one_cannot_be_dropped(
             },
         )
         assert saved.status_code == 200, saved.text
-        fine, thin = saved.json()[2:]
+        fine, thin = saved.json()[3:]
         assert (fine["seal"], fine["negative"], thin["negative"]) == ("精", False, True)
 
         # The grade decides whether the document is a problem one, not its name.
@@ -205,7 +212,7 @@ def test_grades_are_the_users_own_and_a_stamped_one_cannot_be_dropped(
         # A grade still on a document cannot be dropped; an undefined one cannot be stamped.
         dropped = client.put("/api/verdict-grades", json={"grades": offered})
         assert dropped.status_code == 409 and "精" in dropped.json()["detail"]
-        assert len(client.get("/api/verdict-grades").json()) == 4
+        assert len(client.get("/api/verdict-grades").json()) == 5
         assert (
             client.put(f"/api/papers/{paper}/verdict", json={"verdict": "nope"}).status_code == 422
         )
@@ -237,7 +244,86 @@ def test_a_verdict_table_with_fixed_grades_is_rebuilt_with_its_rows() -> None:
     rows = db.execute("SELECT paper_id, verdict, reason FROM paper_verdicts ORDER BY 1").fetchall()
     assert rows == [("p1", "flawed", "r"), ("p2", "good", "")]
     # 误 is no longer offered, yet a document that carries it still reads as a problem one.
-    assert [g["seal"] for g in paper_critique.grades(db)] == ["佳", "废"]
+    assert [g["seal"] for g in paper_critique.grades(db)] == ["佳", "器", "废"]
     assert paper_critique.flagged_paper_ids(db) == {"p1"}
     assert paper_critique.verdicts(db)["p1"]["grade"]["label"] == "有硬伤"
     db.close()
+
+
+def _grades_before_reference_only(*rows: tuple[str, str, str, int, int]) -> sqlite3.Connection:
+    db = sqlite3.connect(":memory:")
+    db.execute(
+        "CREATE TABLE verdict_grades (key TEXT PRIMARY KEY, seal TEXT NOT NULL,"
+        " label TEXT NOT NULL, negative INTEGER NOT NULL, position INTEGER NOT NULL)"
+    )
+    db.executemany("INSERT INTO verdict_grades VALUES (?, ?, ?, ?, ?)", rows)
+    return db
+
+
+def test_an_existing_library_gets_the_tool_grade_once_and_keeps_its_own() -> None:
+    db = _grades_before_reference_only(("good", "佳", "好评", 0, 0), ("x1", "水", "灌水", 1, 1))
+    paper_critique.ensure_tables(db)
+    assert [(g["seal"], g["negative"], g["reference_only"]) for g in paper_critique.grades(db)] == [
+        ("佳", False, False),
+        ("水", True, False),
+        ("器", False, True),
+    ]
+    # Dropped by the user: the next start does not bring it back.
+    db.execute("DELETE FROM verdict_grades WHERE key = 'tool'")
+    paper_critique.ensure_tables(db)
+    assert [g["seal"] for g in paper_critique.grades(db)] == ["佳", "水"]
+    db.close()
+
+    # A 器 the user already made, or a full set of eight, stands as it is.
+    mine = _grades_before_reference_only(("k", "器", "我的", 0, 0))
+    paper_critique.ensure_tables(mine)
+    assert [(g["label"], g["reference_only"]) for g in paper_critique.grades(mine)] == [
+        ("我的", False)
+    ]
+    mine.close()
+    full = _grades_before_reference_only(*((f"k{i}", "一", "x", 0, i) for i in range(8)))
+    paper_critique.ensure_tables(full)
+    assert len(paper_critique.grades(full)) == 8
+    full.close()
+
+
+def test_a_tool_stays_findable_and_says_so_every_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(main, "DATA", tmp_path / "data")
+    monkeypatch.setattr(main, "LIBRARY", tmp_path / "library")
+    (tmp_path / "library").mkdir()
+
+    with TestClient(main.app) as client:
+        checklist = _import(client, "Checklist paper")
+        plain = _import(client, "Plain paper")
+        client.put(
+            f"/api/papers/{checklist}/verdict", json={"verdict": "tool", "reason": "只有清单"}
+        )
+        with closing(main.connect()) as db:
+            assert paper_critique.flagged_paper_ids(db) == set()
+
+        returned: list[object] = []
+
+        def model(messages, _info: AgentInfo):
+            for part in messages[-1].parts:
+                if part.part_kind == "tool-return":
+                    returned.append(part.content)
+            if returned:
+                return ModelResponse(parts=[TextPart(content="完成")])
+            call = ToolCallPart(tool_name="search_local_library", args={"query": "every baseline"})
+            return ModelResponse(parts=[call])
+
+        monkeypatch.setattr(main.PI_AGENT, "_model_override", FunctionModel(model))
+        reply = client.post("/api/agent/chat", json={"message": "找基线"})
+        assert reply.status_code == 200, reply.text
+        found = json.loads(returned[0]) if isinstance(returned[0], str) else returned[0]
+        hits = {hit["paper_id"]: hit for hit in found["hits"]}
+        assert set(hits) == {checklist, plain}
+        assert "不作论证依据" in hits[checklist]["user_critique"]
+        assert "只有清单" in hits[checklist]["user_critique"]
+        assert "user_critique" not in hits[plain]
+
+        # One grade, one consequence.
+        both = {"seal": "乱", "label": "x", "negative": True, "reference_only": True}
+        assert client.put("/api/verdict-grades", json={"grades": [both]}).status_code == 422

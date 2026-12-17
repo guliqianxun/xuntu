@@ -114,8 +114,8 @@ export function ReadingSourcePreview({
   const detachedHighlight = Boolean(source.annotationId && liveAnnotationExists === false);
   const stateBadge = confirmed
     ? detachedHighlight
-      ? '已锁定证据 · 原高亮已清理'
-      : '已锁定证据'
+      ? '出处已锁定 · 原高亮已清理'
+      : '出处已锁定'
     : source.annotationId
       ? detachedHighlight
         ? '草稿 · 原高亮已删'
@@ -196,10 +196,10 @@ export function ReadingSourcePreview({
             <button
               className="reading-pin-source"
               disabled={pinBusy}
-              title="将当前引文与坐标固化为不可变证据锚点；固化后即使删改页面高亮也永久可回显"
+              title="把这段引文和它在原文里的位置固定下来；之后删改页面高亮，也能回到这里"
               onClick={() => onConfirmPin(source)}
             >
-              {pinBusy ? '锁定中…' : '锁定证据'}
+              {pinBusy ? '锁定中…' : '锁定出处'}
             </button>
           )}
         </div>

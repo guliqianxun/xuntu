@@ -7,8 +7,10 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from xuntu import main
 from xuntu.library import metadata_extractor
@@ -335,3 +337,92 @@ def test_zotero_integer_annotation_enums_import_all_five_types(tmp_path, monkeyp
         with closing(main.connect()) as db:
             hl_count = db.execute("SELECT COUNT(*) FROM highlights").fetchone()[0]
         assert hl_count == 5
+
+
+def _make_text_pdf(path: Path, *lines: str) -> None:
+    """One page whose text is `lines`, from the top down."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)})}
+    )
+    stream = DecodedStreamObject()
+    body = "".join(f"({line}) Tj 0 -24 Td\n" for line in lines)
+    stream.set_data(f"BT /F1 11 Tf 60 720 Td\n{body}ET".encode())
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    writer.write(path)
+
+
+def _arxiv_answer(title: str, author: str) -> str:
+    return (
+        '<feed xmlns="http://www.w3.org/2005/Atom"><entry>'
+        "<id>http://arxiv.org/abs/2407.01502v1</id>"
+        f"<title>{title}</title><published>2024-07-01T00:00:00Z</published>"
+        f"<summary>About it.</summary><author><name>{author}</name></author>"
+        "</entry></feed>"
+    )
+
+
+def test_automatic_metadata_fills_an_upload_and_never_guesses(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATA", tmp_path / "data")
+    monkeypatch.setattr(
+        metadata_extractor, "_extract_via_ai", lambda **_: pytest.fail("no model without asking")
+    )
+    answers = {"text": _arxiv_answer("AI Agents That Matter", "Sayash Kapoor")}
+    during_lookup: list = []
+
+    def fake_get(_url: str) -> str:
+        for act in during_lookup:
+            act()
+        return answers["text"]
+
+    monkeypatch.setattr(metadata_extractor, "_default_http_get", fake_get)
+
+    with TestClient(main.app) as client:
+
+        def upload(name: str, *lines: str) -> dict:
+            path = tmp_path / name
+            _make_text_pdf(path, *lines)
+            response = client.post(
+                f"/api/papers/upload?filename={name}",
+                headers={"Content-Type": "application/pdf"},
+                content=path.read_bytes(),
+            )
+            assert response.status_code == 202, response.text
+            return response.json()
+
+        def fill(ident: str) -> dict:
+            response = client.post(f"/api/papers/{ident}/metadata/extract?automatic=true")
+            assert response.status_code == 200, response.text
+            return response.json()["paper"]
+
+        # The title of the record is printed on the page (across a line break), so the record is its own.
+        own = upload("2407.01502.pdf", "AI Agents", "That Matter", "arXiv:2407.01502v1 [cs.LG]")
+        assert own["title"] == "2407.01502"
+
+        # Opened while the lookup runs: that must survive the save.
+        during_lookup.append(lambda: client.post(f"/api/papers/{own['id']}/touch"))
+        filled = fill(own["id"])
+        during_lookup.clear()
+        assert filled["title"] == "AI Agents That Matter"
+        assert filled["authors"] == ["Sayash Kapoor"]
+        assert filled["last_opened_at"]
+
+        # The same record found through a paper that only cites it is refused.
+        citing = upload("survey.pdf", "A Survey of Evaluation", "We follow arXiv:2407.01502 here.")
+        untouched = fill(citing["id"])
+        assert untouched["title"] == "survey"
+        assert not untouched.get("authors")
+
+        # A title corrected by hand stays, also when the same file is uploaded again.
+        client.patch(f"/api/papers/{own['id']}/metadata", json={"title": "我起的名字"})
+        again = fill(own["id"])
+        assert again["title"] == "我起的名字"
+        assert again["authors"] == ["Sayash Kapoor"]

@@ -6,3 +6,4 @@ uv.lock
 **/package-lock.json
 docs/*.svg
 docs/*.drawio
+.wrangler

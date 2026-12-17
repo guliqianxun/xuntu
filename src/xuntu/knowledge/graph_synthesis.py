@@ -22,6 +22,7 @@ from xuntu.core.ai_provider import (
     build_pydantic_ai_model,
     resolve_role_model_config,
 )
+from xuntu.core.locale import answer_in_locale
 from xuntu.knowledge.workbench_store import snapshot_id_for
 from xuntu.parsing.parse_artifacts import CANONICAL_PROVIDERS, load_verified_parse
 from xuntu.parsing.web_snapshot import (
@@ -444,7 +445,7 @@ def _resolve_synthesis_model_config(settings: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _blank_guide(source_sha256: str) -> dict[str, Any]:
+def blank_guide(source_sha256: str) -> dict[str, Any]:
     return {
         "version": 1,
         "sourceSha256": source_sha256,
@@ -484,7 +485,7 @@ def merge_synthesis_into_guide(
         return copy.deepcopy(chosen.reading_source)
 
     if existing_guide is None or existing_guide.get("example") is True:
-        guide = _blank_guide(source_sha256)
+        guide = blank_guide(source_sha256)
     else:
         guide = copy.deepcopy(existing_guide)
         guide["example"] = False
@@ -634,7 +635,7 @@ async def _run_synthesis_agent(
     agent = Agent(
         model=model,
         output_type=PromptedOutput(SynthesizedGraphOutput),
-        instructions=SYNTHESIS_SYSTEM_PROMPT,
+        instructions=answer_in_locale(SYNTHESIS_SYSTEM_PROMPT),
         model_settings=ModelSettings(
             max_tokens=model_cfg["max_output_tokens"],
             temperature=0.1,

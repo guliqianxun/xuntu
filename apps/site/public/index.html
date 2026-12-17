@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>寻途：装在自己电脑上的论文精读工作台</title>
+    <meta
+      name="description"
+      content="寻途是开源的本地论文精读工作台。划选、批注、梳理、导出，每一步都留着页码和原话。支持 Windows、macOS 与 Linux。"
+    />
+    <link rel="canonical" href="https://moxunzhi.com/" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://moxunzhi.com/" />
+    <meta property="og:title" content="寻途：装在自己电脑上的论文精读工作台" />
+    <meta property="og:description" content="读过的每一句，都找得回原文。" />
+    <meta property="og:image" content="https://moxunzhi.com/images/04-materials-crop.webp" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/site.js" defer></script>
+  </head>
+  <body>
+    <header class="bar">
+      <a class="brand" href="/" aria-label="寻途首页">
+        <img src="/favicon.svg" alt="" width="32" height="32" />
+        <span>寻途</span>
+      </a>
+      <nav aria-label="主导航">
+        <a href="#features">功能</a>
+        <a href="#local">数据在哪里</a>
+        <a href="#download">下载</a>
+        <a href="https://github.com/guliqianxun/xuntu">GitHub</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="pitch">
+          <h1>读过的每一句，<br />都找得回原文</h1>
+          <p>
+            寻途是装在自己电脑上的论文精读工作台。划选、批注、梳理、导出，每一步都留着页码和原话。
+          </p>
+          <p class="actions">
+            <a class="primary" id="hero-download" href="#download">下载寻途</a>
+            <span id="hero-version">测试版，免费开源</span>
+          </p>
+        </div>
+
+        <div class="desk" id="demo">
+          <article class="sheet" lang="en" aria-label="论文摘要示例">
+            <h2>Attention Is All You Need</h2>
+            <p class="byline">
+              Vaswani et al., 2017.
+              <a href="https://arxiv.org/abs/1706.03762">arXiv:1706.03762</a>
+            </p>
+            <p>
+              The dominant sequence transduction models are based on complex recurrent or
+              convolutional neural networks in an encoder-decoder configuration.
+              <span id="other">The best performing models also connect the encoder and decoder through
+              an <b>attention mechanism</b>.</span>
+              <mark id="passage">We propose a new simple network architecture, the Transformer, based
+              solely on attention mechanisms, dispensing with recurrence and convolutions
+              entirely.</mark>
+              Experiments on two machine translation tasks show these models to be superior in quality
+              while being more parallelizable and requiring significantly less time to train.
+            </p>
+          </article>
+
+          <div class="slip">
+            <div class="strip" role="group" aria-label="对选中的这句话">
+              <button type="button" data-act="translate" aria-pressed="true">译</button>
+              <button type="button" data-act="lookup" aria-pressed="false">查</button>
+              <button type="button" data-act="keep" aria-pressed="false">留</button>
+            </div>
+            <div class="answer" aria-live="polite">
+              <div data-for="translate">
+                <p>我们提出一种新的简单网络架构 Transformer：只依靠注意力机制，完全不用循环和卷积。</p>
+                <dl>
+                  <div><dt lang="en">attention mechanism</dt><dd>注意力机制</dd></div>
+                  <div><dt lang="en">recurrence</dt><dd>循环（指循环神经网络）</dd></div>
+                </dl>
+              </div>
+              <div data-for="lookup" hidden>
+                <p>“attention mechanism” 在这段摘要里还有 1 处，在前一句：</p>
+                <blockquote lang="en">
+                  …connect the encoder and decoder through an attention mechanism.
+                </blockquote>
+                <button type="button" class="jump" data-jump="other">跳到那一句</button>
+              </div>
+              <div data-for="keep" hidden>
+                <p>留成一条高亮，译文写进批注。以后在笔记、白板或导出的 Word 里，它都带着出处：</p>
+                <blockquote lang="en">…based solely on attention mechanisms… <cite>第 1 页</cite></blockquote>
+                <button type="button" class="jump" data-jump="passage">回到原文</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="features" class="features">
+        <div class="feature">
+          <div>
+            <h2>先筛，再收</h2>
+            <p>
+              RSS、Hugging Face 与 GitHub 热榜进订阅信箱，看标题和简介就能决定去留。点「入库精读」的才进文献库。
+            </p>
+            <p>也可以让一个分类自己去找下一篇，每条推荐都写明理由。</p>
+          </div>
+          <img
+            src="/images/01-inbox.webp"
+            width="1440"
+            height="900"
+            loading="lazy"
+            alt="订阅信箱：按来源分组的条目，每条带摘要、收藏和「入库精读」按钮"
+          />
+        </div>
+        <div class="feature">
+          <div>
+            <h2>几百篇也理得清</h2>
+            <p>
+              上传 PDF、粘贴链接或 DOI、从 Zotero 导入，网页文章也能存成快照。框选几篇拖进分类，或一次导出全部 BibTeX。
+            </p>
+          </div>
+          <img
+            src="/images/02-library-batch.webp"
+            width="1440"
+            height="900"
+            loading="lazy"
+            alt="文献库：左侧分类，右侧列表选中两篇，底部是批量操作条"
+          />
+        </div>
+        <div class="feature">
+          <div>
+            <h2>图、表、公式单独取出来</h2>
+            <p>
+              在 PDF 上拉一个框就能截下来，边角可以再调。配置模型后，公式能识别成 LaTeX，错了可以手改。
+            </p>
+            <p>
+              读完连同页码和原话，一起导出成 Word、Markdown、Obsidian 资源包或离线网页。
+            </p>
+          </div>
+          <img
+            src="/images/04-materials-crop.webp"
+            width="1440"
+            height="900"
+            loading="lazy"
+            alt="阅读器：PDF 上框选了一张图，右侧列出截下的图、公式和表格"
+          />
+        </div>
+        <p class="fine">截图来自真实界面，里面的论文是演示数据。</p>
+      </section>
+
+      <section id="local" class="local">
+        <h2>文献和笔记都在你的电脑里</h2>
+        <div class="columns">
+          <p>
+            全部内容是一个 SQLite 数据库加一个文件夹，可以自己备份，也可以按分类带到另一台机器再带回来。没有账号，不登录就能用。
+          </p>
+          <p>
+            不配置 AI，阅读、标注、搜索、订阅和导出照常可用。翻译和助手「寻之」用你自己填的模型，它要改动你的文献库时，会先给你看一遍再等你确认。
+          </p>
+          <p>
+            桌面版每天检查一次有没有新版本，只读取版本信息，不发送本机数据。下载和安装都由你来点。
+          </p>
+        </div>
+      </section>
+
+      <section id="download" class="download">
+        <h2>下载</h2>
+        <p id="release-line">安装包在 <a href="https://github.com/guliqianxun/xuntu/releases">GitHub Releases</a>。</p>
+        <ul id="files" hidden></ul>
+        <p>
+          安装包还没有代码签名。Windows 第一次运行会弹出 SmartScreen，点「更多信息」再点「仍要运行」；macOS
+          需要在「系统设置 → 隐私与安全性」里允许打开。装好后，Windows 安装版和 Linux 的 deb、AppImage
+          可以在「设置 → 关于」里直接更新。
+        </p>
+        <p>
+          想自己运行源码或用 Docker 部署，看
+          <a href="https://github.com/guliqianxun/xuntu#快速开始">快速开始</a>。
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <span>寻途 Xuntu，真理在寻找的路上</span>
+      <a href="https://github.com/guliqianxun/xuntu/blob/main/docs/user-guide.md">使用指南</a>
+      <a href="https://github.com/guliqianxun/xuntu/blob/main/CHANGELOG.md">更新日志</a>
+      <a href="https://github.com/guliqianxun/xuntu/issues">反馈问题</a>
+      <a href="https://github.com/guliqianxun/xuntu/blob/main/LICENSE">MIT 许可证</a>
+    </footer>
+  </body>
+</html>

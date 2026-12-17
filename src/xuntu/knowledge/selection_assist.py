@@ -15,6 +15,7 @@ from xuntu.core.ai_provider import (
     build_pydantic_ai_model,
     resolve_role_model_config,
 )
+from xuntu.core.locale import LANGUAGES, answer_in_locale, current_locale
 
 
 class SelectionAssistError(ValueError):
@@ -189,7 +190,7 @@ def suggest_selection_role(
     suggestion, meta = asyncio.run(
         _run_agent(
             output_type=SelectionSuggestion,
-            instructions=SELECTION_ASSIST_INSTRUCTIONS,
+            instructions=answer_in_locale(SELECTION_ASSIST_INSTRUCTIONS),
             payload={
                 "paper_title": _paper_title(paper),
                 "page": body.page,
@@ -225,6 +226,7 @@ class TranslateSelectionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     quote: str = Field(min_length=1, max_length=4000)
     context: str = Field(default="", max_length=2000)
+    target: Literal["zh", "en", "ja"] | None = None
 
 
 class GlossTerm(BaseModel):
@@ -240,14 +242,34 @@ class SelectionTranslation(BaseModel):
 
 MAX_GLOSS_TERMS = 6
 
+
+def _translate_instructions(target: str | None) -> str:
+    """Into `target`, or the interface language when the reader has not chosen one."""
+    interface = current_locale()
+    into = target or interface
+    # A quote already in that language goes the other way, so 译 always has something to say.
+    other = interface if interface != into else "en"
+    short = {code: "Chinese" if code == "zh" else name for code, name in LANGUAGES.items()}
+    return TRANSLATE_INSTRUCTIONS.format(
+        language=LANGUAGES[into],
+        same_language=f"{short[into]}, "
+        + (
+            "restate it in simpler English"
+            if other == into
+            else f"translate it into {short[other]}"
+        ),
+        short_language=short[into],
+    )
+
+
 TRANSLATE_INSTRUCTIONS = (
     "You translate an excerpt a researcher selected while reading.\n"
-    "- `translation`: the `quote` in Simplified Chinese, faithful and plain; if the quote is already\n"
-    "  Chinese, translate it into English. When the quote is a single word or short phrase, give\n"
+    "- `translation`: the `quote` in {language}, faithful and plain; if the quote is already\n"
+    "  {same_language}. When the quote is a single word or short phrase, give\n"
     "  the meaning it has in `context`, not a dictionary list. Translate only the quote.\n"
     "- `terms`: at most 6 words or phrases inside the quote that a reader may not know: technical\n"
     "  terms and proper names. `term` is copied verbatim from the quote. `sense` is its meaning\n"
-    "  here in a few Chinese words. For a proper name (a framework, product, dataset, benchmark,\n"
+    "  here in a few {short_language} words. For a proper name (a framework, product, dataset, benchmark,\n"
     "  organisation) set `is_name` to true and leave `sense` empty: do not explain what it is,\n"
     "  you have no source for that. Leave `terms` empty when the quote is itself one term."
 )
@@ -266,7 +288,7 @@ async def translate_selection(
         raise SelectionAssistError("请提供非空的选区原文内容")
     output, meta = await _run_agent(
         output_type=SelectionTranslation,
-        instructions=TRANSLATE_INSTRUCTIONS,
+        instructions=_translate_instructions(body.target),
         payload={
             "paper_title": _paper_title(paper),
             "quote": quote,

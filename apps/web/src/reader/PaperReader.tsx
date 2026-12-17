@@ -17,12 +17,7 @@ import { ReaderSplitLayout } from './ReaderSplitLayout';
 import { ReadingGuide } from '../guide/ReadingGuide';
 import { ObjectStreamPanel } from '../guide/ObjectStreamPanel';
 import { InfiniteObjectCanvas } from '../guide/InfiniteObjectCanvas';
-import {
-  isSynthesisTab,
-  sourceFromAnnotation,
-  type ReadingSource,
-  type ReadingTab,
-} from '../guide/reading-guide';
+import { sourceFromAnnotation, type ReadingSource } from '../guide/reading-guide';
 import { PdfOutlinePanel } from './PdfOutlinePanel';
 import { DocumentMaterialsPanel } from './DocumentMaterialsPanel';
 import { suggestNextMaterialLabel } from './document-materials';
@@ -34,22 +29,24 @@ import { usePdfGuideBridge } from './usePdfGuideBridge';
 import { pdfAnnotationCommands } from './pdf-annotation-commands';
 import { useAltKeyHeld, useTouchSelectionCapture } from './usePdfReaderInput';
 import {
+  ReaderBackButton,
   ReaderPageControls,
+  ReaderSidebarButton,
   ReaderToolsPopover,
   ReaderViewSwitcher,
   type ReaderViewMode,
 } from './PaperReaderToolbar';
-import { PdfSelectionPill, SelectionExcerptCard } from './PaperReaderSelection';
+import { PdfNoteBox, PdfSelectionPill, SelectionExcerptCard } from './PaperReaderSelection';
 import { GLOSS_COLOR, GlossCard, PillGloss } from './SelectionGloss';
 import { searchPdfText } from './pdf-text-search';
 import {
   glossComment,
   glossInSidebar,
+  placeOfHit,
   startGloss,
   startLookup,
   type Gloss,
-  type GlossPlacement,
-  type LookupHit,
+  type ShowHit,
 } from './selection-gloss';
 import {
   AnnotationConflictPanel,
@@ -66,6 +63,8 @@ const FigureEditorDialog = lazy(() =>
   import('./FigureEditorDialog').then((mod) => ({ default: mod.FigureEditorDialog })),
 );
 import { readPdfSelectionParts, type SelectablePdfPage } from './pdf-selection';
+import { goTo, settleHere, type ReadingPlace } from './reading-place';
+import { useReadingPlace } from './useReadingPlace';
 import { useReadingProgress } from './useReadingProgress';
 import {
   HIGHLIGHTER_WIDTHS,
@@ -78,6 +77,10 @@ import {
 import { positionPages } from './pdf-positions.mjs';
 import { HighlightEditor } from './HighlightEditor';
 import { readerShortcutAction } from './reader-shortcuts';
+import { useReaderSidebar } from './useReaderSidebar';
+import { CitationHover } from './CitationHover';
+import { ConversationMentions, KeptConversations } from '../agent/KeptConversations';
+import { useKeptConversations } from '../agent/kept-conversations';
 import { AnnotationSidebarList } from './AnnotationSidebarList';
 import { AnnotationHitPicker, useAnnotationHitPicker } from './AnnotationHitPicker';
 import { annotationsAtPoint, annotationHitIdentity } from './annotation-hit-state';
@@ -87,16 +90,12 @@ import { HIGHLIGHT_COLORS, annotationEditPolicy, updateHighlight } from './highl
 import { Document, pdfjs } from 'react-pdf';
 import { ContinuousPdfPages, type PdfPageInteraction } from './ContinuousPdfPages';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import {
-  mountNoteGraph,
-  type NoteGraphAnchor,
-  type NoteGraphStatus,
-} from '../knowledge/note-graph.js';
 import { resolveAnchorNavigation } from './pdf-anchor-policy.mjs';
 import {
   addHighlights,
   annotationDraftNeedsProtection,
   viewportRect,
+  type FixedAnchor,
   type NativeAnnotation,
   type PdfRect,
   type SelectionExcerpt,
@@ -115,6 +114,9 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   import.meta.url,
 ).toString();
 
+/** The size the note box is given in paper-reader.css, to keep it inside the page area. */
+const NOTE_BOX = { width: 380, height: 112 };
+
 type Props = {
   defaultTextLayerMode?: TextLayerMode;
   paperId: string;
@@ -127,10 +129,9 @@ type Props = {
   canSyncCompanionHtml?: boolean;
   syncingCompanionHtml?: boolean;
   onSyncCompanionHtml?: () => void;
-  requestedJumpPage?: { page: number; nonce: string } | null;
   onJumpToCompanionBlock?: (blockId: string) => void;
+  onOpenPaper?: (paperId: string, place?: ReadingPlace) => void;
   onNavigationBlockedChange?: (blocked: boolean) => void;
-  glossPlacement?: GlossPlacement;
 };
 
 export function PaperReader(props: Props) {
@@ -149,10 +150,9 @@ function PaperReaderDocument({
   canSyncCompanionHtml = false,
   syncingCompanionHtml = false,
   onSyncCompanionHtml,
-  requestedJumpPage,
   onJumpToCompanionBlock,
+  onOpenPaper,
   onNavigationBlockedChange,
-  glossPlacement = 'sidebar',
 }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [excerpt, setExcerpt] = useState<SelectionExcerpt[] | null>(null);
@@ -168,19 +168,29 @@ function PaperReaderDocument({
     Range,
     'startContainer' | 'startOffset' | 'endContainer' | 'endOffset'
   > | null>(null);
-  const { page, setPage, navigation, navigate, zoom, setZoom, onReadingPosition, progressNotice } =
-    useReadingProgress({ paperId, sourceSha256, pageCount }, active);
+  const {
+    page,
+    setPage,
+    navigation,
+    navigate,
+    here,
+    zoom,
+    setZoom,
+    placed,
+    onReadingPosition,
+    progressNotice,
+  } = useReadingProgress({ paperId, sourceSha256, pageCount }, active);
   const [selectionPlacement, setSelectionPlacement] = useState<{
     left: number;
     top: number;
   } | null>(null);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
-  const [notesOpen, setNotesOpen] = useState(() => window.innerWidth > 900);
+  const { notesOpen, setNotesOpen, readingTab, setReadingTab } = useReaderSidebar();
   const [contextMenu, setContextMenu] = useState<PdfContextMenuModel | null>(null);
-  const [readingTab, setReadingTab] = useState<ReadingTab>('outline');
   const [markFilter, setMarkFilter] = useState<string>('all');
   const { critique, error: critiqueError, mark, focusRequest } = useCritique(paperId);
   const review = useReview(paperId);
+  const kept = useKeptConversations(paperId);
   const problemMarks = useMemo(
     () =>
       new Map<string, ProblemSeverity>(
@@ -188,16 +198,13 @@ function PaperReaderDocument({
       ),
     [critique],
   );
-  const prevSelectedIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (selectedId && selectedId !== prevSelectedIdRef.current && readingTab === 'outline') {
-      setReadingTab('annotations');
-    }
-    prevSelectedIdRef.current = selectedId;
-  }, [selectedId, readingTab]);
   const [guideBlocked, setGuideBlocked] = useState(false);
   const commentInput = useRef<HTMLTextAreaElement>(null);
   const [focusComment, setFocusComment] = useState(false);
+  const [note, setNote] = useState<{
+    id: string;
+    placement: { left: number; top: number } | null;
+  } | null>(null);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- runs after every render until the pending focus lands; it clears its own flag, so it settles
   useLayoutEffect(() => {
     if (focusComment && notesOpen && commentInput.current) {
@@ -211,7 +218,7 @@ function PaperReaderDocument({
   const [areaMode, setAreaMode] = useState(false);
   const altAreaHeld = useAltKeyHeld(active);
   const [message, setMessage] = useState('');
-  const [historical, setHistorical] = useState<NoteGraphAnchor | null>(null);
+  const [historical, setHistorical] = useState<FixedAnchor | null>(null);
   const {
     figureEditor,
     setFigureEditor,
@@ -315,14 +322,8 @@ function PaperReaderDocument({
     },
     [],
   );
-  const [noteStatus, setNoteStatus] = useState<NoteGraphStatus>({
-    busy: false,
-    error: '',
-    navigationBlocked: false,
-  });
   const pane = useRef<HTMLDivElement>(null);
   const pageElement = useRef<HTMLDivElement>(null);
-  const notesElement = useRef<HTMLDivElement>(null);
   const baseWidth = !notesOpen ? Math.min(width, 980) : width;
   const renderedWidth = Math.round(baseWidth * zoom);
   // Preview geometry and manual selection share the same rendered-page registry.
@@ -332,31 +333,11 @@ function PaperReaderDocument({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the dependency list replaces the registry when the PDF, mode or layout changes (see comment above)
     [paperId, sourceSha256, machineTextVersion, renderedWidth, textLayerMode],
   );
-  const {
-    guideSelection,
-    incomingAnnotationClaim,
-    incomingInboxCapture,
-    incomingMaterialSource,
-    sendSelectionToSynthesis,
-    captureSelectionToInbox,
-    captureToInbox,
-    sendSourceToGuide,
-    promoteAnnotationToClaim,
-  } = usePdfGuideBridge({
-    excerpt,
-    setExcerpt,
-    selectionPageRegistry,
-    machineLayout,
-    readingTab,
-    setReadingTab,
-    setNotesOpen,
-    setMessage,
-    setAnnotationError,
-  });
+  const { incomingAnnotationClaim, incomingSource, sendSourceToGuide, claimFromAnnotations } =
+    usePdfGuideBridge({ setReadingTab, setNotesOpen });
   const navigationBlocked =
     busy ||
     guideBlocked ||
-    noteStatus.navigationBlocked ||
     annotationDraftNeedsProtection(workspace, !!storageError, downloadedDraft);
   const annotations = workspace?.document.annotations || [];
   const visible = useMemo(
@@ -472,7 +453,7 @@ function PaperReaderDocument({
   }, [navigationBlocked, onNavigationBlockedChange]);
 
   async function selectAnnotation(id: string | null, origin: 'sidebar' | 'pdf' = 'sidebar') {
-    if (noteStatus.busy || conflict || (busy && !pendingSave.current)) return;
+    if (conflict || (busy && !pendingSave.current)) return;
     const request = ++selectionRequest.current;
     try {
       await saveAnnotations();
@@ -493,12 +474,12 @@ function PaperReaderDocument({
       setSelectedId(id);
       setHistorical(null);
       if (target && origin === 'sidebar') changePage(target.position.pageIndex + 1);
+      // Selecting on the page leaves the sidebar as it is: the right-click menu edits in place.
       if (target && origin === 'pdf') {
-        setNotesOpen(true);
         setMessage(
           target.type === 'image'
-            ? '已选中原文区域；未生成文字摘录，可写批注或关联笔记。'
-            : '已选中原文高亮，可修改颜色或批注，并关联到笔记。',
+            ? '已选中原文区域；未生成文字摘录，右键可写批注或关联到框架。'
+            : '已选中原文高亮；右键可改颜色、写批注或关联到框架。',
         );
       }
     } catch (error) {
@@ -506,20 +487,36 @@ function PaperReaderDocument({
     }
   }
 
+  const backTo = useReadingPlace({
+    paperId,
+    title,
+    pane,
+    resumes: true,
+    here: () => here.current,
+    go: (place) => {
+      if (!('page' in place)) return false;
+      setExcerpt(null);
+      navigate(place.page, place.fraction);
+      return true;
+    },
+    where: (place) => ('page' in place ? `第 ${place.page} 页` : ''),
+  });
+
+  /** Every jump in the document goes through here, so every jump can be taken back. */
   function changePage(next: number, fraction = 0) {
-    setExcerpt(null);
-    const target = Math.max(1, Math.min(pageCount, next));
-    navigate(target, fraction);
+    goTo(paperId, { page: Math.max(1, Math.min(pageCount, next)), fraction });
   }
 
-  useEffect(() => {
-    if (!requestedJumpPage) return;
+  /** The toolbar's page arrows turn pages, which is reading on; a page number further off is a jump. */
+  function turnPage(next: number) {
+    if (Math.abs(next - page) > 1) return changePage(next);
+    settleHere();
     setExcerpt(null);
-    const target = Math.max(1, Math.min(pageCount, requestedJumpPage.page));
-    navigate(target, 0);
-  }, [requestedJumpPage, pageCount, navigate]);
+    navigate(next);
+  }
 
-  function navigateAnchor(_id: string | null, anchor: NoteGraphAnchor | null | undefined): string {
+  /** Go to a cited passage. Returns why it cannot be shown, or nothing. */
+  function navigateAnchor(anchor: FixedAnchor | null | undefined): string {
     const target = resolveAnchorNavigation(
       anchor,
       workspaceRef.current?.document.annotations || [],
@@ -545,41 +542,12 @@ function PaperReaderDocument({
         : target.message || '';
     setMessage(text);
     pane.current?.scrollIntoView({ block: 'nearest' });
-    // The note graph treats returned text as an error; reading status stays here.
     return '';
   }
 
-  const noteCallbacks = useRef({ saveAnnotations, navigateAnchor, selectedId });
-  noteCallbacks.current = { saveAnnotations, navigateAnchor, selectedId };
-  useEffect(() => {
-    const root = notesElement.current;
-    if (!root) return;
-    const graph = mountNoteGraph(root, {
-      api: `/api/papers/${encodeURIComponent(paperId)}`,
-      lightweight: true,
-      project: paperId,
-      actor: () => ({
-        id: workspaceRef.current?.document.configuration.current_annotator || 'local',
-        kind: 'human',
-      }),
-      anchor: () => noteCallbacks.current.selectedId,
-      anchorSnapshot: (id) => {
-        const annotation = workspaceRef.current?.document.annotations.find(
-          (item) => item.id === id,
-        );
-        return annotation ? { ...annotation, source_sha256: sourceSha256 } : null;
-      },
-      annotationRevision: () => workspaceRef.current?.base.revision || '',
-      beforeAnchor: () => noteCallbacks.current.saveAnnotations(),
-      navigate: (id, anchor) => noteCallbacks.current.navigateAnchor(id, anchor),
-      onStatus: setNoteStatus,
-    });
-    return () => graph.destroy();
-  }, [paperId, sourceSha256, workspaceRef]);
-
   function captureSelection({ pageNumber, element, viewport, point, pages }: PdfPageInteraction) {
     hitPicker.dismiss();
-    if (noteStatus.busy || conflict) return;
+    if (conflict) return;
     const selection = window.getSelection();
     const selectingText = !!selection?.rangeCount && !selection.isCollapsed;
     // A collapsed click can await the current annotation save. A new text range cannot
@@ -622,7 +590,8 @@ function PaperReaderDocument({
     const bounds = range.getBoundingClientRect();
     const documentBounds = pane.current?.parentElement?.getBoundingClientRect();
     if (documentBounds) {
-      const half = Math.min(150, Math.max(105, Math.floor((documentBounds.width - 16) / 2)));
+      // Half of the popover's max width: with a translation in it, it is that wide.
+      const half = Math.min(230, Math.max(105, Math.floor((documentBounds.width - 16) / 2)));
       setSelectionPlacement({
         left: Math.max(
           half,
@@ -661,29 +630,79 @@ function PaperReaderDocument({
     resizeAreaAnnotation,
     updateHighlightRangeById,
   } = pdfAnnotationCommands(store, {
-    noteStatus,
     excerpt,
     setExcerpt,
     selectionPageRegistry,
     machineLayout,
     setSelectedId,
     setHistorical,
-    setNotesOpen,
-    setReadingTab,
     setMessage,
     areaMode,
     altAreaHeld,
     setAreaMode,
   });
 
-  const glossInNotes = glossInSidebar(glossPlacement, window.innerWidth);
+  const glossInNotes = glossInSidebar(window.innerWidth, notesOpen, readingTab);
+
+  /** Where the box for a note goes: under `around` (a selection, a highlight, a click), or above it. */
+  function notePlacement(around: DOMRect | undefined) {
+    const bounds = pane.current?.parentElement?.getBoundingClientRect();
+    if (!bounds || !around) return null;
+    const half = Math.min(NOTE_BOX.width, bounds.width - 20) / 2;
+    const below = around.bottom - bounds.top + 8;
+    return {
+      left: Math.max(
+        half + 8,
+        Math.min(bounds.width - half - 8, around.left + around.width / 2 - bounds.left),
+      ),
+      top:
+        below + NOTE_BOX.height <= bounds.height
+          ? below
+          : Math.max(8, around.top - bounds.top - NOTE_BOX.height - 8),
+    };
+  }
+
+  /** Write the note of a highlight where the reader is looking, as 译 shows its result. */
+  function openNote(id: string, around: DOMRect | undefined) {
+    if (glossInNotes) setFocusComment(true);
+    else setNote({ id, placement: notePlacement(around) });
+  }
+
+  function commentSelection() {
+    const selection = window.getSelection();
+    const around = selection?.rangeCount
+      ? selection.getRangeAt(0).getBoundingClientRect()
+      : undefined;
+    const [id] = createHighlight(HIGHLIGHT_COLORS[0].color);
+    if (id) openNote(id, around);
+  }
+
+  /** The passage is highlighted first, so the claim rests on something that is kept on the page. */
+  function claimSelection() {
+    const ids = new Set(createHighlight(HIGHLIGHT_COLORS[0].color));
+    const made = workspaceRef.current?.document.annotations.filter((item) => ids.has(item.id));
+    if (made?.length) claimFromAnnotations(made);
+  }
+
+  async function closeNote(id: string, comment: string, byKey: boolean) {
+    setNote(null);
+    if (byKey) pane.current?.focus({ preventScroll: true });
+    // The highlight this note belongs to may itself still be on its way to the server.
+    await pendingSave.current?.catch(() => {});
+    const current = workspaceRef.current;
+    if (!current) return;
+    try {
+      const now = new Date().toISOString();
+      const document = updateHighlight(current.document, id, { comment }, now);
+      store.replaceWorkspace({ ...current, document });
+      await saveAnnotations();
+    } catch (error) {
+      setAnnotationError((error as Error).message);
+    }
+  }
 
   function translateExcerpt() {
     if (!excerpt || excerptQuote === null) return;
-    if (glossInNotes) {
-      setNotesOpen(true);
-      setReadingTab('annotations');
-    }
     void startGloss(
       { paperId, quote: excerptQuote, context: '', anchor: structuredClone(excerpt) },
       setGloss,
@@ -695,10 +714,6 @@ function PaperReaderDocument({
     const quote = gloss && term ? gloss.quote : excerptQuote;
     const anchor = gloss && term ? gloss.anchor : excerpt && structuredClone(excerpt);
     if (quote === null || !anchor) return;
-    if (glossInNotes) {
-      setNotesOpen(true);
-      setReadingTab('annotations');
-    }
     void startLookup({ paperId, quote, anchor, term, here: pdf ? hereInPdf : undefined }, setGloss);
   }
 
@@ -721,19 +736,22 @@ function PaperReaderDocument({
     };
   }
 
-  function jumpToLookupHit(hit: LookupHit) {
-    if (hit.page) {
+  const jumpToLookupHit: ShowHit = (hit, inPaper = paperId) => {
+    if (inPaper === paperId && hit.page) {
       track('reader.gloss.jump');
       changePage(hit.page);
+    } else {
+      track('reader.gloss.open');
+      onOpenPaper?.(inPaper, placeOfHit(hit));
     }
-  }
+  };
 
   /** 留: the selection becomes a purple highlight whose note is the translation. */
   function keepGloss() {
     const current = workspaceRef.current;
     const translation = gloss?.translation;
     if (!current || !gloss || translation?.status !== 'done') return;
-    if (busy || pendingSave.current || noteStatus.busy || conflict) return;
+    if (busy || pendingSave.current || conflict) return;
     try {
       const ids = gloss.anchor.map(() => crypto.randomUUID());
       const now = new Date().toISOString();
@@ -760,8 +778,7 @@ function PaperReaderDocument({
   async function saveCandidateHighlight(candidate: ReviewCandidate) {
     const current = workspaceRef.current;
     const position = candidate.source.position;
-    if (!current || !position || busy || pendingSave.current || noteStatus.busy || conflict)
-      return null;
+    if (!current || !position || busy || pendingSave.current || conflict) return null;
     const id = crypto.randomUUID();
     const document = addHighlights(
       current.document,
@@ -783,7 +800,7 @@ function PaperReaderDocument({
         : undefined;
       const inferredType =
         source.kind === 'figure' && !source.quote ? 'image' : live?.type || 'highlight';
-      const error = navigateAnchor(null, {
+      const error = navigateAnchor({
         type: inferredType,
         ...(source.annotationId ? { native_annotation_id: source.annotationId } : {}),
         position: source.position,
@@ -820,7 +837,7 @@ function PaperReaderDocument({
   }, []);
 
   function openContextMenu(event: React.MouseEvent<HTMLDivElement>) {
-    if (event.shiftKey || areaMode || conflict || noteStatus.busy) return;
+    if (event.shiftKey || areaMode || conflict) return;
     const targetNode = event.target instanceof HTMLElement ? event.target : null;
     if (
       targetNode?.closest(
@@ -907,7 +924,7 @@ function PaperReaderDocument({
   }
 
   function annotationRects(
-    annotation: NativeAnnotation | NoteGraphAnchor,
+    annotation: NativeAnnotation | FixedAnchor,
     pageNumber: number,
   ): PdfRect[] {
     return (
@@ -939,12 +956,12 @@ function PaperReaderDocument({
   return (
     <section
       className="paper-reader"
-      aria-label="原文阅读与个人笔记"
+      aria-label="原文阅读"
       onKeyDown={(event) => {
         const target = event.target instanceof HTMLElement ? event.target : null;
         const selection = window.getSelection();
         const hasTextSelection = !!selection && !selection.isCollapsed;
-        const blocked = busy || !!pendingSave.current || noteStatus.busy || conflict;
+        const blocked = busy || !!pendingSave.current || conflict;
         const action = readerShortcutAction({
           key: event.key,
           ctrl: event.ctrlKey,
@@ -990,11 +1007,12 @@ function PaperReaderDocument({
         if (action === 'translate') translateExcerpt();
         if (action === 'lookup') lookupExcerpt();
         if (action === 'keep-gloss') keepGloss();
-        if (action === 'edit') {
-          setNotesOpen(true);
-          setReadingTab('annotations');
-          setFocusComment(true);
-        }
+        if (action === 'comment') commentSelection();
+        if (action === 'edit' && selected)
+          openNote(
+            selected.id,
+            pane.current?.querySelector('.pdf-mark.selected')?.getBoundingClientRect(),
+          );
         if (action === 'delete' && selected) deleteHighlight(selected.id);
         if (action === 'cancel') {
           setAreaMode(false);
@@ -1012,9 +1030,10 @@ function PaperReaderDocument({
             page={page}
             pageCount={pageCount}
             zoom={zoom}
-            onChangePage={changePage}
+            onChangePage={turnPage}
             onZoomChange={applyZoom}
           />
+          <ReaderBackButton to={backTo} />
           {hasCanonicalParse && (
             <ReaderViewSwitcher
               readerViewMode={readerViewMode}
@@ -1077,7 +1096,7 @@ function PaperReaderDocument({
             className="reader-icon-button"
             aria-label={areaMode ? '恢复文字选择' : '框选区域'}
             aria-pressed={areaMode}
-            disabled={!workspace || busy || noteStatus.busy || conflict}
+            disabled={!workspace || busy || conflict}
             title="拖框保存图表或扫描区域"
             onClick={() => {
               setInkOpen(false);
@@ -1088,16 +1107,11 @@ function PaperReaderDocument({
           >
             <ReaderIcon name="region" />
           </button>
-          <button
-            className={`reader-icon-button ${noteStatus.error ? 'needs-attention' : ''}`}
-            aria-label={notesOpen ? '收起阅读侧栏' : '打开文档研读与笔记'}
-            aria-expanded={notesOpen}
-            aria-controls={`paper-notes-${paperId}`}
-            title={noteStatus.error || (notesOpen ? '收起阅读侧栏' : '打开文档研读与笔记')}
-            onClick={() => setNotesOpen((open) => !open)}
-          >
-            <ReaderIcon name="notes" />
-          </button>
+          <ReaderSidebarButton
+            paperId={paperId}
+            open={notesOpen}
+            onToggle={() => setNotesOpen((open) => !open)}
+          />
           <PdfTextSearch
             pdf={pdf}
             active={active}
@@ -1218,7 +1232,7 @@ function PaperReaderDocument({
             )}
             {pdfError ? (
               <p className="error" role="alert">
-                {pdfError}。仍可通过上方链接打开原文并保留自由笔记。
+                {pdfError}。仍可在右上角「⋯」里打开原始 PDF。
               </p>
             ) : (
               <Document
@@ -1232,7 +1246,7 @@ function PaperReaderDocument({
                 onLoadError={(error) => setPdfError(error.message)}
                 onItemClick={({ pageNumber }) => changePage(pageNumber)}
               >
-                {pdf && (
+                {pdf && placed && (
                   <ContinuousPdfPages
                     pdf={pdf}
                     width={renderedWidth}
@@ -1256,7 +1270,6 @@ function PaperReaderDocument({
                         (materialCapture?.mode === 'rebox' &&
                           (materialCapture.redraw || !materialCapture.rect))) &&
                       !busy &&
-                      !noteStatus.busy &&
                       !conflict
                     }
                     onAreaSelected={handleAreaSelected}
@@ -1329,7 +1342,7 @@ function PaperReaderDocument({
                               rect={selectedAreaRect}
                               viewport={viewport}
                               editable={!selectedPolicy?.readOnlyReason}
-                              disabled={busy || noteStatus.busy || conflict}
+                              disabled={busy || conflict}
                               onResizeRect={resizeAreaAnnotation}
                               onEditImage={(ann, rect) =>
                                 openPdfRegionEditor({
@@ -1341,17 +1354,7 @@ function PaperReaderDocument({
                                   source: sourceFromAnnotation(ann),
                                 })
                               }
-                              onCaptureInbox={(ann) =>
-                                captureToInbox(
-                                  sourceFromAnnotation(ann),
-                                  ann.comment?.trim() || `第 ${pageNumber} 页图表框选`,
-                                  ann.comment || `p.${pageNumber} 框选区域`,
-                                  '已将框选区域收入 L0 原子收件箱。',
-                                )
-                              }
-                              onSendToGuide={(ann) =>
-                                sendSourceToGuide(sourceFromAnnotation(ann), true)
-                              }
+                              onSendToGuide={(ann) => sendSourceToGuide(sourceFromAnnotation(ann))}
                             />
                           )}
                           <PdfInkPageOverlay
@@ -1377,25 +1380,25 @@ function PaperReaderDocument({
             <AnnotationHitPicker
               menu={hitPicker.menu}
               selectedId={selectedId}
-              disabled={noteStatus.busy || conflict || (busy && !pendingSave.current)}
+              disabled={conflict || (busy && !pendingSave.current)}
               onDismiss={hitPicker.dismiss}
               onSelect={(id) => {
                 hitPicker.choose(id, (choice) => void selectAnnotation(choice, 'pdf'));
               }}
             />
           )}
+          {pdf && <CitationHover pdf={pdf} pane={pane} />}
           {contextMenu && (
             <PdfContextMenu
               menu={contextMenu}
               onMarkProblem={(annotation, severity) => {
-                setNotesOpen(true);
-                setReadingTab('annotations');
-                mark(annotation.id, severity).catch((failure: Error) =>
-                  setMessage(failure.message),
+                // The mark lands on the highlight; its note takes the cursor only if already on screen.
+                mark(annotation.id, severity, notesOpen && readingTab === 'annotations').catch(
+                  (failure: Error) => setMessage(failure.message),
                 );
               }}
               document={workspace?.document || null}
-              disabled={!workspace || busy || noteStatus.busy || conflict}
+              disabled={!workspace || busy || conflict}
               onSelectActiveAnnotation={(id) => {
                 setSelectedId(id);
                 setContextMenu((prev) =>
@@ -1403,15 +1406,13 @@ function PaperReaderDocument({
                 );
               }}
               onCreateHighlight={(color, openComment) => {
-                if (createHighlight(color, openComment) && openComment) setFocusComment(true);
+                if (openComment) commentSelection();
+                else createHighlight(color);
               }}
               onUpdateHighlightRange={(targetId, targetExcerpt) =>
                 updateHighlightRangeById(targetId, targetExcerpt)
               }
-              onLinkSelectionToGuide={(createClaim) =>
-                sendSelectionToSynthesis(Boolean(createClaim))
-              }
-              onCaptureSelectionToInbox={captureSelectionToInbox}
+              onClaimSelection={claimSelection}
               onCopySelectionText={(text) => {
                 void copyTextToClipboard(text).then((copied) => {
                   setMessage(
@@ -1420,31 +1421,11 @@ function PaperReaderDocument({
                 });
               }}
               onPatchAnnotation={(id, patch) => editHighlight(id, patch)}
-              onLinkAnnotationToGuide={(annotation, createClaim) => {
-                setSelectedId(annotation.id);
-                setNotesOpen(true);
-                if (createClaim) {
-                  promoteAnnotationToClaim(annotation);
-                } else {
-                  if (!isSynthesisTab(readingTab)) {
-                    setReadingTab('framework');
-                  }
-                  setMessage('已选中该标注并展开梳理面板；可在任意字段点击「＋ 关联当前原文」。');
-                }
-              }}
-              onCaptureAnnotationToInbox={(annotation) =>
-                captureToInbox(
-                  sourceFromAnnotation(annotation),
-                  annotation.comment?.trim() || undefined,
-                  annotation.text || annotation.comment || '',
-                  '已将该标注收入 L0 原子收件箱（可在「梳理 → 框架」查看或升格）。',
-                )
-              }
+              onLinkAnnotation={(annotation) => sendSourceToGuide(sourceFromAnnotation(annotation))}
+              onClaimAnnotation={(annotation) => claimFromAnnotations([annotation])}
               onFocusAnnotationComment={(annotation) => {
                 setSelectedId(annotation.id);
-                setNotesOpen(true);
-                setReadingTab('annotations');
-                setFocusComment(true);
+                openNote(annotation.id, new DOMRect(contextMenu.point.x, contextMenu.point.y));
               }}
               onDeleteAnnotation={(id) => deleteHighlight(id)}
               onDismiss={() => setContextMenu(null)}
@@ -1454,12 +1435,10 @@ function PaperReaderDocument({
             <PdfSelectionPill
               excerpt={excerpt}
               selectionPlacement={selectionPlacement}
-              disabled={!workspace || busy || noteStatus.busy || conflict}
+              disabled={!workspace || busy || conflict}
               canUpdateRange={canUpdateRange}
               onCreateHighlight={(color) => createHighlight(color)}
-              onComment={() => {
-                if (createHighlight(HIGHLIGHT_COLORS[0].color, true)) setFocusComment(true);
-              }}
+              onComment={commentSelection}
               onUpdateRange={updateSelectedHighlightRange}
               onCopy={() => {
                 const text = excerpt.map((part) => part.text).join('\n');
@@ -1469,8 +1448,6 @@ function PaperReaderDocument({
               }}
               onTranslate={translateExcerpt}
               onLookup={() => lookupExcerpt()}
-              onCaptureInbox={captureSelectionToInbox}
-              onSendToSynthesis={() => sendSelectionToSynthesis()}
               onDismiss={() => setExcerpt(null)}
               gloss={
                 gloss &&
@@ -1478,13 +1455,22 @@ function PaperReaderDocument({
                 gloss.quote === excerptQuote && (
                   <PillGloss
                     gloss={gloss}
-                    keepDisabled={!workspace || busy || noteStatus.busy || conflict}
+                    keepDisabled={!workspace || busy || conflict}
                     onKeep={keepGloss}
                     onLookupTerm={lookupExcerpt}
                     onJump={jumpToLookupHit}
                   />
                 )
               }
+            />
+          )}
+          {note && (
+            <PdfNoteBox
+              key={note.id}
+              placement={note.placement}
+              comment={annotations.find((item) => item.id === note.id)?.comment || ''}
+              onDraft={(comment) => editHighlight(note.id, { comment })}
+              onClose={(comment, byKey) => void closeNote(note.id, comment, byKey)}
             />
           )}
           {(areaMode || materialCapture || message) && (
@@ -1556,11 +1542,10 @@ function PaperReaderDocument({
             selectedAnnotation={selected}
             annotations={visible}
             annotationCount={visible.length}
+            conversationCount={kept.length}
             pdf={pdf}
-            incomingSelection={guideSelection}
             incomingAnnotationClaim={incomingAnnotationClaim}
-            incomingInboxCapture={incomingInboxCapture}
-            incomingWebSource={incomingMaterialSource}
+            incomingWebSource={incomingSource}
             outline={
               <PdfOutlinePanel
                 pdf={pdf}
@@ -1607,15 +1592,7 @@ function PaperReaderDocument({
                 onJump={handleJumpPdfMaterial}
                 onInspectImage={(item) => openMaterialImage(item, 'inspect')}
                 onEditImage={(item) => openMaterialImage(item, 'edit')}
-                onCaptureInbox={(item) =>
-                  captureToInbox(
-                    item.source,
-                    item.label,
-                    item.excerpt,
-                    `已将 ${item.label} 收入 L0 原子收件箱。`,
-                  )
-                }
-                onSendToGuide={(item) => sendSourceToGuide(item.source, false)}
+                onSendToGuide={(item) => sendSourceToGuide(item.source)}
               />
             }
             materialCount={mergedPdfMaterials.length}
@@ -1633,6 +1610,16 @@ function PaperReaderDocument({
             }
             annotationsPanel={
               <section aria-label="PDF 高亮">
+                <KeptConversations
+                  paperId={paperId}
+                  items={kept}
+                  selectedHighlightId={selectedId}
+                  onJumpHighlight={(id) => void selectAnnotation(id)}
+                  onJumpPage={(next) => {
+                    if (window.innerWidth <= 900) setNotesOpen(false);
+                    changePage(next);
+                  }}
+                />
                 <AnnotationFilterBar
                   annotations={visible}
                   filter={markFilter}
@@ -1641,7 +1628,7 @@ function PaperReaderDocument({
                 {gloss && glossInNotes && (
                   <GlossCard
                     gloss={gloss}
-                    keepDisabled={!workspace || busy || noteStatus.busy || conflict}
+                    keepDisabled={!workspace || busy || conflict}
                     onKeep={keepGloss}
                     onLookupTerm={lookupExcerpt}
                     onJump={jumpToLookupHit}
@@ -1651,12 +1638,11 @@ function PaperReaderDocument({
                 {excerpt && !(gloss && glossInNotes) && (
                   <SelectionExcerptCard
                     excerpt={excerpt}
-                    saveDisabled={!workspace || busy || noteStatus.busy}
-                    updateDisabled={!workspace || busy || noteStatus.busy || conflict}
+                    saveDisabled={!workspace || busy}
+                    updateDisabled={!workspace || busy || conflict}
                     canUpdateRange={canUpdateRange}
                     onSave={() => createHighlight(HIGHLIGHT_COLORS[0].color)}
                     onUpdateRange={updateSelectedHighlightRange}
-                    onSendToSynthesis={() => sendSelectionToSynthesis()}
                     onDismiss={() => setExcerpt(null)}
                   />
                 )}
@@ -1664,13 +1650,16 @@ function PaperReaderDocument({
                   annotations={filterAnnotations(visible, markFilter)}
                   selectedId={selectedId}
                   active={notesOpen && readingTab === 'annotations'}
-                  busy={(busy && !pendingSave.current) || noteStatus.busy || conflict}
+                  busy={(busy && !pendingSave.current) || conflict}
                   onSelect={(annotation) => {
                     void selectAnnotation(annotation.id);
                   }}
                   onClearSelection={() => {
                     void selectAnnotation(null);
                   }}
+                  extra={(annotation) => (
+                    <ConversationMentions items={kept} highlightId={annotation.id} />
+                  )}
                 />
                 <CritiquePanel
                   paperId={paperId}
@@ -1692,7 +1681,7 @@ function PaperReaderDocument({
                     <HighlightEditor
                       commentRef={commentInput}
                       annotation={selected}
-                      busy={busy || noteStatus.busy || conflict}
+                      busy={busy || conflict}
                       {...selectedPolicy}
                       onChange={editHighlight}
                       onDelete={deleteHighlight}
@@ -1701,32 +1690,16 @@ function PaperReaderDocument({
                       }}
                     />
                     <AnnotationSynthesisBridge
-                      disabled={busy || noteStatus.busy || conflict}
-                      onPromoteToClaim={() => promoteAnnotationToClaim(selected)}
-                      onOpenTab={setReadingTab}
+                      disabled={busy || conflict}
+                      onPromoteToClaim={() => claimFromAnnotations([selected])}
+                      onOpenTab={(tab) => sendSourceToGuide(sourceFromAnnotation(selected), tab)}
                     />
                   </>
                 )}
-                <details className="reading-free-notes">
-                  <summary>随手自由笔记</summary>
-                  <p className="muted">
-                    可自由记录，也可关联当前高亮。原文摘录和你的解释分别保存。
-                  </p>
-                  <p role="status">
-                    {noteStatus.busy
-                      ? '正在处理笔记…'
-                      : noteStatus.error
-                        ? '笔记操作失败，编辑内容仍保留'
-                        : '笔记每次保存均保留历史版本'}
-                  </p>
-                  <div className="paper-note-graph" ref={notesElement} data-active={active} />
-                </details>
               </section>
             }
             onOpenSource={openReadingSource}
-          >
-            {null}
-          </ReadingGuide>
+          />
         </aside>
       </ReaderSplitLayout>
       {figureEditor && (
@@ -1749,16 +1722,8 @@ function PaperReaderDocument({
                 ? () => runMaterialAiRefine(figureEditor.materialItem!)
                 : undefined
             }
-            onCaptureInbox={(summary) =>
-              captureToInbox(
-                figureEditor.source,
-                figureEditor.target.title,
-                summary,
-                '已将图片标注收入 L0 原子收件箱。',
-              )
-            }
             onSendToGuide={(summary) => {
-              sendSourceToGuide({ ...figureEditor.source, quote: summary }, true);
+              sendSourceToGuide({ ...figureEditor.source, quote: summary });
               setFigureEditor(null);
             }}
           />

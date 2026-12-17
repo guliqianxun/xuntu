@@ -5,6 +5,7 @@ import {
   useState,
   type CSSProperties,
   type PointerEvent,
+  type ReactNode,
 } from 'react';
 import { positionPageLabel } from './pdf-positions.mjs';
 import { annotationListItems } from './annotation-list-state';
@@ -19,6 +20,8 @@ type Props = {
   busy: boolean;
   onSelect: (annotation: NativeAnnotation) => void;
   onClearSelection: () => void;
+  /** What else belongs on one annotation's card, under its 批注. */
+  extra?: (annotation: NativeAnnotation) => ReactNode;
 };
 
 // Keep the controlled comment focused until click can coordinate its save. Keyboard
@@ -34,6 +37,7 @@ export function AnnotationSidebarList({
   busy,
   onSelect,
   onClearSelection,
+  extra,
 }: Props) {
   const [query, setQuery] = useState('');
   const list = useRef<HTMLDivElement>(null);
@@ -112,6 +116,7 @@ export function AnnotationSidebarList({
                 )}
               </span>
             </button>
+            {extra?.(annotation)}
             {selectedId === annotation.id && (
               <button
                 type="button"
@@ -129,7 +134,7 @@ export function AnnotationSidebarList({
           <p className="muted">
             {all.length
               ? '没有匹配的标注，请更换关键词或清空搜索。'
-              : '尚无标注，可直接在下方新建自由笔记。'}
+              : '尚无标注。在原文上选中文字，就能高亮或写批注。'}
           </p>
         )}
       </div>

@@ -38,13 +38,14 @@ assert.deepEqual(
       showZoteroSidebar: 'yes',
       themeMode: 'neon',
       pdfPageTone: 'invert',
-      glossPlacement: 'elsewhere',
+      locale: 'fr',
+      translateTo: 'fr',
     }),
   ),
   DEFAULT_PREFERENCES,
 );
-assert.equal(DEFAULT_PREFERENCES.glossPlacement, 'sidebar', '译查合一 is the default');
-assert.equal(normalizeAppPreferences({ glossPlacement: 'pill' }).glossPlacement, 'pill');
+// A preference a newer build dropped (where 译 / 查 results show) is ignored, not kept or fatal.
+assert.equal('glossPlacement' in normalizeAppPreferences({ glossPlacement: 'pill' }), false);
 assert.equal(normalizeAppPreferences(null).showZoteroSidebar, false);
 assert.equal(normalizeAppPreferences({ showZoteroSidebar: true }).showZoteroSidebar, true);
 assert.equal(normalizeAppPreferences({ showZoteroSidebar: 1 }).showZoteroSidebar, false);
@@ -81,6 +82,8 @@ assert.equal(
 );
 assert.equal(legacyV1.themeMode, 'system', 'legacy v1 preferences default to system theme');
 assert.equal(legacyV1.pdfPageTone, 'original', 'legacy v1 preferences default to original pdf');
+assert.equal(legacyV1.locale, 'zh', 'an install from before the languages stays Chinese');
+assert.equal(legacyV1.translateTo, 'interface');
 assert.equal(resolveThemeMode('system', true), 'dark');
 assert.equal(resolveThemeMode('system', false), 'light');
 assert.equal(resolveThemeMode('parchment', true), 'parchment');

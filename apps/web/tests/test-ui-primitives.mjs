@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { globSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import {
   formatPaperExpandLabel,
   isRedundantFilename,
@@ -45,4 +47,13 @@ assert.equal(formatPaperExpandLabel(1, false), '1 附件');
 assert.equal(formatPaperExpandLabel(0, true), '素材');
 assert.equal(formatPaperExpandLabel(2, true), '2 附件 · 素材');
 
-console.log('UI entity row utilities passed.');
+// Small text comes from --text-aux / --text-ui / --text-body (tokens.css), never from a number.
+const src = path.resolve(import.meta.dirname, '../src');
+const tooSmall = globSync('**/*.css', { cwd: src }).flatMap((file) =>
+  [...readFileSync(path.join(src, file), 'utf8').matchAll(/font(?:-size)?:[^;{}]*?([\d.]+)px/g)]
+    .filter((match) => Number(match[1]) < 14)
+    .map((match) => `${file}: ${match[0]}`),
+);
+assert.deepEqual(tooSmall, []);
+
+console.log('UI entity row utilities and text sizes passed.');

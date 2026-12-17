@@ -1,9 +1,12 @@
+import type { Locale, LocaleSetting } from './i18n';
 import type { TextLayerMode } from '../reader/automatic-text-layer';
-import type { GlossPlacement } from '../reader/selection-gloss';
 
 export type ThemeMode = 'system' | 'light' | 'parchment' | 'dark';
 export type PdfPageTone = 'original' | 'warm' | 'dim';
 export type ResolvedTheme = 'light' | 'parchment' | 'dark';
+
+/** What 译 translates into: the interface language, or one chosen apart from it. */
+export type TranslationTarget = 'interface' | Locale;
 
 export type AppPreferences = {
   nickname: string;
@@ -13,8 +16,8 @@ export type AppPreferences = {
   showZoteroSidebar: boolean;
   themeMode: ThemeMode;
   pdfPageTone: PdfPageTone;
-  /** 译 / 查: one card in the sidebar (译查合一), or the result under the selection (分开). */
-  glossPlacement: GlossPlacement;
+  locale: LocaleSetting;
+  translateTo: TranslationTarget;
 };
 
 export const PREFERENCES_KEY = 'xuntu:preferences:v1';
@@ -29,10 +32,13 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   showZoteroSidebar: false,
   themeMode: 'system',
   pdfPageTone: 'original',
-  glossPlacement: 'sidebar',
+  locale: 'system',
+  translateTo: 'interface',
 };
 
 const VALID_THEME_MODES: readonly ThemeMode[] = ['system', 'light', 'parchment', 'dark'];
+const VALID_LOCALES: readonly LocaleSetting[] = ['system', 'zh', 'en', 'ja'];
+const VALID_TARGETS: readonly TranslationTarget[] = ['interface', 'zh', 'en', 'ja'];
 const VALID_PDF_TONES: readonly PdfPageTone[] = ['original', 'warm', 'dim'];
 
 export function normalizeAppPreferences(input: unknown): AppPreferences {
@@ -60,7 +66,15 @@ export function normalizeAppPreferences(input: unknown): AppPreferences {
     pdfPageTone: VALID_PDF_TONES.includes(value.pdfPageTone as PdfPageTone)
       ? (value.pdfPageTone as PdfPageTone)
       : 'original',
-    glossPlacement: value.glossPlacement === 'pill' ? 'pill' : 'sidebar',
+    // Preferences saved before the interface had languages belong to someone reading Chinese.
+    locale: !('locale' in value)
+      ? 'zh'
+      : VALID_LOCALES.includes(value.locale as LocaleSetting)
+        ? (value.locale as LocaleSetting)
+        : 'system',
+    translateTo: VALID_TARGETS.includes(value.translateTo as TranslationTarget)
+      ? (value.translateTo as TranslationTarget)
+      : 'interface',
   };
 }
 

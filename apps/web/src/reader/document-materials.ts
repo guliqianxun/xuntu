@@ -111,16 +111,16 @@ function normalizeNumToken(token: string): string {
 
 const FIGURE_CAPTION_RE =
   /^(?:Figure|Fig\.?)\s*(\d+[a-zA-Z]?(?:\.\d+)?|[IVXL]+(?:\.\d+)?)\s*(?:(Continued|\(cont\.?\))|[:.：—–-])?\s*(.*)$/i;
-const ZH_FIGURE_CAPTION_RE = /^(续\s*图|图)\s*(\d+[a-zA-Z]?(?:\.\d+)?)\s*[:.：—–-]?\s*(.*)$/;
+const ZH_FIGURE_CAPTION_RE = /^(续\s*图|图|図)\s*(\d+[a-zA-Z]?(?:\.\d+)?)\s*[:.：—–-]?\s*(.*)$/;
 const TABLE_CAPTION_RE =
   /^(?:Table|Tab\.?)\s*(\d+[a-zA-Z]?(?:\.\d+)?|[IVXL]+(?:\.\d+)?)\s*(?:(Continued|\(cont\.?\))|[:.：—–-])?\s*(.*)$/i;
 const ZH_TABLE_CAPTION_RE = /^(续\s*表|表)\s*(\d+[a-zA-Z]?(?:\.\d+)?)\s*[:.：—–-]?\s*(.*)$/;
 const EQUATION_TAG_RE = /\\tag\*?\{([^{}]{1,24})\}/;
 const EQUATION_NUM_RE = /\((\d+(?:\.\d+)?|[A-Za-z]\.\d+)\)\s*$/;
-const GENERIC_FALLBACK_LABEL_RE = /^(?:图|表|Figure|Table)\s*\d+$/i;
-const GENERIC_FALLBACK_TITLE_RE = /^(?:插图|图|表格|表|Figure|Table)\s*\d+$/i;
+const GENERIC_FALLBACK_LABEL_RE = /^(?:图|図|表|Figure|Table)\s*\d+$/i;
+const GENERIC_FALLBACK_TITLE_RE = /^(?:插图|图|図|表格|表|Figure|Table)\s*\d+$/i;
 const INLINE_CAPTION_PROSE_RE =
-  /^(?:图|表|Figure|Fig\.?|Table|Tab\.?)\s*\d+[a-zA-Z]?(?:\.\d+)?(?:\s*[a-zA-Z])?\s*(?:[:.：])?\s*(?:(?:表明|可见|显示|给出|对比|说明|展示|证明|可知|总结|列出|反映|中|和|与|及|均|分别|对应|是|为|把|将|从|[）)】，,。；;])|(?:shows?|illustrates?|presents?|demonstrates?|depicts?|summarizes?|lists?|compares?|displays?|reports?|provides?)\b)/i;
+  /^(?:图|図|表|Figure|Fig\.?|Table|Tab\.?)\s*\d+[a-zA-Z]?(?:\.\d+)?(?:\s*[a-zA-Z])?\s*(?:[:.：])?\s*(?:(?:表明|可见|显示|给出|对比|说明|展示|证明|可知|总结|列出|反映|中|和|与|及|均|分别|对应|是|为|把|将|从|[）)】，,。；;])|(?:shows?|illustrates?|presents?|demonstrates?|depicts?|summarizes?|lists?|compares?|displays?|reports?|provides?)\b)/i;
 
 export function materialSemanticKey(kind: MaterialKind, label: string): string {
   const clean = label.trim();
@@ -529,7 +529,10 @@ export function classifyPdfMaterialLine(lineText: string): {
   if (zhFig) {
     const prefix = zhFig[1].replace(/\s+/g, '');
     const rest = (zhFig[3] || '').trim();
-    if (prefix === '续图' || /^图\s*\d+[a-zA-Z]?(?:\.\d+)?\s*(?:[:.：—–-]|\s+\S|$)/.test(text)) {
+    if (
+      prefix === '续图' ||
+      /^[图図]\s*\d+[a-zA-Z]?(?:\.\d+)?\s*(?:[:.：—–-]|\s+\S|$)/.test(text)
+    ) {
       return { kind: 'figure', label: `${prefix} ${zhFig[2]}`, cleanTitle: rest || text };
     }
   }
@@ -773,6 +776,7 @@ export function detectPdfHeuristicMaterials(
           if (!tag) continue;
           if (PROSE_STARTER_RE.test(anchor.text)) continue;
 
+          // i18n-ignore
           const dedupeKey = `equation:式 (${tag.num.toLowerCase()})`;
           if (seen.has(dedupeKey)) continue;
 

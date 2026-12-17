@@ -17,20 +17,23 @@ import zipfile
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+from pydantic import ValidationError
 from pypdf.errors import PdfReadError
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from xuntu.agent.pi_agent import PI_AGENT_SCHEMA
 from xuntu.core.paper_types import PublicPaper
+from xuntu.core.schema_migrations import run_schema_migrations
 from xuntu.core.settings import RuntimeSettings, SettingsChange, SettingsStore
 from xuntu.knowledge.workbench_store import WorkbenchStore
 from xuntu.library.organization import bump_version, init_organization
+from xuntu.library.paper_conversations import ensure_tables as ensure_conversation_tables
 from xuntu.library.paper_critique import KIND_LABELS as CRITIQUE_KIND_LABELS
 from xuntu.library.paper_critique import ensure_tables as ensure_critique_tables
 from xuntu.library.paper_critique import grade_map as critique_grade_map
@@ -46,11 +49,28 @@ from xuntu.library.paper_store import (
     upload_filename,
     write_pdf_upload,
 )
+from xuntu.library.rss_adapters import SourceKind
 from xuntu.library.rss_feeds import DEFAULT_INTERVAL_MINUTES, ensure_rss_schema
+from xuntu.migration_sync import (
+    CONFLICT_FILE_RE,
+    Base,
+    Conflict,
+    both_changed,
+    conflicts_dir,
+    describe_side,
+    files_held_elsewhere,
+    keep_only,
+    last_exchange,
+    list_conflicts,
+    record_received,
+    select_papers,
+)
+from xuntu.migration_sync import ensure_tables as ensure_sync_tables
 from xuntu.parsing.document import inspect_pdf
 from xuntu.parsing.web_snapshot import MAX_IMAGE_BYTES
 from xuntu.reader.figure_editor import IMAGE_ANNOTATIONS_SCHEMA
 from xuntu.reader.latex_macros import ensure_table as ensure_latex_macros_table
+from xuntu.reader.reading_positions import ReadingPosition, save_position
 
 BACKUP_SCHEMA = "xuntu-backup@1"
 MAX_IMPORT_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
@@ -132,6 +152,9 @@ def _ensure_all_tables(db: sqlite3.Connection) -> None:
     ensure_rss_schema(db)
     ensure_latex_macros_table(db)
     ensure_critique_tables(db)
+    ensure_conversation_tables(db)
+    ensure_sync_tables(db)
+    run_schema_migrations(db)
     if db.in_transaction:
         db.commit()
 
@@ -173,6 +196,39 @@ def _sanitize_exported_paper(paper: dict[str, Any]) -> dict[str, Any]:
                 comp["error"] = comp.get("error") or "导出时伴随 HTML 尚未完成同步"
         cleaned["companion_html"] = comp
     return cleaned
+
+
+# What a parse run writes on the paper. These move as a set: half of one run is not a parse.
+PARSE_FIELDS = (
+    "state",
+    "parser_provider",
+    "remote_id",
+    "remote_state",
+    "mineru_data_id",
+    "started_at",
+    "error",
+    "parse_artifact",
+    "parse_provenance",
+    "parse_progress",
+    "parse_service_url",
+    "parse_attempts",
+    "structure_snapshot",
+    "block_count",
+    "region_count",
+)
+
+
+def _merge_paper(current: dict[str, Any], incoming: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """The newer record, with whichever side's finished parse; and whether that is theirs."""
+    theirs_newer = float(incoming.get("updated_at") or 0.0) > float(
+        current.get("updated_at") or 0.0
+    )
+    newer, older = (incoming, current) if theirs_newer else (current, incoming)
+    if older.get("state") != "ready" or newer.get("state") == "ready":
+        return dict(newer), theirs_newer
+    merged = {key: value for key, value in newer.items() if key not in PARSE_FIELDS}
+    merged.update({key: older[key] for key in PARSE_FIELDS if key in older})
+    return merged, not theirs_newer
 
 
 def _topological_collections(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -248,6 +304,7 @@ def _iter_lightweight_paper_files(
             if (
                 SAFE_ASSET_RE.fullmatch(rev_file.name)
                 and rev_file.name.endswith(".json")
+                and not CONFLICT_FILE_RE.fullmatch(rev_file.name)
                 and _safe_regular_file(rev_file, max_bytes=MAX_METADATA_ENTRY_BYTES)
             ):
                 entries.append(
@@ -286,6 +343,7 @@ def migration_status(
     highlights_count = 0
     guides_count = 0
     agent_sessions_count = 0
+    papers_by_id: dict[str, dict[str, Any]] = {}
 
     with closing(connect()) as db:
         papers_rows = _fetch_dicts(db, "papers") if _table_exists(db, "papers") else []
@@ -294,6 +352,7 @@ def migration_status(
             if not PAPER_ID_RE.fullmatch(paper_id):
                 continue
             paper = json.loads(row["payload"])
+            papers_by_id[paper_id] = paper
             media_kind = paper.get("media_kind", "pdf")
             paper_dir = root / paper_id
             for disk_path, _, _ in _iter_lightweight_paper_files(
@@ -378,6 +437,7 @@ def migration_status(
         "estimated_files_bytes": pdf_bytes + web_asset_bytes,
         "estimated_full_bytes": metadata_bytes + pdf_bytes + web_asset_bytes,
         "library_path_configured": len(library_roots) > 0,
+        "conflicts": list_conflicts(root, papers_by_id),
     }
 
 
@@ -397,10 +457,10 @@ def _backup_sqlite_bytes(src_path: Path) -> bytes:
         _unlink_quietly(tmp_path)
 
 
-def _knowledge_graph_version_from_bytes(raw: bytes) -> int:
-    """Read `version` from a serialized per-paper `knowledge.sqlite3` graph payload."""
+def _knowledge_graph_state(raw: bytes) -> tuple[int, str]:
+    """`(version, payload)` of a serialized per-paper `knowledge.sqlite3`; version -1 if unreadable."""
     if not raw.startswith(b"SQLite format 3\x00"):
-        return -1
+        return -1, ""
     handle = tempfile.NamedTemporaryFile(prefix="xuntu-kbver-", suffix=".sqlite3", delete=False)
     tmp_path = Path(handle.name)
     handle.close()
@@ -408,15 +468,14 @@ def _knowledge_graph_version_from_bytes(raw: bytes) -> int:
         tmp_path.write_bytes(raw)
         with closing(sqlite3.connect(tmp_path)) as db:
             if not _table_exists(db, "graph"):
-                return -1
+                return -1, ""
             row = db.execute("SELECT payload FROM graph WHERE id = 1").fetchone()
             if row is None:
-                return -1
-            state = json.loads(row[0])
-            ver = state.get("version")
-            return ver if type(ver) is int and ver >= 0 else -1
+                return -1, ""
+            ver = json.loads(row[0]).get("version")
+            return (ver, row[0]) if type(ver) is int and ver >= 0 else (-1, "")
     except (OSError, sqlite3.DatabaseError, ValueError, TypeError):
-        return -1
+        return -1, ""
     finally:
         _unlink_quietly(tmp_path)
 
@@ -426,9 +485,14 @@ def _merge_pdf_annotations_json(
     incoming_bytes: bytes,
     *,
     updated_ids: set[str],
+    newer_here_ids: set[str],
     prefer_incoming: bool,
 ) -> bytes | None:
-    """Non-destructively merge incoming `data/pdf_annotations.json` with existing file."""
+    """Non-destructively merge incoming `data/pdf_annotations.json` with existing file.
+
+    `prefer_incoming` (their paper record is newer) decides only for annotations whose own
+    timestamps do not: one that was edited later here is in `newer_here_ids` and stays.
+    """
     try:
         incoming = json.loads(incoming_bytes)
     except (ValueError, UnicodeDecodeError):
@@ -447,6 +511,11 @@ def _merge_pdf_annotations_json(
     if isinstance(ex_sha, str) and isinstance(in_sha, str) and ex_sha != in_sha:
         return None
 
+    def take(annotation_id: str) -> bool:
+        return annotation_id in updated_ids or (
+            prefer_incoming and annotation_id not in newer_here_ids
+        )
+
     merged = dict(existing)
     merged_anns = [dict(a) if isinstance(a, dict) else a for a in existing["annotations"]]
     ann_pos_by_id: dict[str, int] = {}
@@ -463,7 +532,7 @@ def _merge_pdf_annotations_json(
             ann_pos_by_id[aid] = len(merged_anns)
             merged_anns.append(item)
             changed = True
-        elif (aid in updated_ids or prefer_incoming) and merged_anns[ann_pos_by_id[aid]] != item:
+        elif take(aid) and merged_anns[ann_pos_by_id[aid]] != item:
             merged_anns[ann_pos_by_id[aid]] = item
             changed = True
     merged["annotations"] = merged_anns
@@ -486,9 +555,7 @@ def _merge_pdf_annotations_json(
                 ent_pos_by_key[key] = len(merged_entities)
                 merged_entities.append(ent)
                 changed = True
-            elif (key[0] in updated_ids or prefer_incoming) and merged_entities[
-                ent_pos_by_key[key]
-            ] != ent:
+            elif take(key[0]) and merged_entities[ent_pos_by_key[key]] != ent:
                 merged_entities[ent_pos_by_key[key]] = ent
                 changed = True
     merged["entities"] = merged_entities
@@ -528,13 +595,18 @@ def _collect_sqlite_tables(
     db: sqlite3.Connection,
     *,
     include_agent: bool,
+    paper_ids: set[str] | None = None,
+    collection_ids: set[str] | None = None,
 ) -> dict[str, Any]:
+    """Every portable row; with `paper_ids`, only those papers', filed only in `collection_ids`."""
+    partial = paper_ids is not None
+    picked_collections = collection_ids or set()
     raw_papers = _fetch_dicts(db, "papers", "id")
     papers_out: list[dict[str, Any]] = []
     exported_paper_ids: set[str] = set()
     for row in raw_papers:
         pid = str(row["id"])
-        if not PAPER_ID_RE.fullmatch(pid):
+        if not PAPER_ID_RE.fullmatch(pid) or (paper_ids is not None and pid not in paper_ids):
             continue
         payload = _sanitize_exported_paper(json.loads(row["payload"]))
         papers_out.append({"id": pid, "payload": payload})
@@ -552,16 +624,20 @@ def _collect_sqlite_tables(
         row
         for row in _fetch_dicts(db, "zotero_memberships", "source_id, attachment_id, collection_id")
         if (row["source_id"], row["attachment_id"]) in referenced_attachments
+        and (not partial or row["collection_id"] in picked_collections)
     ]
     all_collections = _fetch_dicts(db, "collections", "id")
     collections_by_id = {row["id"]: row for row in all_collections}
-    needed_collection_ids: set[str] = {
-        row["id"] for row in all_collections if row.get("source") == "local"
-    }
+    needed_collection_ids: set[str] = (
+        set(picked_collections)
+        if partial
+        else {row["id"] for row in all_collections if row.get("source") == "local"}
+    )
     local_memberships = [
         row
         for row in _fetch_dicts(db, "local_memberships", "paper_id, collection_id")
         if row["paper_id"] in exported_paper_ids
+        and (not partial or row["collection_id"] in picked_collections)
     ]
     needed_collection_ids.update(row["collection_id"] for row in local_memberships)
     needed_collection_ids.update(row["collection_id"] for row in zotero_memberships)
@@ -616,6 +692,17 @@ def _collect_sqlite_tables(
             for row in _fetch_dicts(db, "paper_problems", "paper_id, created_at")
             if row["paper_id"] in exported_paper_ids
         ],
+        # With the annotations, not with the chat history: the reader put these on the document.
+        "paper_conversations": [
+            row
+            for row in _fetch_dicts(db, "paper_conversations", "paper_id, asked_at, id")
+            if row["paper_id"] in exported_paper_ids
+        ],
+        "paper_conversation_links": [
+            row
+            for row in _fetch_dicts(db, "paper_conversation_links", "conversation_id, created_at")
+            if row["paper_id"] in exported_paper_ids
+        ],
         "latex_macros": [
             row
             for row in _fetch_dicts(db, "latex_macros", "paper_id, name")
@@ -624,6 +711,11 @@ def _collect_sqlite_tables(
         "image_annotations": _fetch_dicts(db, "image_annotations", "paper_id, target_key"),
         "material_curation": _fetch_dicts(db, "material_curation", "paper_id, item_id"),
         "pdf_ink_strokes": _fetch_dicts(db, "pdf_ink_strokes", "paper_id"),
+        "reading_positions": [
+            row
+            for row in _fetch_dicts(db, "reading_positions", "paper_id, source_sha256")
+            if row["paper_id"] in exported_paper_ids
+        ],
         "rss_feeds": _fetch_dicts(db, "rss_feeds", "id"),
         "rss_scheduler_state": _fetch_dicts(db, "rss_scheduler_state", "id"),
         "rss_entries": [
@@ -644,7 +736,57 @@ def _collect_sqlite_tables(
         tables["agent_sessions"] = _fetch_dicts(db, "agent_sessions", "created_at, id")
         tables["agent_messages"] = _fetch_dicts(db, "agent_messages", "created_at, id")
         tables["agent_proposals"] = _fetch_dicts(db, "agent_proposals", "created_at, id")
+    if partial:
+        keep_only(tables, exported_paper_ids)
     return tables
+
+
+def _papers_with_files(root: Path, papers: dict[str, dict[str, Any]]) -> set[str]:
+    return {
+        pid
+        for pid, paper in papers.items()
+        if paper.get("media_kind") == "web" or _safe_regular_file(root / pid / "source.pdf")
+    }
+
+
+def partial_selection(
+    *,
+    data_root: Path,
+    connect: Callable[[], sqlite3.Connection],
+    collection_ids: set[str],
+    unfiled: bool,
+) -> dict[str, Any]:
+    """What a partial bundle would hold and weigh, before building it."""
+    root = data_root.resolve()
+    with closing(connect()) as db:
+        paper_ids = select_papers(db, collection_ids, unfiled=unfiled)
+        held_elsewhere = files_held_elsewhere(db)
+    metadata_bytes = files_bytes = held_bytes = 0
+    for pid in paper_ids:
+        paper_dir = root / pid
+        metadata_bytes += sum(
+            path.stat().st_size
+            for path, _, _ in _iter_lightweight_paper_files(
+                paper_dir, pid, include_parse_artifacts=True
+            )
+        )
+        assets = paper_dir / "assets"
+        size = sum(
+            path.stat().st_size
+            for path in [paper_dir / "source.pdf", *(assets.iterdir() if assets.is_dir() else [])]
+            if _safe_regular_file(path)
+        )
+        files_bytes += size
+        if pid in held_elsewhere:
+            held_bytes += size
+    return {
+        "paper_count": len(paper_ids),
+        "metadata_bytes": metadata_bytes,
+        "files_bytes": files_bytes,
+        "held_count": len(paper_ids & held_elsewhere),
+        "held_bytes": held_bytes,
+        "max_bytes": MAX_IMPORT_ARCHIVE_BYTES,
+    }
 
 
 def build_export_archive(
@@ -657,12 +799,20 @@ def build_export_archive(
     include_parse_artifacts: bool = True,
     include_agent: bool = True,
     include_settings: bool = True,
+    collection_ids: set[str] | None = None,
+    unfiled: bool = False,
+    skip_held_files: bool = False,
 ) -> tuple[Path, str, dict[str, Any]]:
-    """Build a portable POSIX ZIP archive under the chosen split/full scope."""
+    """Build a portable POSIX ZIP archive under the chosen split/full scope.
+
+    With `collection_ids` or `unfiled`, only those papers (see `select_papers`). With
+    `skip_held_files`, without the PDFs the other side was last seen to have.
+    """
     root = data_root.resolve()
+    partial = bool(collection_ids) or unfiled
     now = dt.datetime.now(dt.UTC)
     stamp = now.astimezone().strftime("%Y%m%d-%H%M%S")
-    download_name = f"xuntu-{scope}-{stamp}.zip"
+    download_name = f"xuntu-{'partial' if partial else scope}-{stamp}.zip"
 
     handle = tempfile.NamedTemporaryFile(prefix="xuntu-export-", suffix=".zip", delete=False)
     zip_path = Path(handle.name)
@@ -683,18 +833,33 @@ def build_export_archive(
 
     try:
         with closing(connect()) as db:
-            raw_papers = _fetch_dicts(db, "papers", "id") if _table_exists(db, "papers") else []
+            paper_ids = (
+                select_papers(db, collection_ids or set(), unfiled=unfiled) if partial else None
+            )
+            if paper_ids is not None and not paper_ids:
+                raise MigrationError("所选分类里没有文献", 422)
             papers_meta = []
-            for row in raw_papers:
+            for row in _fetch_dicts(db, "papers", "id"):
                 pid = str(row["id"])
-                if PAPER_ID_RE.fullmatch(pid):
+                if PAPER_ID_RE.fullmatch(pid) and (paper_ids is None or pid in paper_ids):
                     papers_meta.append((pid, _sanitize_exported_paper(json.loads(row["payload"]))))
             stats["papers"] = len(papers_meta)
             tables_payload = (
-                _collect_sqlite_tables(db, include_agent=include_agent)
+                _collect_sqlite_tables(
+                    db,
+                    include_agent=include_agent,
+                    paper_ids=paper_ids,
+                    collection_ids=collection_ids,
+                )
                 if scope in ("metadata", "full")
                 else None
             )
+            if tables_payload is not None:
+                papers_by_id = dict(papers_meta)
+                tables_payload.update(
+                    describe_side(db, set(papers_by_id), _papers_with_files(root, papers_by_id))
+                )
+            held_elsewhere = files_held_elsewhere(db) if skip_held_files else set()
 
         with zipfile.ZipFile(
             zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6
@@ -758,6 +923,8 @@ def build_export_archive(
 
             if scope in ("files", "full"):
                 for pid, paper in papers_meta:
+                    if pid in held_elsewhere:
+                        continue
                     paper_dir = root / pid
                     media_kind = paper.get("media_kind", "pdf")
                     if media_kind != "web":
@@ -835,6 +1002,8 @@ def build_export_archive(
                 "manifest.json",
                 json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
             )
+        if partial and zip_path.stat().st_size > MAX_IMPORT_ARCHIVE_BYTES:
+            raise MigrationError("所选内容超过 2 GB，另一台机器收不下，请少选几个分类", 413)
         return zip_path, download_name, manifest
     except Exception:
         _unlink_quietly(zip_path)
@@ -953,7 +1122,9 @@ def _merge_tables_in_tx(
     data_root: Path,
     include_agent: bool,
     warnings: list[str],
-) -> tuple[dict[str, int], set[str], dict[str, set[str]]]:
+    bases: dict[str, Base],
+    conflicts: list[Conflict],
+) -> tuple[dict[str, int], set[str], dict[str, set[str]], dict[str, set[str]]]:
     summary: dict[str, int] = {
         "papers_added": 0,
         "papers_updated": 0,
@@ -964,6 +1135,8 @@ def _merge_tables_in_tx(
     }
     newer_paper_ids: set[str] = set()
     updated_highlight_ids_by_paper: dict[str, set[str]] = {}
+    newer_here_ids_by_paper: dict[str, set[str]] = {}
+    changed_web_snapshots: set[str] = set()
 
     # 1. Papers
     existing_papers = {
@@ -1001,14 +1174,8 @@ def _merge_tables_in_tx(
             if current.get("sha256") != incoming.get("sha256"):
                 warnings.append(f"文献 ID {pid} 的内容摘要不一致，已保留本地现有版本")
                 continue
-            inc_updated = float(incoming.get("updated_at") or 0.0)
-            cur_updated = float(current.get("updated_at") or 0.0)
-            inc_parsed_better = incoming.get("state") == "ready" and current.get("state") in (
-                "imported",
-                "error",
-            )
-            if inc_updated > cur_updated or inc_parsed_better:
-                merged = dict(incoming)
+            merged, parse_is_theirs = _merge_paper(current, incoming)
+            if parse_is_theirs or merged != current:
                 if media_kind != "web":
                     if has_pdf:
                         merged.pop("pdf_detached", None)
@@ -1019,7 +1186,9 @@ def _merge_tables_in_tx(
                     (json.dumps(merged, ensure_ascii=False), pid),
                 )
                 existing_papers[pid] = merged
-                newer_paper_ids.add(pid)
+                # Parse files go with the parse they belong to, not with a newer title.
+                if parse_is_theirs:
+                    newer_paper_ids.add(pid)
                 summary["papers_updated"] += 1
             elif media_kind != "web" and has_pdf and current.get("pdf_detached"):
                 current.pop("pdf_detached", None)
@@ -1179,10 +1348,18 @@ def _merge_tables_in_tx(
                 ),
             )
             summary["highlights_merged"] += 1
+            if row["mark_type"] == "web_highlight":
+                changed_web_snapshots.add(str(row["snapshot_id"]))
             mat_id = snapshot_to_material.get(str(row["snapshot_id"]))
             if mat_id:
                 updated_highlight_ids_by_paper.setdefault(mat_id, set()).add(str(row["id"]))
+        elif float(row["updated_at"]) < float(cur["updated_at"]):
+            mat_id = snapshot_to_material.get(str(row["snapshot_id"]))
+            if mat_id:
+                newer_here_ids_by_paper.setdefault(mat_id, set()).add(str(row["id"]))
         elif float(row["updated_at"]) > float(cur["updated_at"]):
+            if row["mark_type"] == "web_highlight":
+                changed_web_snapshots.add(str(row["snapshot_id"]))
             db.execute(
                 """
                 UPDATE highlights
@@ -1274,6 +1451,7 @@ def _merge_tables_in_tx(
             )
 
     replaced_overview_materials: set[str] = set()
+    kept_overview_materials: set[str] = set()
     for row in tables.get("material_overviews") or []:
         if (
             not isinstance(row, dict)
@@ -1283,8 +1461,26 @@ def _merge_tables_in_tx(
             continue
         mid = row["material_id"]
         cur = db.execute(
-            "SELECT version, updated_at FROM material_overviews WHERE material_id = ?", (mid,)
+            "SELECT version, updated_at, example, guide_json FROM material_overviews"
+            " WHERE material_id = ?",
+            (mid,),
         ).fetchone()
+        if cur is not None:
+            theirs_newer = float(row["updated_at"]) > float(cur["updated_at"])
+            if not theirs_newer:
+                kept_overview_materials.add(mid)
+            base = bases.get(mid)
+            lost = cur if theirs_newer else row
+            if (
+                base is not None
+                and both_changed(
+                    base.guide_updated_at, float(cur["updated_at"]), float(row["updated_at"])
+                )
+                and cur["guide_json"] != row["guide_json"]
+                and not lost["example"]
+            ):
+                stamp = int(float(lost["updated_at"]) * 1000)
+                conflicts.append(Conflict(mid, "guide", stamp, lost["guide_json"]))
         if cur is None:
             db.execute(
                 """
@@ -1337,8 +1533,14 @@ def _merge_tables_in_tx(
         for tbl in ("claims", "argument_items", "comparisons", "relations"):
             db.execute(f"DELETE FROM {tbl} WHERE material_id = ?", (mid,))
 
+    # The rows below spell out a guide. Where the one here was kept, theirs would only bring back
+    # what it no longer says.
+    guide_materials = valid_materials - kept_overview_materials
+
     for row in tables.get("evidence_links") or []:
-        if not isinstance(row, dict) or row.get("material_id") not in valid_materials:
+        if not isinstance(row, dict) or row.get("material_id") not in (
+            valid_materials if row.get("owner_type") == "atomic_unit" else guide_materials
+        ):
             continue
         anchor_id = row.get("anchor_id")
         if anchor_id is not None and anchor_id not in valid_anchors:
@@ -1363,7 +1565,7 @@ def _merge_tables_in_tx(
         )
 
     for row in tables.get("claims") or []:
-        if isinstance(row, dict) and row.get("material_id") in valid_materials:
+        if isinstance(row, dict) and row.get("material_id") in guide_materials:
             db.execute(
                 """
                 INSERT OR IGNORE INTO claims(
@@ -1382,7 +1584,7 @@ def _merge_tables_in_tx(
             )
 
     for row in tables.get("argument_items") or []:
-        if isinstance(row, dict) and row.get("material_id") in valid_materials:
+        if isinstance(row, dict) and row.get("material_id") in guide_materials:
             db.execute(
                 """
                 INSERT OR IGNORE INTO argument_items(
@@ -1405,7 +1607,7 @@ def _merge_tables_in_tx(
             )
 
     for row in tables.get("comparisons") or []:
-        if isinstance(row, dict) and row.get("material_id") in valid_materials:
+        if isinstance(row, dict) and row.get("material_id") in guide_materials:
             db.execute(
                 """
                 INSERT OR IGNORE INTO comparisons(
@@ -1429,7 +1631,7 @@ def _merge_tables_in_tx(
             )
 
     for row in tables.get("relations") or []:
-        if isinstance(row, dict) and row.get("material_id") in valid_materials:
+        if isinstance(row, dict) and row.get("material_id") in guide_materials:
             db.execute(
                 """
                 INSERT OR IGNORE INTO relations(
@@ -1520,13 +1722,15 @@ def _merge_tables_in_tx(
     for row in tables.get("verdict_grades") or []:
         if isinstance(row, dict):
             db.execute(
-                "INSERT OR IGNORE INTO verdict_grades(key, seal, label, negative, position) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT OR IGNORE INTO verdict_grades"
+                "(key, seal, label, negative, reference_only, position) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     str(row["key"]),
                     str(row["seal"]),
                     str(row["label"]),
                     int(bool(row["negative"])),
+                    int(bool(row.get("reference_only"))),  # absent from older bundles
                     after_local + int(row.get("position", 0)),
                 ),
             )
@@ -1580,6 +1784,50 @@ def _merge_tables_in_tx(
             ),
         )
 
+    for row in tables.get("paper_conversations") or []:
+        if not isinstance(row, dict) or row.get("paper_id") not in valid_paper_ids:
+            continue
+        db.execute(
+            """
+            INSERT OR IGNORE INTO paper_conversations(id, paper_id, message_id, question, answer,
+                model_label, pages_here, asked_at, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                row["id"],
+                row["paper_id"],
+                row["message_id"],
+                row["question"],
+                row["answer"],
+                row.get("model_label", ""),
+                int(bool(row.get("pages_here"))),
+                float(row["asked_at"]),
+                float(row["created_at"]),
+            ),
+        )
+    for row in tables.get("paper_conversation_links") or []:
+        if not isinstance(row, dict) or row.get("paper_id") not in valid_paper_ids:
+            continue
+        # The same answer kept on both machines stays as the local one, under its own id.
+        db.execute(
+            """
+            INSERT OR IGNORE INTO paper_conversation_links(conversation_id, highlight_id, paper_id,
+                quote, location, created_at)
+            SELECT ?, ?, ?, ?, ?, ?
+            WHERE EXISTS (SELECT 1 FROM paper_conversations WHERE id = ? AND paper_id = ?)
+            """,
+            (
+                row["conversation_id"],
+                row["highlight_id"],
+                row["paper_id"],
+                row.get("quote", ""),
+                row.get("location", ""),
+                float(row["created_at"]),
+                row["conversation_id"],
+                row["paper_id"],
+            ),
+        )
+
     # Global macros (paper_id "") belong to no paper and always come along.
     for row in tables.get("latex_macros") or []:
         if not isinstance(row, dict) or (
@@ -1606,6 +1854,18 @@ def _merge_tables_in_tx(
                 float(row["updated_at"]),
             ),
         )
+
+    # Absent from older bundles.
+    for row in tables.get("reading_positions") or []:
+        if not isinstance(row, dict) or row.get("paper_id") not in valid_paper_ids:
+            continue
+        try:
+            position = ReadingPosition.model_validate(
+                {key: value for key, value in row.items() if key in ReadingPosition.model_fields}
+            )
+        except ValidationError:
+            continue  # Losing a place is no reason to refuse the rest of the bundle.
+        save_position(db, row["paper_id"], position)
 
     for row in tables.get("image_annotations") or []:
         if not isinstance(row, dict) or row.get("paper_id") not in valid_paper_ids:
@@ -1737,9 +1997,28 @@ def _merge_tables_in_tx(
                     ),
                 )
 
+    # A page left open before the import holds the old list of web highlights and would save it
+    # over the merged one; a new version makes the server refuse that.
+    for snapshot_id in changed_web_snapshots:
+        db.execute(
+            """
+            INSERT INTO canvas_layouts(
+                scope_key, material_id, version, viewport_json, collapsed_ids_json,
+                node_positions_json
+            ) VALUES (?, ?, 1, '{}', '[]', '{}')
+            ON CONFLICT(scope_key) DO UPDATE SET version = version + 1
+            """,
+            (f"web-highlights:{snapshot_id}", snapshot_to_material[snapshot_id]),
+        )
+
     _merge_rss_tables_in_tx(db, tables=tables, valid_paper_ids=valid_paper_ids)
     bump_version(db)
-    return summary, newer_paper_ids, updated_highlight_ids_by_paper
+    return (
+        summary,
+        newer_paper_ids,
+        updated_highlight_ids_by_paper,
+        newer_here_ids_by_paper,
+    )
 
 
 def _merge_rss_tables_in_tx(
@@ -1799,7 +2078,7 @@ def _merge_rss_tables_in_tx(
         if in_interval not in (-1, 0) and not (15 <= in_interval <= 10080):
             in_interval = 0
         source_kind = str(frow.get("source_kind") or "rss")
-        if source_kind not in {"rss", "hf_papers", "hf_models", "github_trending"}:
+        if source_kind not in get_args(SourceKind):
             source_kind = "rss"
 
         if existing_feed is not None:
@@ -2121,6 +2400,11 @@ def import_archive(
         }
         newer_paper_ids: set[str] = set()
         updated_highlight_ids_by_paper: dict[str, set[str]] = {}
+        newer_here_ids_by_paper: dict[str, set[str]] = {}
+        tables: dict[str, Any] = {}
+        bases: dict[str, Base] = {}
+        conflicts: list[Conflict] = []
+        notes_versions: dict[str, int] = {}
 
         if categorized["db_tables"]:
             tables_info, _ = categorized["db_tables"][0]
@@ -2138,6 +2422,7 @@ def import_archive(
 
             with closing(connect()) as db:
                 _ensure_all_tables(db)
+                bases = last_exchange(db, tables)
                 with db:
                     db.execute("BEGIN IMMEDIATE")
                     db.execute("PRAGMA foreign_keys = ON")
@@ -2145,12 +2430,15 @@ def import_archive(
                         merge_result,
                         newer_paper_ids,
                         updated_highlight_ids_by_paper,
+                        newer_here_ids_by_paper,
                     ) = _merge_tables_in_tx(
                         db,
                         tables=tables,
                         data_root=root,
                         include_agent=include_agent,
                         warnings=warnings,
+                        bases=bases,
+                        conflicts=conflicts,
                     )
                     merge_summary.update(merge_result)
         elif restored_pdf_ids:
@@ -2208,6 +2496,7 @@ def import_archive(
                             dest.read_bytes(),
                             raw,
                             updated_ids=updated_highlight_ids_by_paper.get(paper_id, set()),
+                            newer_here_ids=newer_here_ids_by_paper.get(paper_id, set()),
                             prefer_incoming=paper_id in newer_paper_ids,
                         )
                         if merged_ann is not None:
@@ -2216,15 +2505,30 @@ def import_archive(
                     continue
 
                 if sub_parts == ["data", "knowledge.sqlite3"] and not dest.is_symlink():
+                    incoming_ver, incoming_notes = _knowledge_graph_state(raw)
+                    notes_versions[paper_id] = incoming_ver
                     if not dest.exists():
                         _atomic_write_bytes(dest, raw, root)
                         artifacts_restored += 1
                     elif dest.is_file():
-                        incoming_ver = _knowledge_graph_version_from_bytes(raw)
-                        existing_ver = _knowledge_graph_version_from_bytes(
+                        existing_ver, existing_notes = _knowledge_graph_state(
                             _backup_sqlite_bytes(dest)
                         )
-                        if paper_id in newer_paper_ids or incoming_ver > existing_ver:
+                        theirs_newer = incoming_ver > existing_ver
+                        base = bases.get(paper_id)
+                        lost_ver, lost_notes = (
+                            (existing_ver, existing_notes)
+                            if theirs_newer
+                            else (incoming_ver, incoming_notes)
+                        )
+                        if (
+                            base is not None
+                            and lost_ver > 0
+                            and both_changed(base.notes_version, existing_ver, incoming_ver)
+                            and existing_notes != incoming_notes
+                        ):
+                            conflicts.append(Conflict(paper_id, "notes", lost_ver, lost_notes))
+                        if theirs_newer:
                             _atomic_write_bytes(dest, raw, root)
                             artifacts_restored += 1
                     continue
@@ -2241,6 +2545,18 @@ def import_archive(
                 if should_write:
                     _atomic_write_bytes(dest, raw, root)
                     artifacts_restored += 1
+
+        for conflict in conflicts:
+            _atomic_write_bytes(
+                conflicts_dir(root, conflict.paper_id)
+                / f"conflict-{conflict.kind}-{conflict.stamp}.json",
+                conflict.payload.encode("utf-8"),
+                root,
+            )
+        # Last, so an import that failed half-way is not remembered as an exchange.
+        if tables:
+            with closing(connect()) as db, db:
+                record_received(db, tables, notes_versions)
 
         # Phase D: Optional portable settings merge (never alters library_path or zotero_database).
         settings_applied = False
@@ -2285,6 +2601,7 @@ def import_archive(
             "artifacts_restored": artifacts_restored,
             "settings_applied": settings_applied,
             "missing_pdf_count": missing_pdf_count,
+            "conflict_count": len(conflicts),
             "warnings": warnings,
         }
 
@@ -2408,6 +2725,7 @@ def create_data_migration_router(
     settings: SettingsStore,
     public: PublicPaper,
     app_version: str,
+    on_imported: Callable[[], None],
 ) -> APIRouter:
     router = APIRouter(prefix="/api/migration")
 
@@ -2425,6 +2743,9 @@ def create_data_migration_router(
         include_parse_artifacts: bool = Query(True),
         include_agent: bool = Query(True),
         include_settings: bool = Query(True),
+        collection_id: list[str] = Query(default=[], max_length=2000),
+        unfiled: bool = Query(False),
+        skip_held_files: bool = Query(False),
     ):
         try:
             zip_path, filename, _ = await run_in_threadpool(
@@ -2437,6 +2758,9 @@ def create_data_migration_router(
                 include_parse_artifacts=include_parse_artifacts,
                 include_agent=include_agent,
                 include_settings=include_settings,
+                collection_ids=set(collection_id),
+                unfiled=unfiled,
+                skip_held_files=skip_held_files,
             )
         except MigrationError as error:
             raise HTTPException(error.status_code, str(error)) from error
@@ -2449,6 +2773,39 @@ def create_data_migration_router(
             headers={"Cache-Control": "no-store"},
             background=BackgroundTask(_unlink_quietly, zip_path),
         )
+
+    @router.get("/selection")
+    def get_selection(
+        collection_id: list[str] = Query(default=[], max_length=2000),
+        unfiled: bool = Query(False),
+    ):
+        return partial_selection(
+            data_root=data_root(),
+            connect=connect,
+            collection_ids=set(collection_id),
+            unfiled=unfiled,
+        )
+
+    def conflict_path(paper_id: str, name: str) -> Path:
+        if not PAPER_ID_RE.fullmatch(paper_id) or not CONFLICT_FILE_RE.fullmatch(name):
+            raise HTTPException(422, "无效的文件名")
+        path = conflicts_dir(data_root().resolve(), paper_id) / name
+        if not _safe_regular_file(path):
+            raise HTTPException(404, "这份记录已不在，请刷新")
+        return path
+
+    @router.get("/conflicts/{paper_id}/{name}")
+    def get_conflict(paper_id: str, name: str):
+        return FileResponse(
+            conflict_path(paper_id, name),
+            media_type="application/json",
+            filename=f"{paper_id}-{name}",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @router.delete("/conflicts/{paper_id}/{name}", status_code=204)
+    def delete_conflict(paper_id: str, name: str) -> None:
+        conflict_path(paper_id, name).unlink()
 
     @router.post("/import")
     async def import_backup(
@@ -2498,6 +2855,7 @@ def create_data_migration_router(
                 include_agent=include_agent,
                 include_settings=include_settings,
             )
+            await run_in_threadpool(on_imported)
             return result
         except MigrationError as error:
             raise HTTPException(error.status_code, str(error)) from error

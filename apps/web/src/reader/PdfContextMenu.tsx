@@ -16,12 +16,11 @@ type Props = {
   onSelectActiveAnnotation: (id: string) => void;
   onCreateHighlight: (color: string, openComment?: boolean) => void;
   onUpdateHighlightRange: (targetId: string, excerpt: SelectionExcerpt) => void;
-  onLinkSelectionToGuide: (createClaim?: boolean) => void;
-  onCaptureSelectionToInbox?: () => void;
+  onClaimSelection: () => void;
   onCopySelectionText: (text: string) => void;
   onPatchAnnotation: (id: string, patch: HighlightPatch) => void;
-  onLinkAnnotationToGuide: (annotation: NativeAnnotation, createClaim?: boolean) => void;
-  onCaptureAnnotationToInbox?: (annotation: NativeAnnotation) => void;
+  onLinkAnnotation: (annotation: NativeAnnotation) => void;
+  onClaimAnnotation: (annotation: NativeAnnotation) => void;
   onFocusAnnotationComment: (annotation: NativeAnnotation) => void;
   /** 朱批: ✗ 错 / ？ 疑 straight onto the highlight. */
   onMarkProblem?: (annotation: NativeAnnotation, severity: ProblemSeverity) => void;
@@ -36,12 +35,11 @@ export function PdfContextMenu({
   onSelectActiveAnnotation,
   onCreateHighlight,
   onUpdateHighlightRange,
-  onLinkSelectionToGuide,
-  onCaptureSelectionToInbox,
+  onClaimSelection,
   onCopySelectionText,
   onPatchAnnotation,
-  onLinkAnnotationToGuide,
-  onCaptureAnnotationToInbox,
+  onLinkAnnotation,
+  onClaimAnnotation,
   onFocusAnnotationComment,
   onMarkProblem,
   onDeleteAnnotation,
@@ -49,8 +47,6 @@ export function PdfContextMenu({
 }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [placement, setPlacement] = useState({ left: menu.point.x, top: menu.point.y });
-  const [synthesisOpen, setSynthesisOpen] = useState(false);
-  const [flipSubmenuLeft, setFlipSubmenuLeft] = useState(false);
 
   useLayoutEffect(() => {
     const bounds = root.current?.getBoundingClientRect();
@@ -61,7 +57,6 @@ export function PdfContextMenu({
       { width: window.innerWidth, height: window.innerHeight },
     );
     setPlacement(next);
-    setFlipSubmenuLeft(next.left + bounds.width + 176 > window.innerWidth);
     root.current
       ?.querySelector<HTMLButtonElement>('button:not(:disabled)')
       ?.focus({ preventScroll: true });
@@ -109,12 +104,7 @@ export function PdfContextMenu({
           </div>
         )}
 
-        <div
-          className="pdf-context-swatches"
-          role="group"
-          aria-label="创建高亮颜色"
-          onPointerEnter={() => setSynthesisOpen(false)}
-        >
+        <div className="pdf-context-swatches" role="group" aria-label="创建高亮颜色">
           {HIGHLIGHT_COLORS.map(({ label, color }) => (
             <button
               key={color}
@@ -141,7 +131,6 @@ export function PdfContextMenu({
             role="menuitem"
             className="pdf-context-item is-accent"
             disabled={disabled}
-            onPointerEnter={() => setSynthesisOpen(false)}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => {
               const targetId = menu.rangeUpdate!.annotation.id;
@@ -159,7 +148,6 @@ export function PdfContextMenu({
           role="menuitem"
           className="pdf-context-item"
           disabled={disabled}
-          onPointerEnter={() => setSynthesisOpen(false)}
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => {
             onDismiss();
@@ -174,7 +162,6 @@ export function PdfContextMenu({
           type="button"
           role="menuitem"
           className="pdf-context-item"
-          onPointerEnter={() => setSynthesisOpen(false)}
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => {
             onDismiss();
@@ -186,68 +173,20 @@ export function PdfContextMenu({
 
         <div className="pdf-context-divider" role="separator" />
 
-        <div className="pdf-context-submenu-anchor" onPointerEnter={() => setSynthesisOpen(true)}>
-          <button
-            type="button"
-            role="menuitem"
-            aria-haspopup="menu"
-            aria-expanded={synthesisOpen}
-            className={`pdf-context-item ${synthesisOpen ? 'is-open' : ''}`}
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={() => setSynthesisOpen((value) => !value)}
-          >
-            <span>送入梳理</span>
-            <span className="pdf-context-chevron" aria-hidden="true">
-              ▸
-            </span>
-          </button>
-          {synthesisOpen && (
-            <div
-              role="menu"
-              aria-label="梳理操作"
-              className={`pdf-context-submenu ${flipSubmenuLeft ? 'is-flip-left' : ''}`}
-            >
-              {onCaptureSelectionToInbox && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="pdf-context-item"
-                  onPointerDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    onDismiss();
-                    onCaptureSelectionToInbox();
-                  }}
-                >
-                  收入 L0 收件箱
-                </button>
-              )}
-              <button
-                type="button"
-                role="menuitem"
-                className="pdf-context-item"
-                onPointerDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  onDismiss();
-                  onLinkSelectionToGuide(false);
-                }}
-              >
-                送入待关联原文
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="pdf-context-item"
-                onPointerDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  onDismiss();
-                  onLinkSelectionToGuide(true);
-                }}
-              >
-                新建论点并关联
-              </button>
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          role="menuitem"
+          className="pdf-context-item"
+          title="高亮这段原文，并以它为依据新建论点"
+          disabled={disabled}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => {
+            onDismiss();
+            onClaimSelection();
+          }}
+        >
+          <span>新建论点</span>
+        </button>
       </div>
     );
   }
@@ -270,12 +209,7 @@ export function PdfContextMenu({
       onContextMenu={(event) => event.preventDefault()}
     >
       {menu.annotations.length > 1 && (
-        <div
-          className="pdf-context-overlap-tabs"
-          role="group"
-          aria-label="切换重叠标注"
-          onPointerEnter={() => setSynthesisOpen(false)}
-        >
+        <div className="pdf-context-overlap-tabs" role="group" aria-label="切换重叠标注">
           {menu.annotations.map((item, idx) => (
             <button
               key={item.id}
@@ -289,12 +223,7 @@ export function PdfContextMenu({
         </div>
       )}
 
-      <div
-        className="pdf-context-swatches"
-        role="group"
-        aria-label="修改标注颜色"
-        onPointerEnter={() => setSynthesisOpen(false)}
-      >
+      <div className="pdf-context-swatches" role="group" aria-label="修改标注颜色">
         {HIGHLIGHT_COLORS.map(({ label, color }) => (
           <button
             key={color}
@@ -320,7 +249,6 @@ export function PdfContextMenu({
         role="menuitem"
         className="pdf-context-item"
         disabled={!editable}
-        onPointerEnter={() => setSynthesisOpen(false)}
         onClick={() => {
           onDismiss();
           onFocusAnnotationComment(target);
@@ -334,7 +262,6 @@ export function PdfContextMenu({
           type="button"
           role="menuitem"
           className="pdf-context-item"
-          onPointerEnter={() => setSynthesisOpen(false)}
           onClick={() => {
             onDismiss();
             onCopySelectionText(quoteText);
@@ -351,7 +278,6 @@ export function PdfContextMenu({
             type="button"
             role="menuitem"
             className="pdf-context-item"
-            onPointerEnter={() => setSynthesisOpen(false)}
             onClick={() => {
               onDismiss();
               onMarkProblem(target, severity);
@@ -364,64 +290,29 @@ export function PdfContextMenu({
           </button>
         ))}
 
-      <div className="pdf-context-submenu-anchor" onPointerEnter={() => setSynthesisOpen(true)}>
-        <button
-          type="button"
-          role="menuitem"
-          aria-haspopup="menu"
-          aria-expanded={synthesisOpen}
-          className={`pdf-context-item ${synthesisOpen ? 'is-open' : ''}`}
-          onClick={() => setSynthesisOpen((value) => !value)}
-        >
-          <span>送入梳理</span>
-          <span className="pdf-context-chevron" aria-hidden="true">
-            ▸
-          </span>
-        </button>
-        {synthesisOpen && (
-          <div
-            role="menu"
-            aria-label="标注梳理操作"
-            className={`pdf-context-submenu ${flipSubmenuLeft ? 'is-flip-left' : ''}`}
-          >
-            {onCaptureAnnotationToInbox && (
-              <button
-                type="button"
-                role="menuitem"
-                className="pdf-context-item"
-                onClick={() => {
-                  onDismiss();
-                  onCaptureAnnotationToInbox(target);
-                }}
-              >
-                收入 L0 收件箱
-              </button>
-            )}
-            <button
-              type="button"
-              role="menuitem"
-              className="pdf-context-item"
-              onClick={() => {
-                onDismiss();
-                onLinkAnnotationToGuide(target, false);
-              }}
-            >
-              关联到梳理框架
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="pdf-context-item"
-              onClick={() => {
-                onDismiss();
-                onLinkAnnotationToGuide(target, true);
-              }}
-            >
-              升格为新论点
-            </button>
-          </div>
-        )}
-      </div>
+      <button
+        type="button"
+        role="menuitem"
+        className="pdf-context-item"
+        onClick={() => {
+          onDismiss();
+          onLinkAnnotation(target);
+        }}
+      >
+        <span>关联到框架</span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        className="pdf-context-item"
+        onClick={() => {
+          onDismiss();
+          onClaimAnnotation(target);
+        }}
+      >
+        <span>升格为论点</span>
+      </button>
 
       <div className="pdf-context-divider" role="separator" />
 
@@ -430,8 +321,7 @@ export function PdfContextMenu({
         role="menuitem"
         className="pdf-context-item is-danger"
         disabled={!deletable}
-        title={policy?.deleteDisabledReason || `删除此${kindLabel}（不影响已锁定的证据锚点）`}
-        onPointerEnter={() => setSynthesisOpen(false)}
+        title={policy?.deleteDisabledReason || `删除此${kindLabel}（不影响已锁定的出处）`}
         onClick={() => {
           onDismiss();
           onDeleteAnnotation(target.id);

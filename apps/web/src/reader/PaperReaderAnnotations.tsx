@@ -1,10 +1,10 @@
 import type { ProblemSeverity } from '../critique/critique';
 import type { ReviewCandidate } from '../critique/review';
-import type { NoteGraphAnchor } from '../knowledge/note-graph.js';
 import { HIGHLIGHT_COLORS } from './highlight-editor-state';
 import {
   coalesceDisplayRects,
   viewportRect,
+  type FixedAnchor,
   type mergeAnnotationDraft,
   type NativeAnnotation,
   type PdfRect,
@@ -30,15 +30,12 @@ export function PdfPageMarks({
   candidates?: ReviewCandidate[];
   visible: NativeAnnotation[];
   selectedId: string | null;
-  historical: NoteGraphAnchor | null;
+  historical: FixedAnchor | null;
   materialFocus: { id: string; page: number; rects: PdfRect[] } | null;
   reboxingHere: boolean;
   pageNumber: number;
   viewport: ViewportTransform;
-  annotationRects: (
-    annotation: NativeAnnotation | NoteGraphAnchor,
-    pageNumber: number,
-  ) => PdfRect[];
+  annotationRects: (annotation: NativeAnnotation | FixedAnchor, pageNumber: number) => PdfRect[];
 }) {
   return (
     <div className="paper-reader-highlights" aria-hidden="true">
@@ -244,7 +241,7 @@ export function AnnotationSynthesisBridge({
 }) {
   return (
     <div className="annotation-synthesis-bridge">
-      <strong>围绕当前标注展开梳理</strong>
+      <strong>用这条标注整理论点</strong>
       <div className="annotation-synthesis-actions">
         <button
           type="button"

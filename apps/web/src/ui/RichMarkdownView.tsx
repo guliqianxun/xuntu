@@ -75,9 +75,10 @@ const BRACKET_PAGE_EN_RE = /^(?:pp?\.?|pages?)\s*(\d+)(?:\s*[-–—~至,，]\s*
 const BRACKET_PAGE_ZH_RE = /^第\s*(\d+)(?:\s*[-–—~至,，]\s*\d+)?\s*页$/;
 const BRACKET_MATERIAL_EN_RE =
   /^(?:Tables?|Tabs?\.?|Figures?|Figs?\.?|Equations?|Eqs?\.?|Algorithms?|Algs?\.?)\s*\(?[A-Za-z]?\d+[A-Za-z0-9.\-–]*\)?$/i;
-const BRACKET_MATERIAL_ZH_RE = /^(?:表|图|公式|算法)\s*\(?[A-Za-z]?\d+[A-Za-z0-9.\-–]*\)?$/;
+const BRACKET_MATERIAL_ZH_RE =
+  /^(?:表|图|図|公式|数式|式|算法)\s*\(?[A-Za-z]?\d+[A-Za-z0-9.\-–]*\)?$/;
 const AT_CITATION_RE =
-  /^@((?:Table|Tab\.?|Figure|Fig\.?|Equation|Eq\.?|Algorithm|Alg\.?|表|图|公式|算法)[_.\s]?[A-Za-z]?\d+[A-Za-z0-9]*)/i;
+  /^@((?:Table|Tab\.?|Figure|Fig\.?|Equation|Eq\.?|Algorithm|Alg\.?|表|图|図|公式|数式|算法)[_.\s]?[A-Za-z]?\d+[A-Za-z0-9]*)/i;
 const AT_PAGE_RE = /^@(?:p\.?|P\.?|page_?)(\d+)\b/;
 
 export function sanitizeMarkdownHref(rawHref: string): string | null {

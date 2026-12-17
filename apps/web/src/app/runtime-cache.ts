@@ -46,6 +46,15 @@ export type MigrationStatus = {
   estimated_files_bytes: number;
   estimated_full_bytes: number;
   library_path_configured: boolean;
+  conflicts: MigrationConflict[];
+};
+
+/** Written on both machines since they last met: the later one is in place, this is the other. */
+export type MigrationConflict = {
+  paper_id: string;
+  title: string;
+  kind: 'guide' | 'notes';
+  name: string;
 };
 
 let appInfoCache: AppInfoData | null = null;

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { ReadingTab } from '../guide/reading-guide';
 import { hasInlineMath, InlineMathText } from '../ui/MathView';
 import { HIGHLIGHT_COLORS } from './highlight-editor-state';
@@ -77,9 +77,9 @@ export function WebHighlightsPanel({
   onUpdateColor,
   onCommentChange,
   onCommentBlur,
-  onCaptureInbox,
   onSendToGuide,
   onDelete,
+  extra,
 }: {
   highlights: WebHighlight[];
   selectedHlId: string | null;
@@ -91,9 +91,10 @@ export function WebHighlightsPanel({
   onUpdateColor: (id: string, color: string) => void;
   onCommentChange: (id: string, comment: string) => void;
   onCommentBlur: (hl: WebHighlight) => void;
-  onCaptureInbox: (hl: WebHighlight) => void;
   onSendToGuide: (hl: WebHighlight, tab: ReadingTab, autoCreateClaim?: boolean) => void;
   onDelete: (id: string) => void;
+  /** What else belongs on one highlight's card, under its 批注. */
+  extra?: (hl: WebHighlight) => ReactNode;
 }) {
   const [markFilter, setMarkFilter] = useState<'all' | 'commented' | 'code' | string>('all');
   const filteredHighlights = useMemo(() => {
@@ -232,17 +233,8 @@ export function WebHighlightsPanel({
                 onChange={(event) => onCommentChange(hl.id, event.target.value)}
                 onBlur={() => onCommentBlur(hl)}
               />
+              {extra?.(hl)}
               <div className="web-highlight-actions">
-                <button type="button" className="text-button" onClick={() => onCaptureInbox(hl)}>
-                  收入 L0 收件箱
-                </button>
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() => onSendToGuide(hl, 'framework')}
-                >
-                  关联框架
-                </button>
                 <button
                   type="button"
                   className="text-button"
@@ -259,7 +251,7 @@ export function WebHighlightsPanel({
 
       {selectedHighlight && (
         <div className="annotation-synthesis-bridge">
-          <strong>围绕当前高亮展开梳理</strong>
+          <strong>用这条高亮整理论点</strong>
           <div className="annotation-synthesis-actions">
             <button
               type="button"
@@ -281,13 +273,6 @@ export function WebHighlightsPanel({
               onClick={() => onSendToGuide(selectedHighlight, 'relations')}
             >
               放入关系图
-            </button>
-            <button
-              type="button"
-              className="button small"
-              onClick={() => onCaptureInbox(selectedHighlight)}
-            >
-              收入 L0 收件箱
             </button>
           </div>
         </div>

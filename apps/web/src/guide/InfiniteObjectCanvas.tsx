@@ -9,6 +9,19 @@ import {
   type ReactNode,
 } from 'react';
 import { MathView } from '../ui/MathView';
+import {
+  boxPortPoint,
+  CANVAS_PORT_SIDES,
+  clampCanvasCoord,
+  clampCanvasPan,
+  clampCanvasZoom,
+  cubicBezierEdgePath,
+  fitCanvasBounds,
+  screenToWorld,
+  type CanvasPoint,
+  type CanvasPortSide,
+} from '../ui/canvas-geometry';
+import { useCanvasCamera } from '../ui/useCanvasCamera';
 import { copyTextToClipboard } from '../app/clipboard';
 import { track } from '../app/usage';
 import { ReaderIcon } from '../reader/ReaderIcon';
@@ -18,35 +31,25 @@ import { FormattedCanvasMarkdown, resolveMaterialCitationJump } from './ObjectSt
 import {
   addCanvasNode,
   autoLayoutCanvas,
-  CANVAS_PORT_SIDES,
   canvasToMarkdownOutline,
-  clampCanvasCoord,
-  clampCanvasPan,
-  clampCanvasZoom,
   connectCanvasNodes,
   createCanvasGroupNode,
   createCanvasNoteNode,
-  cubicBezierEdgePath,
   defaultNodeDimensions,
   deleteCanvasEdge,
   deleteCanvasNode,
   emptyObjectCanvas,
-  fitCanvasBounds,
   inferBestPortSides,
   nextCanvasEdgeKind,
   nodeFromAnnotation,
+  nodeBox,
   nodeFromMaterial,
-  nodePortPoint,
   OBJECT_CANVAS_COLORS,
   OBJECT_CANVAS_COLOR_LABELS,
   OBJECT_CANVAS_EDGE_LABELS,
-  screenToWorld,
   toObsidianCanvasJson,
   updateCanvasEdge,
   updateCanvasNode,
-  zoomAtScreenPoint,
-  type CanvasPoint,
-  type CanvasPortSide,
   type ObjectCanvasNode,
   type ObjectCanvasState,
   type ObjectCanvasViewport,
@@ -66,6 +69,8 @@ export type InfiniteObjectCanvasProps = {
   focusNodeRequest?: { nodeId?: string; nonce: string } | null;
   fullscreenOpen?: boolean;
   onFullscreenChange?: (open: boolean) => void;
+  /** From the full-screen board straight back to the notes. */
+  onBackToNotes?: () => void;
   onInteractionActiveChange?: (active: boolean) => void;
   onCanvasChange: (next: ObjectCanvasState) => void;
   onOpenSource: (source: ReadingSource) => void;
@@ -82,10 +87,6 @@ type DragState =
   | {
       kind: 'pan';
       pointerId: number;
-      startClientX: number;
-      startClientY: number;
-      originPanX: number;
-      originPanY: number;
     }
   | {
       kind: 'move-node';
@@ -153,6 +154,7 @@ type CanvasSurfaceProps = {
   isModal: boolean;
   focusNodeRequest?: { nodeId?: string; nonce: string } | null;
   onToggleFullscreen: () => void;
+  onBackToNotes?: () => void;
   onInteractionActiveChange?: (active: boolean) => void;
   onCanvasChange: (next: ObjectCanvasState) => void;
   onOpenSource: (source: ReadingSource) => void;
@@ -176,6 +178,7 @@ function ObjectCanvasSurface({
   isModal,
   focusNodeRequest,
   onToggleFullscreen,
+  onBackToNotes,
   onInteractionActiveChange,
   onCanvasChange,
   onOpenSource,
@@ -191,7 +194,6 @@ function ObjectCanvasSurface({
   const exportPopoverId = `canvas-export-${markerUid}`;
   const exportAnchorName = `--canvas-export-anchor-${markerUid}`;
   const exportPopoverRef = useRef<HTMLDivElement>(null);
-  const viewportElRef = useRef<HTMLDivElement>(null);
 
   const [trayOpen, setTrayOpen] = useState(() => (isModal ? true : false));
   const [spaceHeld, setSpaceHeld] = useState(false);
@@ -204,13 +206,6 @@ function ObjectCanvasSurface({
   const [mentionState, setMentionState] = useState<{ start: number; query: string } | null>(null);
   const [statusHint, setStatusHint] = useState('');
 
-  // Transient 60fps camera & drag states committed cleanly on pointerup / wheel-idle
-  const [liveViewport, setLiveViewport] = useState<ObjectCanvasViewport>(
-    () => canvas.viewport ?? { panX: 48, panY: 48, zoom: 1 },
-  );
-  const liveViewportRef = useRef<ObjectCanvasViewport>(liveViewport);
-  liveViewportRef.current = liveViewport;
-
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
   dragRef.current = drag;
@@ -218,27 +213,33 @@ function ObjectCanvasSurface({
   const canvasRef = useRef<ObjectCanvasState>(canvas);
   canvasRef.current = canvas;
 
-  const wheelCommitTimerRef = useRef<number | null>(null);
+  // Transient 60fps camera committed cleanly on pointerup / wheel-idle
+  const camera = useCanvasCamera(
+    () => canvas.viewport ?? { panX: 48, panY: 48, zoom: 1 },
+    (viewport) => onCanvasChange({ ...canvasRef.current, viewport }),
+  );
+  const {
+    elementRef: viewportElRef,
+    viewport: liveViewport,
+    viewportRef: liveViewportRef,
+    show: setLiveViewport,
+    isSettling,
+  } = camera;
+
   const skipNextBlurCommitRef = useRef(false);
 
   // Sync external viewport updates when idle
   useEffect(() => {
-    if (dragRef.current || wheelCommitTimerRef.current !== null) return;
+    if (dragRef.current || isSettling()) return;
     if (canvas.viewport) {
       setLiveViewport(canvas.viewport);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- compares the viewport by value, not by object identity
   }, [canvas.viewport?.panX, canvas.viewport?.panY, canvas.viewport?.zoom]);
 
-  // Clean up timers & interaction flag on unmount (Lifecycle Symmetry)
+  // Clean up the interaction flag on unmount (Lifecycle Symmetry)
   useEffect(() => {
-    return () => {
-      if (wheelCommitTimerRef.current !== null) {
-        window.clearTimeout(wheelCommitTimerRef.current);
-        wheelCommitTimerRef.current = null;
-      }
-      onInteractionActiveChange?.(false);
-    };
+    return () => onInteractionActiveChange?.(false);
   }, [onInteractionActiveChange]);
 
   // Spacebar hand-pan listener scoped to window with clean teardown
@@ -263,57 +264,7 @@ function ObjectCanvasSurface({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', release);
     };
-  }, []);
-
-  // Non-passive wheel listener for smooth Ctrl/Cmd cursor zoom & two-finger infinite pan
-  useEffect(() => {
-    const el = viewportElRef.current;
-    if (!el) return;
-    const onWheel = (event: WheelEvent) => {
-      // Allow normal scrolling inside open node editor textareas or scrollable node bodies when not zooming
-      const target = event.target as HTMLElement | null;
-      if (
-        !event.ctrlKey &&
-        !event.metaKey &&
-        target?.closest('textarea, .object-canvas-mention-menu')
-      ) {
-        return;
-      }
-      event.preventDefault();
-      const rect = el.getBoundingClientRect();
-      const cursor: CanvasPoint = {
-        x: event.clientX - rect.left,
-        y: event.clientY - rect.top,
-      };
-      const currentVp = liveViewportRef.current;
-      let nextVp: ObjectCanvasViewport;
-      if (event.ctrlKey || event.metaKey) {
-        const factor = Math.exp(-event.deltaY * 0.0022);
-        nextVp = zoomAtScreenPoint(currentVp, currentVp.zoom * factor, cursor);
-      } else {
-        nextVp = {
-          panX: clampCanvasPan(currentVp.panX - event.deltaX),
-          panY: clampCanvasPan(currentVp.panY - event.deltaY),
-          zoom: currentVp.zoom,
-        };
-      }
-      liveViewportRef.current = nextVp;
-      setLiveViewport(nextVp);
-
-      if (wheelCommitTimerRef.current !== null) {
-        window.clearTimeout(wheelCommitTimerRef.current);
-      }
-      wheelCommitTimerRef.current = window.setTimeout(() => {
-        wheelCommitTimerRef.current = null;
-        onCanvasChange({
-          ...canvasRef.current,
-          viewport: liveViewportRef.current,
-        });
-      }, 320);
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [onCanvasChange]);
+  }, [viewportElRef]);
 
   // Auto-fit on initial inline mount when nodes exist without an explicit saved viewport
   const didInitialAutoFitRef = useRef(false);
@@ -330,11 +281,10 @@ function ObjectCanvasSurface({
       const cw = rect.width || el.clientWidth || (isModal ? 1080 : 360);
       const ch = rect.height || el.clientHeight || (isModal ? 720 : 480);
       didInitialAutoFitRef.current = true;
-      const fitted = fitCanvasBounds(canvas.nodes, cw, ch);
-      liveViewportRef.current = fitted;
+      const fitted = fitCanvasBounds(canvas.nodes.map(nodeBox), cw, ch);
       setLiveViewport(fitted);
     }
-  }, [isModal, canvas.nodes, canvas.viewport]);
+  }, [isModal, canvas.nodes, canvas.viewport, setLiveViewport, viewportElRef]);
 
   // Center on requested focus node
   const handledFocusNonceRef = useRef('');
@@ -356,18 +306,24 @@ function ObjectCanvasSurface({
           panY: clampCanvasPan(ch / 2 - (target.y + dim.height / 2) * z),
           zoom: z,
         };
-        liveViewportRef.current = centered;
         setLiveViewport(centered);
         setSelectedNodeId(target.id);
         return;
       }
     }
     if (canvas.nodes.length > 0 && !canvas.viewport) {
-      const fitted = fitCanvasBounds(canvas.nodes, cw, ch);
-      liveViewportRef.current = fitted;
+      const fitted = fitCanvasBounds(canvas.nodes.map(nodeBox), cw, ch);
       setLiveViewport(fitted);
     }
-  }, [focusNodeRequest, isModal, canvas.nodes, canvas.viewport]);
+  }, [
+    focusNodeRequest,
+    isModal,
+    canvas.nodes,
+    canvas.viewport,
+    liveViewportRef,
+    setLiveViewport,
+    viewportElRef,
+  ]);
 
   // Material & highlight lookup maps
   const materialById = useMemo(
@@ -449,7 +405,6 @@ function ObjectCanvasSurface({
   }
 
   function applyViewport(nextVp: ObjectCanvasViewport) {
-    liveViewportRef.current = nextVp;
     setLiveViewport(nextVp);
     onCanvasChange({
       ...canvasRef.current,
@@ -460,22 +415,11 @@ function ObjectCanvasSurface({
   function handleFitAll() {
     const el = viewportElRef.current;
     const nextVp = fitCanvasBounds(
-      canvasRef.current.nodes,
+      canvasRef.current.nodes.map(nodeBox),
       el?.clientWidth || 800,
       el?.clientHeight || 560,
     );
     applyViewport(nextVp);
-  }
-
-  function handleZoomStep(multiplier: number) {
-    const el = viewportElRef.current;
-    const center = {
-      x: (el?.clientWidth || 800) / 2,
-      y: (el?.clientHeight || 560) / 2,
-    };
-    applyViewport(
-      zoomAtScreenPoint(liveViewportRef.current, liveViewportRef.current.zoom * multiplier, center),
-    );
   }
 
   function handleAutoLayout() {
@@ -483,17 +427,16 @@ function ObjectCanvasSurface({
     const laidOut = autoLayoutCanvas(canvasRef.current);
     const el = viewportElRef.current;
     const fittedVp = fitCanvasBounds(
-      laidOut.nodes,
+      laidOut.nodes.map(nodeBox),
       el?.clientWidth || 800,
       el?.clientHeight || 560,
     );
-    liveViewportRef.current = fittedVp;
     setLiveViewport(fittedVp);
     onCanvasChange({
       ...laidOut,
       viewport: fittedVp,
     });
-    setStatusHint('已按页码与对象类型自动排布。');
+    setStatusHint('已按页码与类型自动排布。');
   }
 
   function startEditNode(node: ObjectCanvasNode) {
@@ -611,16 +554,10 @@ function ObjectCanvasSurface({
   // Unified pointer move / up handlers on viewport
   function handleViewportPointerMove(event: React.PointerEvent<HTMLDivElement>) {
     const active = dragRef.current;
-    if (!active || active.pointerId !== event.pointerId) return;
+    if (!active || active.pointerId !== event.pointerId || camera.isPinching()) return;
 
     if (active.kind === 'pan') {
-      const nextVp: ObjectCanvasViewport = {
-        panX: clampCanvasPan(active.originPanX + (event.clientX - active.startClientX)),
-        panY: clampCanvasPan(active.originPanY + (event.clientY - active.startClientY)),
-        zoom: liveViewportRef.current.zoom,
-      };
-      liveViewportRef.current = nextVp;
-      setLiveViewport(nextVp);
+      camera.movePan(event);
       return;
     }
 
@@ -697,10 +634,7 @@ function ObjectCanvasSurface({
     }
 
     if (active.kind === 'pan') {
-      onCanvasChange({
-        ...canvasRef.current,
-        viewport: liveViewportRef.current,
-      });
+      camera.endPan();
       return;
     }
 
@@ -796,14 +730,7 @@ function ObjectCanvasSurface({
   const arrowSelectedMarkerId = `canvas-arrow-sel-${markerUid}`;
 
   function flushWheelViewportBeforeToggle() {
-    if (wheelCommitTimerRef.current !== null) {
-      window.clearTimeout(wheelCommitTimerRef.current);
-      wheelCommitTimerRef.current = null;
-      onCanvasChange({
-        ...canvasRef.current,
-        viewport: liveViewportRef.current,
-      });
-    }
+    camera.flush();
     onToggleFullscreen();
   }
 
@@ -835,18 +762,29 @@ function ObjectCanvasSurface({
 
   return (
     <div className={`object-canvas-shell ${isModal ? 'is-modal-body' : ''}`}>
-      <div className="object-canvas-topbar" role="toolbar" aria-label="无限对象白板顶栏">
+      <div className="object-canvas-topbar" role="toolbar" aria-label="白板工具栏">
         <div className="object-canvas-topbar-left">
+          {isModal && onBackToNotes && (
+            <button
+              type="button"
+              className="reading-back-notes"
+              onClick={() => {
+                camera.flush();
+                onBackToNotes();
+              }}
+            >
+              <span aria-hidden="true">←</span>
+              返回笔记
+            </button>
+          )}
           <button
             type="button"
             className="object-canvas-btn"
             aria-pressed={trayOpen}
-            title="展开或收起图表与高亮对象托盘"
+            title="展开或收起图表与高亮托盘"
             onClick={() => setTrayOpen((prev) => !prev)}
           >
-            {isModal
-              ? `对象托盘 (${materials.length + highlights.length})`
-              : `托盘 (${materials.length + highlights.length})`}
+            托盘 ({materials.length + highlights.length})
           </button>
           {onStartCaptureMaterial && (
             <button
@@ -868,7 +806,7 @@ function ObjectCanvasSurface({
                 type="button"
                 className="object-canvas-btn"
                 disabled={disabled || canvas.nodes.length === 0}
-                title="按页码与对象类型自动排布"
+                title="按页码与类型自动排布"
                 onClick={handleAutoLayout}
               >
                 自动排布
@@ -907,7 +845,7 @@ function ObjectCanvasSurface({
             </button>
           )}
           {isModal && statusHint && (
-            <span className="muted" style={{ fontSize: '11.5px' }} role="status">
+            <span className="muted" role="status">
               {statusHint}
             </span>
           )}
@@ -954,7 +892,7 @@ function ObjectCanvasSurface({
 
       <div className="object-canvas-stage">
         {trayOpen && (
-          <aside className="object-canvas-tray" aria-label="对象托盘">
+          <aside className="object-canvas-tray" aria-label="图表与高亮托盘">
             <details className="object-canvas-tray-section" open>
               <summary>
                 <span>图表 / 公式素材</span>
@@ -975,7 +913,7 @@ function ObjectCanvasSurface({
                   </button>
                 )}
                 {materials.length === 0 ? (
-                  <p className="muted" style={{ fontSize: '11px', margin: '4px 2px' }}>
+                  <p className="muted" style={{ margin: '4px 2px' }}>
                     暂无识别图表，可点上方「+ 框选截图」截取任意区域。
                   </p>
                 ) : (
@@ -1031,7 +969,7 @@ function ObjectCanvasSurface({
               </summary>
               <div className="object-canvas-tray-body">
                 {highlights.length === 0 ? (
-                  <p className="muted" style={{ fontSize: '11px', margin: '4px 2px' }}>
+                  <p className="muted" style={{ margin: '4px 2px' }}>
                     在原文划选高亮后可一键拖入白板。
                   </p>
                 ) : (
@@ -1074,7 +1012,7 @@ function ObjectCanvasSurface({
           ref={viewportElRef}
           tabIndex={0}
           role="application"
-          aria-label="无限二维对象白板"
+          aria-label="白板"
           className={`object-canvas-viewport ${drag?.kind === 'pan' || spaceHeld ? 'is-panning' : ''} ${drag?.kind === 'connect' ? 'is-connecting' : ''}`}
           style={{
             backgroundPosition: `${liveViewport.panX}px ${liveViewport.panY}px`,
@@ -1119,14 +1057,8 @@ function ObjectCanvasSurface({
             setSelectedNodeId(null);
             setSelectedEdgeId(null);
             event.currentTarget.setPointerCapture(event.pointerId);
-            const nextDrag: DragState = {
-              kind: 'pan',
-              pointerId: event.pointerId,
-              startClientX: event.clientX,
-              startClientY: event.clientY,
-              originPanX: liveViewportRef.current.panX,
-              originPanY: liveViewportRef.current.panY,
-            };
+            camera.startPan(event);
+            const nextDrag: DragState = { kind: 'pan', pointerId: event.pointerId };
             dragRef.current = nextDrag;
             setDrag(nextDrag);
             onInteractionActiveChange?.(true);
@@ -1178,7 +1110,7 @@ function ObjectCanvasSurface({
         >
           {renderedNodes.length === 0 && (
             <div className="object-canvas-empty-hint">
-              <strong>无限二维对象白板</strong>
+              <strong>白板</strong>
               <br />
               <span>
                 双击空白处新建笔记，或从左侧「托盘」拖入截图图表与高亮；拖拽卡片四边圆点即可自由连线推演。
@@ -1193,7 +1125,7 @@ function ObjectCanvasSurface({
             }}
           >
             {/* SVG Cubic Bezier Edges + Arrowheads */}
-            <svg className="object-canvas-edges" aria-label="对象关联连线">
+            <svg className="object-canvas-edges" aria-label="卡片之间的连线">
               <defs>
                 <marker
                   id={arrowMarkerId}
@@ -1224,8 +1156,8 @@ function ObjectCanvasSurface({
                 const fallbackSides = inferBestPortSides(src, dst);
                 const fromSide = edge.fromSide ?? fallbackSides.fromSide;
                 const toSide = edge.toSide ?? fallbackSides.toSide;
-                const p1 = nodePortPoint(src, fromSide);
-                const p2 = nodePortPoint(dst, toSide);
+                const p1 = boxPortPoint(nodeBox(src), fromSide);
+                const p2 = boxPortPoint(nodeBox(dst), toSide);
                 const { path } = cubicBezierEdgePath(p1, fromSide, p2, toSide);
                 const isSelected = selectedEdgeId === edge.id;
                 return (
@@ -1257,7 +1189,7 @@ function ObjectCanvasSurface({
                 (() => {
                   const src = nodeById.get(drag.fromNodeId);
                   if (!src) return null;
-                  const startPt = nodePortPoint(src, drag.fromSide);
+                  const startPt = boxPortPoint(nodeBox(src), drag.fromSide);
                   const hoverNode = drag.hoverNodeId ? nodeById.get(drag.hoverNodeId) : null;
                   const toSide: CanvasPortSide = hoverNode
                     ? inferBestPortSides(src, hoverNode).toSide
@@ -1268,7 +1200,9 @@ function ObjectCanvasSurface({
                         : drag.fromSide === 'top'
                           ? 'bottom'
                           : 'top';
-                  const endPt = hoverNode ? nodePortPoint(hoverNode, toSide) : drag.cursorWorld;
+                  const endPt = hoverNode
+                    ? boxPortPoint(nodeBox(hoverNode), toSide)
+                    : drag.cursorWorld;
                   const { path } = cubicBezierEdgePath(startPt, drag.fromSide, endPt, toSide);
                   return (
                     <path
@@ -1292,9 +1226,9 @@ function ObjectCanvasSurface({
               const fromSide = edge.fromSide ?? fallbackSides.fromSide;
               const toSide = edge.toSide ?? fallbackSides.toSide;
               const { midX, midY } = cubicBezierEdgePath(
-                nodePortPoint(src, fromSide),
+                boxPortPoint(nodeBox(src), fromSide),
                 fromSide,
-                nodePortPoint(dst, toSide),
+                boxPortPoint(nodeBox(dst), toSide),
                 toSide,
               );
               const isSelected = selectedEdgeId === edge.id;
@@ -1416,7 +1350,7 @@ function ObjectCanvasSurface({
                           event.preventDefault();
                           event.stopPropagation();
                           viewportElRef.current?.setPointerCapture(event.pointerId);
-                          const startWorld = nodePortPoint(node, side);
+                          const startWorld = boxPortPoint(nodeBox(node), side);
                           const nextDrag: DragState = {
                             kind: 'connect',
                             pointerId: event.pointerId,
@@ -1615,6 +1549,7 @@ function ObjectCanvasSurface({
                           {mentionCandidates.length > 0 && (
                             <div
                               className="object-canvas-mention-menu"
+                              data-canvas-own-wheel
                               role="listbox"
                               aria-label="引用图表素材"
                             >
@@ -1747,7 +1682,7 @@ function ObjectCanvasSurface({
               className="object-canvas-btn"
               aria-label="缩小白板"
               title="缩小"
-              onClick={() => handleZoomStep(0.8)}
+              onClick={() => camera.zoomBy(0.8)}
             >
               −
             </button>
@@ -1764,7 +1699,7 @@ function ObjectCanvasSurface({
               className="object-canvas-btn"
               aria-label="放大白板"
               title="放大"
-              onClick={() => handleZoomStep(1.25)}
+              onClick={() => camera.zoomBy(1.25)}
             >
               +
             </button>
@@ -1935,6 +1870,7 @@ export function InfiniteObjectCanvas({
   focusNodeRequest,
   fullscreenOpen,
   onFullscreenChange,
+  onBackToNotes,
   onInteractionActiveChange,
   onCanvasChange,
   onOpenSource,
@@ -2018,7 +1954,7 @@ export function InfiniteObjectCanvas({
       <dialog
         ref={dialogRef}
         className="object-canvas-modal"
-        aria-label={`${paperTitle} · 无限二维对象白板`}
+        aria-label={`${paperTitle} · 白板`}
         onClose={() => setFullscreen(false)}
         onClick={(event) => {
           if (event.target === dialogRef.current) {
@@ -2038,6 +1974,7 @@ export function InfiniteObjectCanvas({
             isModal={true}
             focusNodeRequest={focusNodeRequest}
             onToggleFullscreen={() => setFullscreen(false)}
+            onBackToNotes={onBackToNotes}
             onInteractionActiveChange={onInteractionActiveChange}
             onCanvasChange={onCanvasChange}
             onOpenSource={onOpenSource}

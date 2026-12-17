@@ -698,12 +698,11 @@ class ParseJobs:
 
             done_after = len(existing) + len(chunk_result.newly_parsed)
             if chunk_result.fatal_error:
-                prefix = (
-                    f"已完成 {done_after}/{total} 页（已断点保存，重试仅续跑剩余页面）；"
+                raise LocalVlmError(
+                    f"已完成 {done_after}/{total} 页（已断点保存，重试仅续跑剩余页面）；{chunk_result.fatal_error}"
                     if done_after > 0
-                    else ""
+                    else chunk_result.fatal_error
                 )
-                raise LocalVlmError(f"{prefix}{chunk_result.fatal_error}")
 
             newly_set = set(chunk_result.newly_parsed)
             remaining_deferred = [p for p in deferred if p not in newly_set]

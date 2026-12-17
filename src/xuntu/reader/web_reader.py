@@ -2462,6 +2462,16 @@ def create_web_reader_router(
                 """,
                 (scope_key, paper["id"], next_version),
             )
+            # A highlight keeps its time unless it changed: merging with another machine's copy
+            # goes by these, highlight by highlight.
+            before = {
+                row[0]: (tuple(row[1:5]), row[5])
+                for row in db.execute(
+                    "SELECT id, color, quote, comment, locator_json, updated_at FROM highlights"
+                    " WHERE snapshot_id = ? AND mark_type = 'web_highlight'",
+                    (snap_id,),
+                )
+            }
             db.execute(
                 "DELETE FROM highlights WHERE snapshot_id = ? AND mark_type = 'web_highlight'",
                 (snap_id,),
@@ -2475,6 +2485,9 @@ def create_web_reader_router(
                     **({"selector": item.selector} if item.selector else {}),
                 }
                 sort_index = f"{item.blockId}:{item.start:06d}"
+                locator_json = json.dumps(locator, ensure_ascii=False, sort_keys=True)
+                content = (item.color.lower(), item.quote, item.comment, locator_json)
+                was, saved_at = before.get(item.id, (None, now))
                 db.execute(
                     """
                     INSERT INTO highlights (
@@ -2485,12 +2498,9 @@ def create_web_reader_router(
                     (
                         item.id,
                         snap_id,
-                        item.color.lower(),
-                        item.quote,
-                        item.comment,
-                        json.dumps(locator, ensure_ascii=False, sort_keys=True),
+                        *content,
                         sort_index,
-                        now,
+                        saved_at if was == content else now,
                     ),
                 )
         return {

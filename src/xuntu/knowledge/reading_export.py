@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from xuntu.core.locale import tr
 from xuntu.knowledge import note_graph
 from xuntu.knowledge.knowledge_types import MergeProposal, Note, NoteLink, Revision
 from xuntu.parsing.web_snapshot import WebSnapshotError, load_verified_web_snapshot
@@ -418,37 +419,47 @@ def _excerpt(annotation: dict, page_count: int) -> list[str]:
         anchor = annotation["webAnchor"]
         line_note = ""
         if isinstance(anchor.get("lineRange"), list) and len(anchor["lineRange"]) == 2:
-            line_note = f"（代码行 L{anchor['lineRange'][0]}–{anchor['lineRange'][1]}）"
+            line_note = tr("（代码行 L{0}–{1}）", anchor["lineRange"][0], anchor["lineRange"][1])
         parts = [
-            f"段落块：{anchor['blockId']}，字符区间 {anchor['start']}–{anchor['end']}{line_note}。",
+            tr(
+                "段落块：{0}，字符区间 {1}–{2}{3}。",
+                anchor["blockId"],
+                anchor["start"],
+                anchor["end"],
+                line_note,
+            ),
             _record({"type": annotation.get("type"), "webAnchor": anchor}),
         ]
         if annotation.get("text"):
-            parts.extend(["保存的原文摘录（网页不可变快照）：", _text(annotation["text"])])
+            parts.extend([tr("保存的原文摘录（网页不可变快照）："), _text(annotation["text"])])
         if annotation.get("comment"):
-            parts.extend(["批注 / 解释（保存文本，非原文）：", _text(annotation["comment"])])
+            parts.extend([tr("批注 / 解释（保存文本，非原文）："), _text(annotation["comment"])])
         return parts
 
     parts = [
-        f"页码：{_pages(annotation, page_count)}。",
-        "保存的位置（原始 position；pageIndex 从 0 开始，坐标保留 PDF 页面坐标，不转换为屏幕像素。区域及手写仅保留几何数据，不在 Markdown 中渲染）：",
+        tr("页码：{0}。", _pages(annotation, page_count)),
+        tr(
+            "保存的位置（原始 position；pageIndex 从 0 开始，坐标保留 PDF 页面坐标，不转换为屏幕像素。区域及手写仅保留几何数据，不在 Markdown 中渲染）："
+        ),
         _record({"type": annotation.get("type"), "position": annotation["position"]}),
     ]
     if "xuntu_text_source" in annotation:
         parts.append(
-            "机器解析文字：未核验；按完整文字片段框定位，不代表逐字字形定位。人工操作者或来源校验不等于识别、科学内容已核验。"
+            tr(
+                "机器解析文字：未核验；按完整文字片段框定位，不代表逐字字形定位。人工操作者或来源校验不等于识别、科学内容已核验。"
+            )
         )
     elif annotation.get("type") in ("highlight", "underline"):
-        parts.append("保存的原文摘录（保留保存时文本；本导出不重新校对原 PDF）：")
+        parts.append(tr("保存的原文摘录（保留保存时文本；本导出不重新校对原 PDF）："))
     else:
         if annotation.get("type") == "image":
-            parts.append("原文区域：区域框本身不含文字摘录。")
+            parts.append(tr("原文区域：区域框本身不含文字摘录。"))
         if annotation.get("text"):
-            parts.append("标注内容 / 解释（非原文摘录）：")
+            parts.append(tr("标注内容 / 解释（非原文摘录）："))
     if annotation.get("text"):
         parts.append(_text(annotation["text"]))
     if annotation.get("comment"):
-        parts.extend(["批注 / 解释（保存文本，非原文）：", _text(annotation["comment"])])
+        parts.extend([tr("批注 / 解释（保存文本，非原文）："), _text(annotation["comment"])])
     return parts
 
 
@@ -458,7 +469,7 @@ def _citations(citations: list[dict], sources: list[dict]) -> list[str]:
         source = next((item for item in sources if item["id"] == citation["block_id"]), None)
         parts.extend(
             [
-                "保存的引用摘录：",
+                tr("保存的引用摘录："),
                 _text(citation["quote"]),
                 _record(
                     {
@@ -481,10 +492,14 @@ def reading_markdown(snapshot: dict) -> str:
     document = annotations["document"]
     stored_document = annotations["stored_document"] or {}
     parts = [
-        "# 已保存的阅读记录",
+        tr("# 已保存的阅读记录"),
         _text(pdf["title"]),
-        "这是可读导出，不是完整备份。不含 PDF 原件、浏览器未保存草稿、标注历史文件、科研对象及临时候选试读。Markdown 展示当前记录及固定出处，不含全部笔记修订正文；完整已保存笔记图及修订请使用 JSON 导出。",
-        "标注、笔记和关系的状态及作者均为保存的声明，不认证人工身份，不代表科学核验通过。排除、归档、拒绝或过期记录保留其状态，不作为有效证据推荐。",
+        tr(
+            "这是可读导出，不是完整备份。不含 PDF 原件、浏览器未保存草稿、标注历史文件、科研对象及临时候选试读。Markdown 展示当前记录及固定出处，不含全部笔记修订正文；完整已保存笔记图及修订请使用 JSON 导出。"
+        ),
+        tr(
+            "标注、笔记和关系的状态及作者均为保存的声明，不认证人工身份，不代表科学核验通过。排除、归档、拒绝或过期记录保留其状态，不作为有效证据推荐。"
+        ),
         _record(
             {
                 **pdf,
@@ -494,14 +509,14 @@ def reading_markdown(snapshot: dict) -> str:
         ),
     ]
     if not pdf["identity_verified"]:
-        parts.append("原 PDF 缺失：仅使用已保存的 PDF 身份，未核验原件，当前不能定位原文。")
-    parts.append("## 当前标注")
+        parts.append(tr("原 PDF 缺失：仅使用已保存的 PDF 身份，未核验原件，当前不能定位原文。"))
+    parts.append(tr("## 当前标注"))
     if not document["annotations"]:
-        parts.append("尚无已保存标注。")
+        parts.append(tr("尚无已保存标注。"))
     for number, annotation in enumerate(document["annotations"], start=1):
         parts.extend(
             [
-                f"### 标注 {number}",
+                tr("### 标注 {0}", number),
                 _record(
                     {
                         "id": annotation["id"],
@@ -514,14 +529,14 @@ def reading_markdown(snapshot: dict) -> str:
             ]
         )
     anchors = {ident: index for index, ident in enumerate(graph["anchors"], start=1)}
-    parts.append("## 个人笔记 / 解释")
+    parts.append(tr("## 个人笔记 / 解释"))
     if not graph["notes"]:
-        parts.append("尚无已保存笔记。")
+        parts.append(tr("尚无已保存笔记。"))
     for number, note in enumerate(graph["notes"].values(), start=1):
         revision = graph["revisions"].get(note["revision_id"])
         parts.extend(
             [
-                f"### 笔记 {number}",
+                tr("### 笔记 {0}", number),
                 _record(
                     {
                         "id": note["id"],
@@ -548,9 +563,11 @@ def reading_markdown(snapshot: dict) -> str:
         if note.get("sample"):
             health = samples[note["id"]]
             parts.append(
-                "人工打样记录：人工确认只表示此记录已由读者核对，不认证其科学真值。"
+                tr("人工打样记录：人工确认只表示此记录已由读者核对，不认证其科学真值。")
                 + (
-                    "来源或名词依赖已变化或尚未确认，原确认状态不再代表当前可用样例；需重新核对。"
+                    tr(
+                        "来源或名词依赖已变化或尚未确认，原确认状态不再代表当前可用样例；需重新核对。"
+                    )
                     if health["stale"]
                     else ""
                 )
@@ -558,20 +575,20 @@ def reading_markdown(snapshot: dict) -> str:
         for qualifier in note.get("qualifiers", []):
             parts.extend(
                 [
-                    "独立条件 / 限定（值、缺失或推断状态及原因均按保存记录）：",
+                    tr("独立条件 / 限定（值、缺失或推断状态及原因均按保存记录）："),
                     _record({key: value for key, value in qualifier.items() if key != "evidence"}),
                     *_citations(qualifier.get("evidence", []), graph["sources"]),
                 ]
             )
         parts.extend(_citations(note.get("citations", []), graph["sources"]))
-    parts.append("## 笔记关系（固定端点版本）")
+    parts.append(tr("## 笔记关系（固定端点版本）"))
     if not graph["links"]:
-        parts.append("尚无已保存关系。")
+        parts.append(tr("尚无已保存关系。"))
     for number, link in enumerate(graph["links"].values(), start=1):
         parts.extend(
             [
-                f"### 关系 {number}",
-                "解释及端点版本按保存记录显示；过期关系不重新绑定当前笔记。",
+                tr("### 关系 {0}", number),
+                tr("解释及端点版本按保存记录显示；过期关系不重新绑定当前笔记。"),
                 _record(link),
             ]
         )
@@ -580,7 +597,7 @@ def reading_markdown(snapshot: dict) -> str:
         guide = guide_envelope["guide"]
         parts.extend(
             [
-                "## 研读框架",
+                tr("## 研读框架"),
                 _record(
                     {
                         "version": guide_envelope["version"],
@@ -594,7 +611,7 @@ def reading_markdown(snapshot: dict) -> str:
         for index, claim in enumerate(guide.get("claims", []), start=1):
             parts.extend(
                 [
-                    f"### 论点 {index}",
+                    tr("### 论点 {0}", index),
                     _record(
                         {
                             "id": claim["id"],
@@ -603,11 +620,11 @@ def reading_markdown(snapshot: dict) -> str:
                             "relation_count": len(claim.get("relations", [])),
                         }
                     ),
-                    _text(claim.get("statement") or "尚未记录"),
+                    _text(claim.get("statement") or tr("尚未记录")),
                 ]
             )
         if guide.get("inbox"):
-            parts.append("### L0 原子收件箱")
+            parts.append(tr("### 笔记"))
             for item in guide["inbox"]:
                 parts.append(
                     _record(
@@ -626,18 +643,20 @@ def reading_markdown(snapshot: dict) -> str:
                     )
                 )
         if guide.get("recall"):
-            parts.extend(["### 综合判断", _text(guide["recall"])])
-    parts.append("## 固定历史出处")
+            parts.extend([tr("### 综合判断"), _text(guide["recall"])])
+    parts.append(tr("## 固定历史出处"))
     parts.append(
-        "以下摘录来自笔记图保存的独立快照。当前标注被修改、删除或排除时，此处仍保留旧文本和旧位置；不使用当前同名标注替换。历史快照未必保存完整的操作者归属，不能据当前标注员配置补认作者。"
+        tr(
+            "以下摘录来自笔记图保存的独立快照。当前标注被修改、删除或排除时，此处仍保留旧文本和旧位置；不使用当前同名标注替换。历史快照未必保存完整的操作者归属，不能据当前标注员配置补认作者。"
+        )
     )
     if not anchors:
-        parts.append("尚无固定摘录。")
+        parts.append(tr("尚无固定摘录。"))
     for ident, number in anchors.items():
         anchor = graph["anchors"][ident]
         parts.extend(
             [
-                f"### 固定摘录 {number}",
+                tr("### 固定摘录 {0}", number),
                 _record(
                     {
                         "id": ident,
@@ -652,13 +671,15 @@ def reading_markdown(snapshot: dict) -> str:
         )
     parts.extend(
         [
-            "## 版本范围",
+            tr("## 版本范围"),
             _record(
                 {
                     "saved_revisions": len(graph["revisions"]),
                     "saved_merge_records": len(graph["merges"]),
                     "saved_text_sources": len(graph["sources"]),
-                    "full_history": "保留于 JSON 导出的 graph；本 Markdown 不展开全部历史正文。",
+                    "full_history": tr(
+                        "保留于 JSON 导出的 graph；本 Markdown 不展开全部历史正文。"
+                    ),
                 }
             ),
         ]

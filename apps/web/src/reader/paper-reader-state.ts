@@ -327,3 +327,18 @@ export function readAnnotationDraft(
     return null;
   }
 }
+
+/** A passage as it was when it was cited; its annotation may have changed or gone since. */
+export type FixedAnchor = {
+  id?: string;
+  native_annotation_id?: string;
+  source_sha256?: string;
+  type?: string;
+  text?: string;
+  position?: {
+    pageIndex?: number;
+    rects?: number[][];
+    nextPageRects?: number[][];
+    additionalPages?: { pageIndex: number; rects: number[][] }[];
+  };
+};

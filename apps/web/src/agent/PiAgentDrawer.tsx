@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { XunzhiMark } from '../app/BrandMarks';
 import { ApiError, api } from '../app/api';
+import { serverText } from '../app/i18n';
 import { AI_SETTINGS_EVENT, OPEN_SETTINGS_EVENT } from '../app/ServerSettings';
 import { emitRssChanged } from '../library/rss-types';
 import type { WebImportJob } from '../library/WebImportDialog';
 import { RichMarkdownView, type RichCitationRef } from '../ui';
 import { MathView } from '../ui/MathView';
 import { LATEX_MACROS_CHANGED, useLatexMacros } from '../ui/latex-macros';
+import { dropConversation, keepConversation, useKeptConversations } from './kept-conversations';
 import './pi-agent.css';
 
 type AgentPackInfo = {
@@ -118,7 +120,7 @@ type ProposalConfirmResponse = {
 };
 
 const STARTER_PROMPTS = [
-  '以 PI 导师视角审视当前论文的实验设置与消融是否严谨，并提炼「笔记×图表素材」无限白板提案',
+  '以 PI 导师视角审视当前论文的实验设置与消融是否严谨，并提炼「笔记×图表素材」白板提案',
   '盘点我的本地文献库与现有分类，建议如何按研究主题新建分类并归类',
   '盘点订阅信箱热榜未读动态或检索近期 arXiv 预印本，筛选值得入库精读的论文',
 ];
@@ -409,6 +411,42 @@ export function warmAgentRuntime(): void {
     });
 }
 
+/** 留: puts this answer, with its question, on the open document; pressed again, takes it off. */
+function KeepButton({
+  paperId,
+  paperTitle,
+  messageId,
+  keptId,
+  onError,
+}: {
+  paperId: string;
+  paperTitle?: string | null;
+  messageId: string;
+  keptId?: string;
+  onError: (message: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const where = `《${paperTitle || '当前文档'}》的「所有标注」`;
+  return (
+    <button
+      type="button"
+      className="pi-agent-small-btn pi-agent-keep"
+      aria-pressed={!!keptId}
+      disabled={busy}
+      title={keptId ? `已留在${where}，再点一次取消` : `把这一问一答留在${where}`}
+      onClick={() => {
+        setBusy(true);
+        onError('');
+        (keptId ? dropConversation(paperId, keptId) : keepConversation(paperId, messageId))
+          .catch((failure: Error) => onError(failure.message))
+          .finally(() => setBusy(false));
+      }}
+    >
+      {keptId ? '已留' : '留'}
+    </button>
+  );
+}
+
 export function PiAgentDrawer({
   currentPaperId,
   currentPaperTitle,
@@ -435,6 +473,7 @@ export function PiAgentDrawer({
   const [activeSessionId, setActiveSessionId] = useState<string | null>(
     () => agentCache.activeSessionId,
   );
+  const kept = useKeptConversations(currentPaperId);
   const [messages, setMessages] = useState<AgentMessage[]>(() =>
     agentCache.activeSessionId
       ? agentCache.messagesBySession.get(agentCache.activeSessionId) || []
@@ -772,7 +811,8 @@ export function PiAgentDrawer({
               };
             } else if (eventType === 'error') {
               flushPendingDelta();
-              const detail = typeof parsed.detail === 'string' ? parsed.detail : '寻之请求失败';
+              const detail =
+                typeof parsed.detail === 'string' ? serverText(parsed.detail) : '寻之请求失败';
               throw new Error(detail);
             }
           };
@@ -1095,7 +1135,7 @@ export function PiAgentDrawer({
             <option value="">新对话</option>
             {sessions.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.title}
+                {serverText(s.title)}
               </option>
             ))}
           </select>
@@ -1168,7 +1208,7 @@ export function PiAgentDrawer({
             <p className="pi-agent-packs">
               支持：
               {capabilities && capabilities.packs.length > 0
-                ? capabilities.packs.map((pack) => pack.title).join(' · ')
+                ? capabilities.packs.map((pack) => serverText(pack.title)).join(' · ')
                 : '文献检索 · 外部发现 · 订阅跟进 · PI 导师审稿'}
             </p>
             {capabilities && !capabilities.configured && (
@@ -1221,8 +1261,8 @@ export function PiAgentDrawer({
                           <span
                             className={`pi-agent-trace-dot ${item.status === 'error' ? 'is-error' : 'is-ok'}`}
                           />
-                          <strong>{item.label}</strong>
-                          <span>{item.summary}</span>
+                          <strong>{serverText(item.label)}</strong>
+                          <span>{serverText(item.summary)}</span>
                         </li>
                       ))}
                     </ul>
@@ -1238,6 +1278,15 @@ export function PiAgentDrawer({
                         ? (cite) => handleCitationClick(msg, cite)
                         : undefined
                     }
+                  />
+                )}
+                {currentPaperId && msg.content && !msg.id.startsWith('local-') && (
+                  <KeepButton
+                    paperId={currentPaperId}
+                    paperTitle={currentPaperTitle}
+                    messageId={msg.id}
+                    keptId={kept.find((item) => item.message_id === msg.id)?.id}
+                    onError={setError}
                   />
                 )}
                 {msg.id === streamingMsgId && !msg.content && (
@@ -1376,15 +1425,15 @@ export function PiAgentDrawer({
                             className={`pi-agent-proposal-card is-${prop.status}`}
                           >
                             <div className="pi-agent-proposal-head">
-                              <strong>{prop.title}</strong>
+                              <strong>{serverText(prop.title)}</strong>
                               <span className={`pi-agent-status-pill is-${prop.status}`}>
                                 {proposalStatusText(prop.status)}
                               </span>
                             </div>
-                            <p className="pi-agent-proposal-summary">{prop.summary}</p>
+                            <p className="pi-agent-proposal-summary">{serverText(prop.summary)}</p>
                             <ProposalPayloadPreview proposal={prop} />
                             {prop.error && (
-                              <div className="pi-agent-proposal-err">{prop.error}</div>
+                              <div className="pi-agent-proposal-err">{serverText(prop.error)}</div>
                             )}
                             {prop.status === 'pending' && (
                               <div className="pi-agent-proposal-actions">

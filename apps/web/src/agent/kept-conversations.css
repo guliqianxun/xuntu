@@ -1,0 +1,129 @@
+/* 留下的对话: beside the annotations, one card per exchange kept from 「寻之」. */
+.kept-conversations {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.kept-conversation {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3.5px solid var(--accent-solid);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.kept-conversation summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+.kept-conversation summary::-webkit-details-marker {
+  display: none;
+}
+.kept-conversation-where {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: var(--text-aux);
+  font-weight: 600;
+}
+.kept-conversation-question {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-size: var(--text-body);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.kept-conversation[open] .kept-conversation-question {
+  -webkit-line-clamp: none;
+}
+.kept-conversation-source {
+  margin: 8px 0 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-subtle);
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+}
+.kept-conversation-answer {
+  font-size: var(--text-body);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.kept-conversation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.kept-conversation-links {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.kept-conversation-links li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.kept-conversation-link,
+.kept-conversation-unlink,
+.conversation-mention {
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--ink-secondary);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+  cursor: pointer;
+}
+.kept-conversation-link,
+.conversation-mention {
+  text-align: left;
+}
+/* One line, by clamping wrapped text: an unwrapped line would set the width of the whole card. */
+.kept-conversation-link > span,
+.conversation-mention > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow-wrap: anywhere;
+}
+.kept-conversation-link {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 8px;
+  border-left: 2px solid var(--accent-border);
+  background: var(--surface-subtle);
+}
+.kept-conversation-link:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.kept-conversation-unlink {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+.kept-conversation-link:hover:not(:disabled),
+.kept-conversation-unlink:hover,
+.conversation-mention:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+/* On a highlight's card, under its 批注. */
+.conversation-mention {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  border-left: 2px solid var(--accent-solid);
+  background: var(--surface-subtle);
+}

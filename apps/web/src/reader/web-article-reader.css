@@ -17,7 +17,7 @@
   align-items: center;
   max-width: 140px;
   padding: 0 4px;
-  font-size: 12px;
+  font-size: var(--text-aux);
   color: var(--ink-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -66,7 +66,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  font-size: 12px;
+  font-size: var(--text-aux);
   color: var(--ink-muted);
 }
 
@@ -147,7 +147,7 @@
   padding: 6px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--code-head-bg);
-  font-size: 11px;
+  font-size: var(--text-aux);
   color: var(--ink-secondary);
 }
 
@@ -176,7 +176,7 @@
   color: var(--ink-muted);
   text-align: right;
   padding: 0 10px 0 0;
-  font-size: 11.5px;
+  font-size: var(--text-aux);
   cursor: pointer;
 }
 
@@ -444,7 +444,7 @@
   border-radius: 999px;
   background: var(--accent-solid);
   color: var(--ink-on-accent);
-  font-size: 11px;
+  font-size: var(--text-aux);
   font-weight: 600;
   pointer-events: none;
   box-shadow: var(--shadow-sm);
@@ -462,7 +462,7 @@
   border-left: 3.5px solid #ffd400;
   border-radius: 0 8px 8px 0;
   background: var(--surface-subtle);
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1.55;
   color: var(--ink);
   transition:
@@ -490,7 +490,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 7px;
-  font-size: 11.5px;
+  font-size: var(--text-aux);
   color: var(--ink-secondary);
 }
 
@@ -553,7 +553,7 @@
   border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1.5;
   resize: vertical;
 }
@@ -625,7 +625,7 @@
 
 .web-highlight-card blockquote {
   margin: 0 0 6px;
-  font-size: 12.5px;
+  font-size: var(--text-body);
   line-height: 1.5;
   color: var(--ink-secondary);
 }
@@ -639,7 +639,7 @@
   border-radius: var(--radius-xs);
   background: var(--surface);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--text-body);
 }
 
 .web-highlight-actions {
@@ -647,7 +647,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: var(--text-ui);
 }
 
 .pdf-outline-row.is-current .pdf-outline-title {
@@ -672,7 +672,7 @@
   border-radius: 6px;
   background: var(--surface-subtle);
   color: var(--ink-secondary);
-  font-size: 12.5px;
+  font-size: var(--text-ui);
   cursor: pointer;
 }
 
@@ -691,7 +691,7 @@
 .web-import-form label {
   display: grid;
   gap: 4px;
-  font-size: 12.5px;
+  font-size: var(--text-ui);
   color: var(--ink-secondary);
 }
 
@@ -706,7 +706,7 @@
   border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--text-ui);
 }
 
 .web-import-row {
@@ -728,7 +728,7 @@
   border-radius: 8px;
   border: 1px solid var(--accent-border);
   background: var(--accent-soft);
-  font-size: 12.5px;
+  font-size: var(--text-ui);
   line-height: 1.5;
   color: var(--ink);
 }
@@ -804,7 +804,7 @@
 }
 
 .web-job-info strong {
-  font-size: 13px;
+  font-size: var(--text-ui);
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -812,7 +812,7 @@
 }
 
 .web-job-info small {
-  font-size: 12px;
+  font-size: var(--text-aux);
   color: var(--ink-secondary);
 }
 

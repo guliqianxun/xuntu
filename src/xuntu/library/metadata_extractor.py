@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -139,6 +140,20 @@ def extract_local_identifiers(pdf_path: Path) -> dict[str, Any]:
         if ck:
             out["citation_key"] = ck
     return out
+
+
+def _squash(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", text).casefold() if c.isalnum())
+
+
+def _headlines_front_page(pdf_path: Path, title: str) -> bool:
+    """Whether `title` is what the paper itself is called: printed at the top of its first page."""
+    try:
+        front = PdfReader(str(pdf_path)).pages[0].extract_text() or ""
+    except Exception:
+        return False
+    wanted = _squash(title)
+    return len(wanted) >= 8 and wanted in _squash(front[:2500])
 
 
 def _default_http_get(url: str) -> str:
@@ -337,28 +352,39 @@ def enrich_paper_metadata(
     settings_values: dict[str, Any],
     http_get: Callable[[str], str] | None = None,
     model_override: Any = None,
+    automatic: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Run three-tier bibliographic extraction: local IDs -> Crossref/arXiv -> AI fallback."""
+    """Run three-tier bibliographic extraction: local IDs -> Crossref/arXiv -> AI fallback.
+
+    `automatic`: nobody asked for it or is looking at the result. No model is called, a record is only
+    taken when this PDF carries its title (the first identifier in the text may be one it cites), and
+    only what was read from the file is replaced, never what the reader corrected by hand.
+    """
     fetcher = http_get or _default_http_get
     local = extract_local_identifiers(pdf_path)
     doi = _clean_doi(paper.get("doi")) or local.get("doi")
     arxiv_id = str(paper.get("arxiv_id") or "").strip() or local.get("arxiv_id")
 
+    def accepted(found: dict[str, Any] | None) -> bool:
+        return bool(found) and (not automatic or _headlines_front_page(pdf_path, found["title"]))
+
     source = "local"
     enriched: dict[str, Any] = {}
     if doi:
         found = _lookup_doi_metadata(doi, fetcher)
-        if found:
-            enriched = found
+        if accepted(found):
+            enriched = found or {}
             source = "doi"
     if not enriched and arxiv_id:
         found = _lookup_arxiv_metadata(arxiv_id, fetcher)
-        if found:
-            enriched = found
+        if accepted(found):
+            enriched = found or {}
             source = "arxiv"
 
-    if not enriched and (
-        model_override is not None or _resolve_fallback_model_cfg(settings_values)
+    if (
+        not enriched
+        and not automatic
+        and (model_override is not None or _resolve_fallback_model_cfg(settings_values))
     ):
         leading_text = ""
         try:
@@ -382,7 +408,10 @@ def enrich_paper_metadata(
         enriched = {k: v for k, v in local.items() if v}
 
     merged = dict(paper)
+    as_imported = {**local, "title": local.get("title") or Path(str(paper.get("filename"))).stem}
     for key in ("title", "authors", "author", "year", "venue", "doi", "arxiv_id", "abstract"):
+        if automatic and paper.get(key) and paper[key] != as_imported.get(key):
+            continue
         val = enriched.get(key)
         if key == "authors":
             if isinstance(val, list) and val:
@@ -492,7 +521,7 @@ def create_metadata_router(
     router = APIRouter(prefix="/api/papers/{ident}")
 
     @router.post("/metadata/extract")
-    def extract_metadata(ident: str):
+    def extract_metadata(ident: str, automatic: bool = False):
         paper = get_paper(ident)
         if paper.get("media_kind") == "web":
             raise HTTPException(409, "网页快照暂不支持 PDF 题录自动补全")
@@ -504,12 +533,26 @@ def create_metadata_router(
             pdf_path=pdf_path,
             paper=paper,
             settings_values=settings.read()["values"],
+            automatic=automatic,
         )
-        merged["updated_at"] = time.time()
+        # The lookup took seconds. Only what it found is written, and only where nothing else changed
+        # meanwhile: the paper may have been opened, parsed or renamed since it was read.
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            PaperStore._save(db, merged)
-        return {"paper": public(merged), **info}
+            row = db.execute("SELECT payload FROM papers WHERE id=?", (ident,)).fetchone()
+            if row is None:
+                raise HTTPException(404, "文献已被删除")
+            saved = json.loads(row["payload"])
+            saved.update(
+                {
+                    key: value
+                    for key, value in merged.items()
+                    if value != paper.get(key) and saved.get(key) == paper.get(key)
+                }
+            )
+            saved["updated_at"] = time.time()
+            PaperStore._save(db, saved)
+        return {"paper": public(saved), **info}
 
     @router.patch("/metadata")
     def patch_metadata(ident: str, body: PaperMetadataPatch):

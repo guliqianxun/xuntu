@@ -9,7 +9,7 @@
 
 <!-- 版本和环境徽章随 pyproject.toml、apps/web/package.json 同步更新。 -->
 
-xuntu 是一个本地优先的科研与技术精读工作台。日常先在订阅信箱刷 RSS、Hugging Face 与 GitHub 热榜，挑中后一键入库；再把 PDF 论文和网页技术文章放进同一个阅读器里，边读边划选「译 / 查 / 留」、框选截取图表与公式、写审读批注或梳理框架，所有结论都锁回真实页码与原文位置；读完后一键带出处导出为 Markdown、Obsidian 资源包、Word 图文报告或离线 HTML。一个本地应用（Electron 桌面端或本机 Python 服务）、一个 SQLite 数据库和一个本地数据目录，离线可用，AI 按需配置，数据完全留在本机。
+xuntu 是一个本地优先的科研与技术精读工作台。日常先在订阅信箱刷 RSS、Hugging Face 与 GitHub 热榜，挑中后一键入库；再把 PDF 论文和网页技术文章放进同一个阅读器里，边读边选中翻译、查出处、留成高亮，框选截取图表与公式，写批注、笔记或整理论点，所有结论都锁回真实页码与原文位置；读完后一键带出处导出为 Markdown、Obsidian 资源包、Word 图文报告或离线 HTML。一个本地应用（Electron 桌面端或本机 Python 服务）、一个 SQLite 数据库和一个本地数据目录，离线可用，AI 按需配置，数据完全留在本机。
 
 ## 看一看
 
@@ -23,17 +23,17 @@ xuntu 是一个本地优先的科研与技术精读工作台。日常先在订�
 
 ![文献库与批量整理：分类树、多选拖拽归类与批量 BibTeX 工具条](docs/images/02-library-batch.webp)
 
-**3. 本地 PDF / 网页双模态精读**：阅读时划选任意片段即可弹出「译（语境翻译与关键术语）/ 查（本文、全库与过往批注出处）/ 留（一键留成带译文批注的高亮）」，同时支持右键高亮标「✗ 错 / ？ 疑」写朱批、固化不可变锚点与手写墨迹。
+**3. 本地 PDF / 网页双模态精读**：打开文档先只见原文，选中任意片段就能「译」（结合上下文翻译，并列出关键术语）或「查」（本文、全库与以往批注里的出处）；译文出来后点「留」，存成带译文批注的高亮。右键高亮可标「✗ 错 / ？ 疑」写朱批，关键证据可锁定出处，也支持手写墨迹。
 
-![PDF 精读与划选「译 / 查 / 留」：原文高亮、语境翻译、关键术语与跨库查出处](docs/images/03-reader-gloss.webp)
+![PDF 精读：选中原文后的操作条，以及侧栏里的翻译、关键术语与跨库出处](docs/images/03-reader-gloss.webp)
 
 **4. 图表公式框选截录与精修**：在右侧「图表公式」面板可随时框选 PDF 中的图、表或公式，进入 PDF 八向手柄微调与 `✨ AI 校准`；支持非破坏性子图裁剪与矢量标注，公式支持「API 截图重识别」转 KaTeX / LaTeX 或手打修订，并配合个人/单篇宏库渲染。
 
 ![图表与公式框选截录：PDF 八向手柄微调框选、高分辨率裁图与 KaTeX 公式渲染](docs/images/04-materials-crop.webp)
 
-**5. 渐进梳理与一键带溯源导出**：按需展开对象流、无限白板、经典三层框架或内置助手「寻之」（所有写库动作强制两步预览确认）；读完在阅读器右上角「更多工具 ⋯ → 一键带溯源导出」即可直接带走带页码、原话引文与裁图的 Markdown / JSON、Obsidian 资源包（`.zip`）、Word 图文报告（`.docx`）或离线 HTML。
+**5. 笔记与一键带溯源导出**：想法随手记在侧栏的「笔记」里，需要时换成白板或论点框架来整理，也可以叫出内置助手「寻之」（它要写入的内容都先预览、经你确认）；读完在阅读器右上角「更多工具 ⋯ → 一键带溯源导出」即可直接带走带页码、原话引文与裁图的 Markdown / JSON、Obsidian 资源包（`.zip`）、Word 图文报告（`.docx`）或离线 HTML。
 
-![渐进梳理侧栏与一键带溯源导出：L0 收件箱回跳页码与 5 种溯源导出格式](docs/images/05-guide-export.webp)
+![笔记侧栏与一键带溯源导出：笔记回跳页码与 5 种溯源导出格式](docs/images/05-guide-export.webp)
 
 更详细的分步操作、框选截图技巧与快捷键速查见 [图文使用指南](docs/user-guide.md)。
 
@@ -41,11 +41,13 @@ xuntu 是一个本地优先的科研与技术精读工作台。日常先在订�
 
 ### 桌面客户端（推荐）
 
-前往 [GitHub Releases](https://github.com/guliqianxun/xuntu/releases) 下载对应平台的预构建客户端（内置本机 Python Sidecar，开箱即用）：
+到[官网](https://moxunzhi.com/#download)或 [GitHub Releases](https://github.com/guliqianxun/xuntu/releases) 下载对应平台的预构建客户端（内置本机 Python Sidecar，开箱即用）：
 
 - **Windows**：`xuntu_*_win_x64-setup.exe`（安装包）或 `xuntu_*_win_x64_portable.zip`（免安装便携包）
 - **macOS**：Apple Silicon 选 `arm64.dmg`，Intel 选 `x64.dmg`
 - **Linux**：Debian/Ubuntu 选 `amd64.deb`，其他发行版选 `linux_x86_64.tar.gz`（解压后运行 `./run-xuntu.sh`）
+
+Windows 安装版与 Linux 的 deb / AppImage 可在「设置 → 关于 → 软件更新」里直接更新；便携版与 macOS 版会提示有新版本，需到官网下载后替换。
 
 如需从源码打包桌面端，在 `apps/desktop` 执行 `npm ci`，再按平台执行 `npm run build:win` / `npm run build:linux` / `npm run build:macos`。
 

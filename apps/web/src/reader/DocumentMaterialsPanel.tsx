@@ -217,7 +217,6 @@ export function DocumentMaterialsPanel({
   onJump,
   onInspectImage,
   onEditImage,
-  onCaptureInbox,
   onSendToGuide,
   companionHtml,
   canSyncCompanionHtml = false,
@@ -246,7 +245,6 @@ export function DocumentMaterialsPanel({
   onJump: (item: DocumentMaterialItem) => void;
   onInspectImage?: (item: DocumentMaterialItem) => void;
   onEditImage?: (item: DocumentMaterialItem) => void;
-  onCaptureInbox?: (item: DocumentMaterialItem) => void;
   onSendToGuide?: (item: DocumentMaterialItem) => void;
   companionHtml?: CompanionHtmlInfo | null;
   canSyncCompanionHtml?: boolean;
@@ -1126,7 +1124,7 @@ export function DocumentMaterialsPanel({
                         className={`material-icon-btn ${openMenuId === item.id ? 'is-active' : ''}`}
                         aria-label="更多操作"
                         aria-expanded={openMenuId === item.id}
-                        title="更多操作（改标题、收入 L0、关联论点、移除）"
+                        title="更多操作（改标题、关联到框架、移除）"
                         onClick={() => setOpenMenuId((cur) => (cur === item.id ? null : item.id))}
                       >
                         <IconMore />
@@ -1214,18 +1212,6 @@ export function DocumentMaterialsPanel({
                                 </a>
                               </>
                             )}
-                          {onCaptureInbox && (
-                            <button
-                              type="button"
-                              role="menuitem"
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                onCaptureInbox(item);
-                              }}
-                            >
-                              收入 L0 收件箱
-                            </button>
-                          )}
                           {onSendToGuide && (
                             <button
                               type="button"
@@ -1235,7 +1221,7 @@ export function DocumentMaterialsPanel({
                                 onSendToGuide(item);
                               }}
                             >
-                              关联到论点
+                              关联到框架
                             </button>
                           )}
                           {paperId && (

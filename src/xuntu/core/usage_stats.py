@@ -26,6 +26,7 @@ from fastapi import APIRouter, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from xuntu.core.locale import tr
 from xuntu.core.paper_types import paper_media_kind
 
 USAGE_SCHEMA = """
@@ -67,6 +68,8 @@ COUNTED_GET_ROUTES = frozenset(
         "/api/latex-macros/export",
     }
 )
+# Sent by the reader while scrolling, not by something the user did.
+UNCOUNTED_ROUTES = frozenset({"/api/papers/{ident}/reading-position"})
 FEATURE_RE = re.compile(
     r"ui:[a-z0-9_.-]{1,64}|api:(?:GET|POST|PUT|PATCH|DELETE) /api/[A-Za-z0-9_{}/.-]{1,160}"
 )
@@ -95,7 +98,7 @@ def route_feature(method: str, route_path: str | None) -> str | None:
     """The feature key for an API call, or None when it is not a user action worth counting."""
     if not route_path or route_path.startswith("/api/usage"):
         return None
-    if method in MUTATING:
+    if method in MUTATING and route_path not in UNCOUNTED_ROUTES:
         return f"api:{method} {route_path}"
     if method == "GET" and route_path in COUNTED_GET_ROUTES:
         return f"api:GET {route_path}"
@@ -396,34 +399,61 @@ def render_usage_report_markdown(report: dict[str, Any]) -> str:
     summary = report["summary"]
     shape = report.get("library_shape")
     lines = [
-        "# Xuntu 使用记录报告（脱敏）",
+        tr("# Xuntu 使用记录报告（脱敏）"),
         "",
-        f"- 协议：`{report['schema']}`",
-        f"- 导出时间：`{report['exported_at']}`",
-        f"- 版本与环境：`xuntu {app['version']}` · `{app['os']}` · `{app['runtime']}`",
-        f"- 统计窗口：近 `{period['days']}` 天 · 记录级别：`{period['level']}`"
-        f" · 活跃 `{period['active_days']}` 天 · 成功操作 `{summary['total']}` 次"
-        f" · 异常 `{summary['error_total']}` 次",
-        "- 隐私边界：仅含固定功能键、HTTP 状态码与匿名整数规模，不含任何文档标题、原文、路径、URL 或密钥。",
+        tr("- 协议：`{0}`", report["schema"]),
+        tr("- 导出时间：`{0}`", report["exported_at"]),
+        tr("- 版本与环境：`xuntu {0}` · `{1}` · `{2}`", app["version"], app["os"], app["runtime"]),
+        tr(
+            "- 统计窗口：近 `{0}` 天 · 记录级别：`{1}` · 活跃 `{2}` 天 · 成功操作 `{3}` 次 · 异常 `{4}` 次",
+            period["days"],
+            period["level"],
+            period["active_days"],
+            summary["total"],
+            summary["error_total"],
+        ),
+        tr(
+            "- 隐私边界：仅含固定功能键、HTTP 状态码与匿名整数规模，不含任何文档标题、原文、路径、URL 或密钥。"
+        ),
         "",
     ]
 
     if isinstance(shape, dict):
         lines += [
-            "## 馆藏规模（匿名计数）",
+            tr("## 馆藏规模（匿名计数）"),
             "",
-            f"- 文档总数：{shape['total_papers']}（PDF {shape['pdf_papers']} · 网页 {shape['web_papers']} · 已就绪 {shape['parsed_papers']}）",
-            f"- 精读沉淀：高亮 {shape['highlights']} · 固化锚点 {shape['anchors']} · 阅读指南 {shape['reading_guides']} · 判语 {shape['verdicts']} · 问题标记 {shape['problems']}",
-            f"- 组织与综合：分类 {shape['collections']} · 多篇对比 {shape['comparisons']} · 订阅源 {shape['rss_feeds']}（条目 {shape['rss_entries']}）· 寻之会话 {shape['agent_sessions']}",
+            tr(
+                "- 文档总数：{0}（PDF {1} · 网页 {2} · 已就绪 {3}）",
+                shape["total_papers"],
+                shape["pdf_papers"],
+                shape["web_papers"],
+                shape["parsed_papers"],
+            ),
+            tr(
+                "- 精读沉淀：高亮 {0} · 固化锚点 {1} · 阅读指南 {2} · 判语 {3} · 问题标记 {4}",
+                shape["highlights"],
+                shape["anchors"],
+                shape["reading_guides"],
+                shape["verdicts"],
+                shape["problems"],
+            ),
+            tr(
+                "- 组织与综合：分类 {0} · 多篇对比 {1} · 订阅源 {2}（条目 {3}）· 寻之会话 {4}",
+                shape["collections"],
+                shape["comparisons"],
+                shape["rss_feeds"],
+                shape["rss_entries"],
+                shape["agent_sessions"],
+            ),
             "",
         ]
 
-    lines += ["## 功能使用分布", ""]
+    lines += [tr("## 功能使用分布"), ""]
     features = summary["features"]
     if not features:
-        lines.append("（该时间范围内无记录）")
+        lines.append(tr("（该时间范围内无记录）"))
     else:
-        lines += ["| 功能键 | 层级 | 次数 | 活跃天数 |", "| --- | --- | ---: | ---: |"]
+        lines += [tr("| 功能键 | 层级 | 次数 | 活跃天数 |"), "| --- | --- | ---: | ---: |"]
         for item in features:
             lines.append(
                 f"| `{item['feature']}` | {item['tier']} | {item['count']} | {item['days']} |"
@@ -433,9 +463,9 @@ def render_usage_report_markdown(report: dict[str, Any]) -> str:
     errors = summary["errors"]
     if errors:
         lines += [
-            "## 异常与失败分布",
+            tr("## 异常与失败分布"),
             "",
-            "| 接口键 | 状态码 | 次数 | 出现天数 |",
+            tr("| 接口键 | 状态码 | 次数 | 出现天数 |"),
             "| --- | ---: | ---: | ---: |",
         ]
         for err in errors:
@@ -446,21 +476,25 @@ def render_usage_report_markdown(report: dict[str, Any]) -> str:
 
     steps = summary["steps"]
     if steps:
-        lines += ["## 常见连续操作（10 分钟内）", ""]
+        lines += [tr("## 常见连续操作（10 分钟内）"), ""]
         for step in steps[:20]:
-            lines.append(f"- `{step['from']}` → `{step['to']}`：**{step['count']}** 次")
+            lines.append(tr("- `{0}` → `{1}`：**{2}** 次", step["from"], step["to"], step["count"]))
         lines.append("")
 
     sessions = report.get("timeline_sessions") or []
     if sessions:
         lines += [
-            f"## 匿名工作流会话（共 {len(sessions)} 段，展示最近 {min(len(sessions), 10)} 段）",
+            tr(
+                "## 匿名工作流会话（共 {0} 段，展示最近 {1} 段）",
+                len(sessions),
+                min(len(sessions), 10),
+            ),
             "",
         ]
         for sess in sessions[-10:]:
             seq = " → ".join(f"`{ev['feature']}`(+{ev['dt_sec']}s)" for ev in sess["events"][:12])
             if len(sess["events"]) > 12:
-                seq += f" …（共 {len(sess['events'])} 步）"
+                seq += tr(" …（共 {0} 步）", len(sess["events"]))
             lines.append(f"- {sess['day']} {sess['hour']:02d}:00（{sess['duration_sec']}s）：{seq}")
         lines.append("")
 

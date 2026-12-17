@@ -34,6 +34,7 @@ from xuntu.core.ai_provider import (
     build_pydantic_ai_model,
     resolve_role_model_config,
 )
+from xuntu.core.locale import answer_in_locale
 from xuntu.knowledge.graph_synthesis import (
     GraphSynthesisError,
     IndexedSourceUnit,
@@ -278,7 +279,7 @@ async def _run_review_agent(
     agent = Agent(
         model=model,
         output_type=PromptedOutput(ReviewOutput),
-        instructions=REVIEW_INSTRUCTIONS,
+        instructions=answer_in_locale(REVIEW_INSTRUCTIONS),
         model_settings=ModelSettings(
             max_tokens=max(int(model_cfg.get("max_output_tokens", 4096)), 4096),
             temperature=0.1,

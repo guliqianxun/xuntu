@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { HIGHLIGHT_COLORS } from './highlight-editor-state';
 import type { SelectionExcerpt } from './paper-reader-state';
 
@@ -14,8 +14,6 @@ export function PdfSelectionPill({
   onCopy,
   onTranslate,
   onLookup,
-  onCaptureInbox,
-  onSendToSynthesis,
   onDismiss,
   gloss,
 }: {
@@ -29,8 +27,6 @@ export function PdfSelectionPill({
   onCopy: () => void;
   onTranslate: () => void;
   onLookup: () => void;
-  onCaptureInbox: () => void;
-  onSendToSynthesis: () => void;
   onDismiss: () => void;
   /** 分开: the translation shown under the buttons. */
   gloss?: ReactNode;
@@ -115,24 +111,6 @@ export function PdfSelectionPill({
         </button>
         <button
           type="button"
-          className="selection-pill-btn"
-          title="收入 L0 原子收件箱"
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={onCaptureInbox}
-        >
-          收入 L0
-        </button>
-        <button
-          type="button"
-          className="selection-pill-btn"
-          title="送入右侧梳理面板（支持 AI 智能预填或新建论点）"
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={onSendToSynthesis}
-        >
-          送入梳理
-        </button>
-        <button
-          type="button"
           className="selection-pill-close"
           aria-label="取消选区"
           title="取消选区（Esc）"
@@ -146,6 +124,60 @@ export function PdfSelectionPill({
   );
 }
 
+/**
+ * The note on a highlight, written under the text it is about while the sidebar is not showing the
+ * notes. Leaving the box saves, Esc puts the old note back: the same keys as in web articles.
+ */
+export function PdfNoteBox({
+  placement,
+  comment,
+  onDraft,
+  onClose,
+}: {
+  placement: { left: number; top: number } | null;
+  comment: string;
+  /** Every keystroke, so a closed tab does not lose the note. */
+  onDraft: (comment: string) => void;
+  /** `byKey`: closed from the keyboard, so the page takes the focus back. */
+  onClose: (comment: string, byKey: boolean) => void;
+}) {
+  const [before] = useState(comment);
+  const [text, setText] = useState(comment);
+  const closed = useRef(false);
+  function close(result: string, byKey: boolean) {
+    // Closing from the keyboard also takes the focus away, which must not save a second time.
+    if (closed.current) return;
+    closed.current = true;
+    onClose(result, byKey);
+  }
+  return (
+    <div
+      className="paper-reader-selection paper-reader-note"
+      style={placement ? { ...placement, bottom: 'auto' } : undefined}
+    >
+      <textarea
+        autoFocus
+        rows={3}
+        aria-label="这条高亮的批注"
+        placeholder="写下你的批注…（Ctrl/⌘ + Enter 保存，Esc 取消）"
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+          onDraft(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          const save = event.key === 'Enter' && (event.ctrlKey || event.metaKey);
+          if (event.nativeEvent.isComposing || (!save && event.key !== 'Escape')) return;
+          event.preventDefault();
+          event.stopPropagation();
+          close(save ? text : before, true);
+        }}
+        onBlur={() => close(text, false)}
+      />
+    </div>
+  );
+}
+
 /** The same selection mirrored in the annotations tab of the sidebar. */
 export function SelectionExcerptCard({
   excerpt,
@@ -154,7 +186,6 @@ export function SelectionExcerptCard({
   canUpdateRange,
   onSave,
   onUpdateRange,
-  onSendToSynthesis,
   onDismiss,
 }: {
   excerpt: SelectionExcerpt[];
@@ -163,7 +194,6 @@ export function SelectionExcerptCard({
   canUpdateRange: boolean;
   onSave: () => void;
   onUpdateRange: () => void;
-  onSendToSynthesis: () => void;
   onDismiss: () => void;
 }) {
   return (
@@ -192,14 +222,6 @@ export function SelectionExcerptCard({
             更新范围
           </button>
         )}
-        <button
-          type="button"
-          className="text-button"
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={onSendToSynthesis}
-        >
-          送入梳理
-        </button>
         <button type="button" className="text-button" onClick={onDismiss}>
           取消
         </button>

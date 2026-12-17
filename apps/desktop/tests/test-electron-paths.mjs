@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 
@@ -115,5 +116,19 @@ test('shouldUseWaylandHint activates only on Linux Wayland sessions unless opted
   assert.equal(
     shouldUseWaylandHint('linux', { WAYLAND_DISPLAY: 'wayland-0', XUNTU_ELECTRON_OZONE: 'x11' }),
     false,
+  );
+});
+
+test('every shell text has an English and a Japanese version', () => {
+  const { ENGLISH, JAPANESE, shellText } = require('../electron/text.cjs');
+  const source = readFileSync(new URL('../electron/main.cjs', import.meta.url), 'utf8');
+  const used = [...source.matchAll(/'([^'\n]*\p{Script=Han}[^'\n]*)'/gu)].map((match) => match[1]);
+  assert.deepEqual([...new Set(used)].sort(), Object.keys(ENGLISH).sort());
+  assert.deepEqual(Object.keys(JAPANESE), Object.keys(ENGLISH));
+  assert.equal(shellText('zh-CN', '编辑'), '编辑');
+  assert.equal(shellText('ja', '编辑'), '編集');
+  assert.equal(
+    shellText('fr', '启动后端进程失败：{0}', 'EACCES $&'),
+    'The service could not be started: EACCES $&',
   );
 });

@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type KeyboardEvent,
   type ReactNode,
 } from 'react';
 import { track } from '../app/usage';
@@ -16,21 +17,21 @@ import {
   createInboxItem,
   fetchRemoteReadingGuide,
   GUIDE_DRAFT_PREFIX,
+  guideContents,
   guideMarkdown,
   isSynthesisTab,
   isValidCanvasImageSrc,
   LEGACY_GUIDE_PREFIX,
   migrateLegacyReadingGuides,
-  pinInboxItemSource,
   pinRemoteReadingAnchor,
   pinSourceAtField,
+  keepGainedNotes,
   promoteInboxItemToClaim,
+  withObjectCanvas,
   readGuide,
   RELATIONS,
-  removeInboxItem,
   saveRemoteReadingGuide,
   sourceFromAnnotation,
-  sourcesFromSelection,
   suggestReadingSelection,
   syncDraftSourcesWithAnnotations,
   synthesizeRemoteReadingGuide,
@@ -46,15 +47,15 @@ import {
   type SelectionSuggestionResponse,
 } from './reading-guide';
 import { initialGuide, enrichExampleSources } from './reading-guide-example';
-import type { NativeAnnotation, SelectionExcerpt } from '../reader/paper-reader-state';
+import type { NativeAnnotation } from '../reader/paper-reader-state';
 import type { DocumentMaterialItem, MaterialKind } from '../reader/document-materials';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ReadingSourcePreview } from './ReadingSourcePreview';
-import { AtomicInboxPanel } from './AtomicInboxPanel';
 import { FrameworkReview } from './FrameworkReview';
 import { ReadingRelationGraph } from './ReadingRelationGraph';
 import { cleanArgumentGraph } from './reading-graph';
 import { ReaderIcon } from '../reader/ReaderIcon';
+import { ArrangeMenu } from './ArrangeMenu';
 import type { ObjectStreamPanelProps } from './ObjectStreamPanel';
 import type { StreamHighlightItem } from './object-canvas';
 import type { InfiniteObjectCanvasProps } from './InfiniteObjectCanvas';
@@ -64,6 +65,19 @@ const TABS = [
   { id: 'relations', label: '关系', question: '论点由什么支撑？' },
   { id: 'details', label: '细节', question: '我能解释其中的推理吗？' },
 ] as const;
+
+/** ← → Home End inside a tab list: only the selected tab is in the Tab order. */
+function moveTabFocus(event: KeyboardEvent<HTMLElement>) {
+  const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+  if (!step && event.key !== 'Home' && event.key !== 'End') return;
+  const tabs = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')];
+  const at = tabs.indexOf(event.target as HTMLElement);
+  if (at < 0) return;
+  event.preventDefault();
+  const next = step ? (at + step + tabs.length) % tabs.length : event.key === 'Home' ? 0 : -1;
+  tabs.at(next)?.focus();
+  tabs.at(next)?.click();
+}
 
 type Props = {
   paperId: string;
@@ -79,14 +93,7 @@ type Props = {
   selectedAnnotation?: NativeAnnotation;
   annotations?: NativeAnnotation[];
   pdf: PDFDocumentProxy | null;
-  incomingSelection: { id: string; parts: SelectionExcerpt[]; autoCreateClaim?: boolean } | null;
-  incomingAnnotationClaim?: { id: string; annotation: NativeAnnotation } | null;
-  incomingInboxCapture?: {
-    id: string;
-    source: ReadingSource;
-    title?: string;
-    body?: string;
-  } | null;
+  incomingAnnotationClaim?: { id: string; annotations: NativeAnnotation[] } | null;
   incomingWebSource?: {
     id: string;
     source: ReadingSource;
@@ -97,6 +104,8 @@ type Props = {
   materialCount?: number;
   annotationsPanel?: ReactNode;
   annotationCount?: number;
+  /** Exchanges with 「寻之」 kept on the document: they sit in the same tab as the annotations. */
+  conversationCount?: number;
   materials?: DocumentMaterialItem[];
   highlightItems?: StreamHighlightItem[];
   onJumpMaterial?: (item: DocumentMaterialItem) => void;
@@ -108,7 +117,6 @@ type Props = {
   } | null;
   objectStreamComponent?: ComponentType<ObjectStreamPanelProps>;
   infiniteCanvasComponent?: ComponentType<InfiniteObjectCanvasProps>;
-  children: ReactNode;
 };
 
 function download(text: string, filename: string, type: string) {
@@ -134,15 +142,14 @@ export function ReadingGuide({
   selectedAnnotation,
   annotations,
   pdf,
-  incomingSelection,
   incomingAnnotationClaim,
-  incomingInboxCapture,
   incomingWebSource,
   outline,
   materialsPanel,
   materialCount = 0,
   annotationsPanel,
   annotationCount = 0,
+  conversationCount = 0,
   materials,
   highlightItems,
   onJumpMaterial,
@@ -150,7 +157,6 @@ export function ReadingGuide({
   incomingCanvasMaterial,
   objectStreamComponent: ObjectStreamView,
   infiniteCanvasComponent: InfiniteCanvasView,
-  children,
 }: Props) {
   const hasObjectWorkspace = Boolean(ObjectStreamView && InfiniteCanvasView);
   const [synthesisMode, setSynthesisMode] = useState<'stream' | 'canvas' | 'classic'>(() =>
@@ -189,6 +195,12 @@ export function ReadingGuide({
     activeTab === 'outline' || activeTab === 'materials' || activeTab === 'annotations';
   const inSynthesis = !inReadingView;
   const hideManualSynthesisChrome = inReadingView;
+  const showNotes = inSynthesis && effectiveSynthesisMode === 'stream';
+  // Once opened the list stays mounted, so a half-written note survives a look at another view.
+  const notesOpened = useRef(false);
+  if (showNotes) notesOpened.current = true;
+  const notesTab = useRef<HTMLButtonElement>(null);
+  const notesScroll = useRef(0);
   const remoteFetcher =
     typeof window !== 'undefined' && typeof window.fetch === 'function'
       ? window.fetch.bind(window)
@@ -196,6 +208,8 @@ export function ReadingGuide({
   const remoteEnabled = remoteFetcher !== null;
   const storageKey = `${LEGACY_GUIDE_PREFIX}${paperId}:${sourceSha256}`;
   const draftKey = `${GUIDE_DRAFT_PREFIX}${paperId}:${sourceSha256}`;
+  /** The saved version the draft was made from: a later one holds things the draft never saw. */
+  const draftBaseKey = `${draftKey}:base`;
   const [loaded] = useState(() => {
     try {
       const draftRaw = remoteEnabled ? localStorage.getItem(draftKey) : null;
@@ -244,7 +258,6 @@ export function ReadingGuide({
   const queuedGuideRef = useRef<Guide | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const handledClaimReqRef = useRef('');
-  const handledInboxReqRef = useRef('');
   const handledWebReqRef = useRef('');
   const [capturedWebSource, setCapturedWebSource] = useState<ReadingSource | undefined>(undefined);
   const [capturedAnnotation, setCapturedAnnotation] = useState<NativeAnnotation | undefined>(
@@ -258,47 +271,18 @@ export function ReadingGuide({
   const [past, setPast] = useState<Guide[]>([]);
   const [future, setFuture] = useState<Guide[]>([]);
   useEffect(() => {
-    if (incomingSelection) {
-      setSourceMode('selection');
-      setSourceKind('text');
-      if (
-        incomingSelection.autoCreateClaim &&
-        handledClaimReqRef.current !== incomingSelection.id
-      ) {
-        handledClaimReqRef.current = incomingSelection.id;
-        const srcs = sourcesFromSelection(incomingSelection.parts);
-        if (srcs.length && !loaded.error) {
-          const current = guideRef.current;
-          const next = blankClaim(srcs[0].page);
-          next.statement = srcs.map((s) => s.quote || '').join('\n');
-          next.source = srcs[0];
-          update({
-            ...current,
-            claims: [...current.claims, next],
-            sources: { ...current.sources, [`claim:${next.id}:statement`]: srcs },
-          });
-          setSelectedId(next.id);
-          setSynthesisMode('classic');
-          if (tab !== 'framework') onTabChange('details');
-          setNotice('已由所选原文直接创建新论点。');
-        }
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- fires once per incoming request/load; update/tab/loaded are read at that moment, and update is recreated every render
-  }, [incomingSelection]);
-  useEffect(() => {
     if (incomingAnnotationClaim && handledClaimReqRef.current !== incomingAnnotationClaim.id) {
       handledClaimReqRef.current = incomingAnnotationClaim.id;
-      const src = sourceFromAnnotation(incomingAnnotationClaim.annotation);
+      const sources = incomingAnnotationClaim.annotations.map(sourceFromAnnotation);
       if (!loaded.error) {
         const current = guideRef.current;
-        const next = blankClaim(src.page);
-        next.statement = src.quote || '';
-        next.source = src;
+        const next = blankClaim(sources[0].page);
+        next.statement = sources.map((source) => source.quote || '').join('\n');
+        next.source = sources[0];
         update({
           ...current,
           claims: [...current.claims, next],
-          sources: { ...current.sources, [`claim:${next.id}:statement`]: [src] },
+          sources: { ...current.sources, [`claim:${next.id}:statement`]: sources },
         });
         setSelectedId(next.id);
         setSynthesisMode('classic');
@@ -309,29 +293,14 @@ export function ReadingGuide({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fires once per incoming request/load; update/tab/loaded are read at that moment, and update is recreated every render
   }, [incomingAnnotationClaim]);
   useEffect(() => {
-    if (incomingInboxCapture && handledInboxReqRef.current !== incomingInboxCapture.id) {
-      handledInboxReqRef.current = incomingInboxCapture.id;
-      if (!loaded.error) {
-        const item = createInboxItem({
-          kind: 'snippet',
-          title: incomingInboxCapture.title,
-          body: incomingInboxCapture.body ?? incomingInboxCapture.source.quote ?? '',
-          attribution: 'paper',
-          source: incomingInboxCapture.source,
-        });
-        update(addInboxItem(guideRef.current, item));
-        setNotice('已收入 L0 原子收件箱，可随时升格为论点或挂入细节。');
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- fires once per incoming request/load; update/tab/loaded are read at that moment, and update is recreated every render
-  }, [incomingInboxCapture]);
-  useEffect(() => {
     if (incomingWebSource && handledWebReqRef.current !== incomingWebSource.id) {
       handledWebReqRef.current = incomingWebSource.id;
       const src = structuredClone(incomingWebSource.source);
       setCapturedWebSource(src);
       setSourceMode('selection');
       setSourceKind(src.kind || 'text');
+      // It is asked for in the framework or the relation graph; the other views do not show it.
+      setSynthesisMode('classic');
       if (incomingWebSource.autoCreateClaim && !loaded.error) {
         const current = guideRef.current;
         const next = blankClaim(src.page);
@@ -343,7 +312,6 @@ export function ReadingGuide({
           sources: { ...current.sources, [`claim:${next.id}:statement`]: [src] },
         });
         setSelectedId(next.id);
-        setSynthesisMode('classic');
         if (tab !== 'framework') onTabChange('details');
         setNotice('已由网页选文直接创建新论点。');
       }
@@ -359,17 +327,15 @@ export function ReadingGuide({
   }, [selectedAnnotation?.id]);
   const pendingSources = useMemo(() => {
     const values =
-      sourceMode === 'selection' && incomingSelection
-        ? sourcesFromSelection(incomingSelection.parts)
-        : sourceMode === 'selection' && capturedWebSource
-          ? [capturedWebSource]
-          : capturedAnnotation
-            ? [sourceFromAnnotation(capturedAnnotation)]
-            : capturedWebSource
-              ? [capturedWebSource]
-              : [];
+      sourceMode === 'selection' && capturedWebSource
+        ? [capturedWebSource]
+        : capturedAnnotation
+          ? [sourceFromAnnotation(capturedAnnotation)]
+          : capturedWebSource
+            ? [capturedWebSource]
+            : [];
     return values.map((source) => ({ ...source, kind: sourceKind }));
-  }, [sourceMode, incomingSelection, capturedAnnotation, capturedWebSource, sourceKind]);
+  }, [sourceMode, capturedAnnotation, capturedWebSource, sourceKind]);
   const firstPendingQuote = pendingSources[0]?.quote || '';
   useEffect(() => {
     setSelectionSuggestion(null);
@@ -416,11 +382,12 @@ export function ReadingGuide({
           baseVersionRef.current = persisted.version;
           if (queuedGuideRef.current === null) {
             clearStorageKey(draftKey);
+            clearStorageKey(draftBaseKey);
             clearStorageKey(storageKey);
             setSaveError('');
             setUnsaved(false);
             setSaved(true);
-          }
+          } else rememberDraftBase();
         } catch (error) {
           setSaveError(
             error instanceof Error
@@ -438,6 +405,14 @@ export function ReadingGuide({
     }
   }
 
+  function rememberDraftBase() {
+    try {
+      localStorage.setItem(draftBaseKey, String(baseVersionRef.current));
+    } catch {
+      // Without it the draft only gets back notes it may have deleted.
+    }
+  }
+
   function queueRemoteSave(target: Guide) {
     const normalized: Guide = target.example ? { ...target, example: false } : target;
     try {
@@ -445,6 +420,7 @@ export function ReadingGuide({
     } catch {
       // Remote SQLite save remains primary even if browser localStorage is full.
     }
+    rememberDraftBase();
     queuedGuideRef.current = normalized;
     if (remoteHydratedRef.current) {
       void flushRemoteQueue();
@@ -490,15 +466,21 @@ export function ReadingGuide({
           baseVersionRef.current = remote.version;
           remoteHydratedRef.current = true;
           setRemoteHydrated(true);
-          if (queuedGuideRef.current !== null) {
-            void flushRemoteQueue();
-            return;
-          }
-          if (loaded.fromDraft && JSON.stringify(loaded.guide) !== JSON.stringify(remoteGuide)) {
-            queueRemoteSave(loaded.guide);
+          const draft =
+            queuedGuideRef.current ??
+            (loaded.fromDraft && JSON.stringify(loaded.guide) !== JSON.stringify(remoteGuide)
+              ? loaded.guide
+              : null);
+          if (draft) {
+            const upToDate = localStorage.getItem(draftBaseKey) === String(remote.version);
+            const merged = upToDate ? draft : keepGainedNotes(draft, remoteGuide);
+            guideRef.current = merged;
+            setGuide(merged);
+            queueRemoteSave(merged);
             return;
           }
           clearStorageKey(draftKey);
+          clearStorageKey(draftBaseKey);
           guideRef.current = remoteGuide;
           setGuide(remoteGuide);
           setSelectedId((prev) =>
@@ -604,7 +586,7 @@ export function ReadingGuide({
         setSynthesisMode('canvas');
         setCanvasFocusReq({ nodeId: newNode.id, nonce: incomingCanvasMaterial.id });
       }
-      setNotice(`已将新框选的「${item.label}」同步加入对象流与白板。`);
+      setNotice(`已将新框选的「${item.label}」同步加入笔记与白板。`);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fires once per incoming request/load; update/tab/loaded are read at that moment, and update is recreated every render
   }, [incomingCanvasMaterial]);
@@ -679,8 +661,8 @@ export function ReadingGuide({
   }, [paperId, sourceSha256, pageCount, unsaved]);
 
   useLayoutEffect(() => {
-    if (scroll.current) scroll.current.scrollTop = 0;
-  }, [activeTab]);
+    if (scroll.current) scroll.current.scrollTop = showNotes ? notesScroll.current : 0;
+  }, [activeTab, showNotes]);
 
   useEffect(() => {
     const dismiss = (event: PointerEvent) => {
@@ -741,33 +723,9 @@ export function ReadingGuide({
       }
       const frozen = pinSourceAtField(guideRef.current, fieldKey, index, fallback, pinned);
       update(frozen);
-      setNotice('已锁定为不可变证据锚点；后续删改页面高亮不会影响此证据。');
+      setNotice('出处已锁定，之后删改页面高亮也不影响它。');
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : '证据锁定失败，请重试。');
-    } finally {
-      setPinning(false);
-    }
-  }
-
-  async function confirmPinInboxSource(itemId: string, target: ReadingSource) {
-    if (loaded.error || pinning || (!target.position && !target.webAnchor)) return;
-    setPinning(true);
-    setSaveError('');
-    try {
-      let pinned: { anchor_id: string; pinned_at: number };
-      if (remoteFetcher) {
-        const res = await pinRemoteReadingAnchor(paperId, target, undefined, remoteFetcher);
-        pinned = { anchor_id: res.anchor_id, pinned_at: res.pinned_at };
-      } else {
-        const fallbackHex = Array.from({ length: 64 }, (_, idx) =>
-          ((target.page + idx) % 16).toString(16),
-        ).join('');
-        pinned = { anchor_id: `anchor:${fallbackHex}`, pinned_at: Date.now() / 1000 };
-      }
-      update(pinInboxItemSource(guideRef.current, itemId, pinned));
-      setNotice('已锁定此条收件箱证据为不可变锚点。');
-    } catch (error) {
-      setSaveError(error instanceof Error ? error.message : '证据锁定失败，请重试。');
+      setSaveError(error instanceof Error ? error.message : '锁定出处失败，请重试。');
     } finally {
       setPinning(false);
     }
@@ -986,12 +944,12 @@ export function ReadingGuide({
         ) {
           setSelectedId(nextGuide.claims[0].id);
         }
-        onTabChange('relations');
+        // The answer arrives whenever the model is done: the notice says so, the tab stays put.
         const stats = result.stats;
         const prefix = mode === 'highlights_only' ? '基于高亮' : 'AI ';
         setNotice(
           stats
-            ? `${prefix}已梳理 ${stats.claims_added ?? 0} 个论点、${stats.relations_added ?? 0} 条证据关系与 ${stats.inbox_added ?? 0} 条收件箱（草稿态，点击证据可跳回原文核对）。`
+            ? `${prefix}已梳理 ${stats.claims_added ?? 0} 个论点、${stats.relations_added ?? 0} 条证据关系与 ${stats.inbox_added ?? 0} 条笔记（草稿态，点击证据可跳回原文核对）。`
             : `${prefix}已完成知识图谱梳理（草稿态，点击证据可跳回原文核对）。`,
         );
       }
@@ -1073,7 +1031,7 @@ export function ReadingGuide({
       source: pendingSources[0],
     });
     update(addInboxItem(guideRef.current, item));
-    setNotice(`已按 AI 建议收入收件箱「${item.title}」。`);
+    setNotice(`已按 AI 建议记为笔记「${item.title}」。`);
   }
 
   function renderSelectionAssistBar() {
@@ -1083,7 +1041,7 @@ export function ReadingGuide({
     const targetLabels: Record<SelectionSuggestionResponse['recommended_target'], string> = {
       claim: '新论点',
       evidence: '论点证据',
-      inbox: '原子收件箱',
+      inbox: '笔记',
     };
     return (
       <div className="reading-selection-assist">
@@ -1112,7 +1070,7 @@ export function ReadingGuide({
                 disabled={!!loaded.error}
                 onClick={applySuggestedAsInbox}
               >
-                + 收入收件箱
+                + 记为笔记
               </button>
             </>
           )}
@@ -1127,10 +1085,8 @@ export function ReadingGuide({
     );
   }
 
-  const synthesisBadgeCount =
-    (guide.example ? 0 : guide.claims.length) +
-    (guide.inbox?.length || 0) +
-    (guide.objectCanvas?.nodes.length || 0);
+  const contents = guideContents(guide);
+  const contentsElsewhere = contents.board > 0 || contents.framework;
 
   function selectTab(nextTab: ReadingTab) {
     track(`guide.tab.${nextTab}`);
@@ -1139,6 +1095,8 @@ export function ReadingGuide({
 
   function switchSynthesisMode(nextMode: 'stream' | 'canvas' | 'classic') {
     track(`guide.mode.${nextMode}`);
+    // The control that was used goes away with its view.
+    notesTab.current?.focus({ preventScroll: true });
     if (
       typeof document !== 'undefined' &&
       'startViewTransition' in document &&
@@ -1220,7 +1178,12 @@ export function ReadingGuide({
       <div className="reading-navigation">
         {hasReadingSurface ? (
           <>
-            <div className="reading-tabs" role="tablist" aria-label="阅读与标注">
+            <div
+              className="reading-tabs"
+              role="tablist"
+              aria-label="阅读与标注"
+              onKeyDown={moveTabFocus}
+            >
               {hasOutline && (
                 <button
                   role="tab"
@@ -1258,35 +1221,41 @@ export function ReadingGuide({
                   onClick={() => selectTab('annotations')}
                 >
                   所有标注
-                  {annotationCount > 0 && (
-                    <span className="reading-primary-pill">{annotationCount}</span>
+                  {annotationCount + conversationCount > 0 && (
+                    <span className="reading-primary-pill">
+                      {annotationCount + conversationCount}
+                    </span>
                   )}
                 </button>
               )}
+              <button
+                ref={notesTab}
+                role="tab"
+                id="reading-tab-notes"
+                aria-controls="reading-panel-notes"
+                aria-selected={inSynthesis}
+                tabIndex={inSynthesis ? 0 : -1}
+                onClick={() => {
+                  // From another tab it returns to the view that was left; from a view, to the notes.
+                  if (!inSynthesis) selectTab(lastSynthesisTabRef.current);
+                  else if (effectiveSynthesisMode !== 'stream') switchSynthesisMode('stream');
+                }}
+              >
+                笔记
+                {contents.notes > 0 ? (
+                  <span className="reading-primary-pill">{contents.notes}</span>
+                ) : (
+                  contentsElsewhere && (
+                    <span
+                      className="reading-content-dot"
+                      role="img"
+                      aria-label="白板或论点框架里有内容"
+                      title="白板或论点框架里有内容"
+                    />
+                  )
+                )}
+              </button>
             </div>
-            <button
-              type="button"
-              className="reading-synthesis-toggle"
-              aria-expanded={inSynthesis}
-              title={
-                inSynthesis
-                  ? '收起深度梳理，回到纯阅读与标注视图'
-                  : '展开框架、论证关系图与细节等梳理工具'
-              }
-              onClick={() => {
-                if (inSynthesis) {
-                  selectTab(hasAnnotationsPanel ? 'annotations' : 'outline');
-                } else {
-                  selectTab(lastSynthesisTabRef.current);
-                }
-              }}
-            >
-              梳理
-              {synthesisBadgeCount > 0 && (
-                <span className="reading-primary-pill">{synthesisBadgeCount}</span>
-              )}
-              <span aria-hidden="true">{inSynthesis ? '▴' : '▾'}</span>
-            </button>
           </>
         ) : (
           <div className="reading-tabs" role="tablist" aria-label="阅读层次">
@@ -1335,36 +1304,33 @@ export function ReadingGuide({
           <ReaderIcon name="close" />
         </button>
       </div>
-      {hasReadingSurface && inSynthesis && (
+      {hasReadingSurface && inSynthesis && !showNotes && (
         <div className="reading-synthesis-bar">
           {hasObjectWorkspace && (
-            <div className="reading-synthesis-mode-switch" role="group" aria-label="梳理工作区视图">
+            <div className="reading-view-head">
               <button
                 type="button"
-                aria-pressed={effectiveSynthesisMode === 'stream'}
+                className="reading-back-notes"
                 onClick={() => switchSynthesisMode('stream')}
               >
-                对象流
+                <span aria-hidden="true">←</span>
+                返回笔记
               </button>
-              <button
-                type="button"
-                aria-pressed={effectiveSynthesisMode === 'canvas'}
-                onClick={() => switchSynthesisMode('canvas')}
-              >
-                无限白板
-              </button>
-              <button
-                type="button"
-                aria-pressed={effectiveSynthesisMode === 'classic'}
-                title="经典三层框架（框架 / 关系 / 细节）"
-                onClick={() => switchSynthesisMode('classic')}
-              >
-                经典框架
-              </button>
+              <strong>{effectiveSynthesisMode === 'canvas' ? '白板' : '论点框架'}</strong>
+              <ArrangeMenu
+                current={effectiveSynthesisMode === 'canvas' ? 'canvas' : 'classic'}
+                contents={contents}
+                onSelect={switchSynthesisMode}
+              />
             </div>
           )}
           {effectiveSynthesisMode === 'classic' && (
-            <div className="reading-synthesis-tabs" role="tablist" aria-label="梳理形式">
+            <div
+              className="reading-synthesis-tabs"
+              role="tablist"
+              aria-label="论点框架的视图"
+              onKeyDown={moveTabFocus}
+            >
               {availableTabs.map((item, index) => (
                 <button
                   key={item.id}
@@ -1447,6 +1413,9 @@ export function ReadingGuide({
       <div
         className={`reading-guide-scroll ${inReadingView ? 'is-reading-list' : effectiveSynthesisMode === 'canvas' ? 'is-canvas-mode' : effectiveSynthesisMode === 'stream' ? 'is-stream-mode' : activeTab === 'framework' ? 'is-framework' : activeTab === 'relations' ? 'is-relations' : ''}`}
         ref={scroll}
+        onScroll={() => {
+          if (showNotes && scroll.current) notesScroll.current = scroll.current.scrollTop;
+        }}
       >
         {hasOutline && (
           <div
@@ -1478,27 +1447,56 @@ export function ReadingGuide({
             {annotationsPanel}
           </div>
         )}
-        {!inReadingView && effectiveSynthesisMode === 'stream' && ObjectStreamView && (
-          <ObjectStreamView
-            canvas={guide.objectCanvas}
-            materials={materials}
-            annotations={annotations}
-            highlightItems={highlightItems}
-            pendingSource={pendingSources[0]}
-            currentPage={page}
-            disabled={!!loaded.error}
-            onCanvasChange={(nextCanvas) =>
-              update({ ...guideRef.current, objectCanvas: nextCanvas })
-            }
-            onOpenSource={onOpenSource}
-            onJumpMaterial={onJumpMaterial}
-            onStartCaptureMaterial={onStartCaptureMaterial}
-            onOpenInfiniteCanvas={(focusNodeId) => {
-              setSynthesisMode('canvas');
-              setCanvasFullscreenOpen(true);
-              setCanvasFocusReq({ nodeId: focusNodeId, nonce: crypto.randomUUID() });
-            }}
-          />
+        {notesOpened.current && ObjectStreamView && (
+          <div
+            role="tabpanel"
+            id="reading-panel-notes"
+            aria-labelledby="reading-tab-notes"
+            hidden={!showNotes}
+          >
+            <ObjectStreamView
+              canvas={guide.objectCanvas}
+              materials={materials}
+              annotations={annotations}
+              highlightItems={highlightItems}
+              notes={guide.inbox}
+              activeClaim={claim}
+              onNotesChange={(notes, nextCanvas) =>
+                update({
+                  ...guideRef.current,
+                  inbox: notes,
+                  ...(nextCanvas ? { objectCanvas: nextCanvas } : {}),
+                })
+              }
+              onPromoteNote={(id) => {
+                const promoted = promoteInboxItemToClaim(guideRef.current, id, page);
+                update(promoted.guide);
+                setSelectedId(promoted.claimId);
+                setSynthesisMode('classic');
+                onTabChange('details');
+                setNotice('已把这条笔记升格为论点。');
+              }}
+              onAttachNote={(id, claimId) => {
+                update(attachInboxItemToClaim(guideRef.current, id, claimId).guide);
+                setNotice('已挂入论点的论证补充。');
+              }}
+              pendingSource={pendingSources[0]}
+              currentPage={page}
+              disabled={!!loaded.error}
+              onCanvasChange={(nextCanvas) =>
+                update(withObjectCanvas(guideRef.current, nextCanvas))
+              }
+              onOpenSource={onOpenSource}
+              onJumpMaterial={onJumpMaterial}
+              onStartCaptureMaterial={onStartCaptureMaterial}
+              onOpenInfiniteCanvas={(focusNodeId) => {
+                setSynthesisMode('canvas');
+                setCanvasFullscreenOpen(true);
+                setCanvasFocusReq({ nodeId: focusNodeId, nonce: crypto.randomUUID() });
+              }}
+              arrangeMenu={<ArrangeMenu contents={contents} onSelect={switchSynthesisMode} />}
+            />
+          </div>
         )}
 
         {!inReadingView && effectiveSynthesisMode === 'canvas' && InfiniteCanvasView && (
@@ -1514,6 +1512,10 @@ export function ReadingGuide({
             focusNodeRequest={canvasFocusReq}
             fullscreenOpen={canvasFullscreenOpen}
             onFullscreenChange={setCanvasFullscreenOpen}
+            onBackToNotes={() => {
+              setCanvasFullscreenOpen(false);
+              switchSynthesisMode('stream');
+            }}
             onInteractionActiveChange={(active) => {
               midStrokeDragRef.current = active;
               if (!active && pendingExternalReloadRef.current && typeof window !== 'undefined') {
@@ -1523,9 +1525,7 @@ export function ReadingGuide({
                 );
               }
             }}
-            onCanvasChange={(nextCanvas) =>
-              update({ ...guideRef.current, objectCanvas: nextCanvas })
-            }
+            onCanvasChange={(nextCanvas) => update(withObjectCanvas(guideRef.current, nextCanvas))}
             onOpenSource={onOpenSource}
             onJumpMaterial={onJumpMaterial}
             onStartCaptureMaterial={onStartCaptureMaterial}
@@ -1585,22 +1585,22 @@ export function ReadingGuide({
             {pendingSources.length
               ? tab === 'relations'
                 ? '原文来源与类型'
-                : `待关联原文 · ${pendingSources.length} 段 · p. ${pendingSources[0].page}`
+                : `待归入的原文 · ${pendingSources.length} 段 · p. ${pendingSources[0].page}`
               : '关联原文'}
           </summary>
-          <p>选中文字后点击「关联到阅读」，或点击已有高亮 / 框选；再在下方选择要关联的字段。</p>
-          {!!(incomingSelection || capturedAnnotation) && (
+          <p>先点中原文上的一条高亮或框选；再在下方要关联的字段点「＋ 关联当前原文」。</p>
+          {!!(capturedWebSource || capturedAnnotation) && (
             <div className="reading-source-options">
               <label>
                 原文来源
                 <select
-                  aria-label="待关联原文来源"
+                  aria-label="待归入原文的来源"
                   value={sourceMode}
                   onChange={(event) =>
                     setSourceMode(event.target.value as 'selection' | 'annotation')
                   }
                 >
-                  {incomingSelection && <option value="selection">刚才的选文</option>}
+                  {capturedWebSource && <option value="selection">刚送来的原文</option>}
                   {capturedAnnotation && <option value="annotation">最近选中的标注</option>}
                 </select>
               </label>
@@ -1643,36 +1643,6 @@ export function ReadingGuide({
           aria-labelledby="reading-tab-framework"
           hidden={effectiveSynthesisMode !== 'classic' || activeTab !== 'framework'}
         >
-          <AtomicInboxPanel
-            items={guide.inbox || []}
-            activeClaim={claim}
-            pendingSource={pendingSources[0]}
-            pdf={pdf}
-            disabled={!!loaded.error}
-            pinBusy={pinning}
-            annotationIdSet={annotations ? annotationIdSet : undefined}
-            onAdd={(item) => {
-              update(addInboxItem(guideRef.current, item));
-              setNotice('已收入 L0 原子收件箱。');
-            }}
-            onRemove={(id) => {
-              update(removeInboxItem(guideRef.current, id));
-            }}
-            onPromoteToClaim={(id) => {
-              const promoted = promoteInboxItemToClaim(guideRef.current, id, page);
-              update(promoted.guide);
-              setSelectedId(promoted.claimId);
-              onTabChange('details');
-              setNotice('已将原子条目升格为新论点。');
-            }}
-            onAttachToClaim={(id, claimId) => {
-              const attached = attachInboxItemToClaim(guideRef.current, id, claimId);
-              update(attached.guide);
-              setNotice('已将该原子条目挂入当前论点的论证补充。');
-            }}
-            onPinSource={(itemId, src) => void confirmPinInboxSource(itemId, src)}
-            onOpenSource={onOpenSource}
-          />
           <FrameworkReview
             guide={guide}
             claim={claim}
@@ -1875,7 +1845,6 @@ export function ReadingGuide({
               </button>
             </div>
           )}
-          <div className="reading-original-notes">{children}</div>
         </div>
         {notice && (
           <p role="status" className="reading-notice" hidden={hideManualSynthesisChrome}>

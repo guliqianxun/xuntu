@@ -7,7 +7,7 @@ import sqlite3
 import time
 from collections.abc import Callable
 
-LATEST_SCHEMA_VERSION: int = 2
+LATEST_SCHEMA_VERSION: int = 3
 MigrationFn = Callable[[sqlite3.Connection], None]
 
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -101,9 +101,27 @@ def _migrate_v2(db: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_v3(db: sqlite3.Connection) -> None:
+    """Keep where the reader left off in each PDF with the library, not only in one browser."""
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS reading_positions (
+            paper_id TEXT NOT NULL,
+            source_sha256 TEXT NOT NULL,
+            page_index INTEGER NOT NULL,
+            fraction REAL NOT NULL,
+            zoom REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            PRIMARY KEY (paper_id, source_sha256)
+        )
+        """
+    )
+
+
 MIGRATIONS: tuple[tuple[int, str, MigrationFn], ...] = (
     (1, "v1_baseline_ledger", _migrate_v1),
     (2, "v2_indexes_and_compatibility", _migrate_v2),
+    (3, "v3_reading_positions", _migrate_v3),
 )
 
 

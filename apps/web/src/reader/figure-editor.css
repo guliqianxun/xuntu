@@ -42,7 +42,7 @@
 }
 
 .fig-editor-title strong {
-  font-size: 14px;
+  font-size: var(--text-body);
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -50,7 +50,7 @@
 }
 
 .fig-editor-title small {
-  font-size: 11.5px;
+  font-size: var(--text-aux);
   color: var(--ink-muted);
 }
 
@@ -106,7 +106,7 @@
   border-radius: 6px;
   background: var(--surface-subtle);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--text-ui);
   cursor: pointer;
 }
 
@@ -164,13 +164,13 @@
   padding: 3px 6px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-xs);
-  font-size: 12px;
+  font-size: var(--text-ui);
   color: var(--ink);
   background: var(--surface);
 }
 
 .fig-zoom-label {
-  font-size: 11.5px;
+  font-size: var(--text-aux);
   color: var(--ink-secondary);
   min-width: 38px;
   text-align: center;
@@ -182,7 +182,7 @@
   background: var(--status-ok-bg);
   border-bottom: 1px solid var(--status-ok-border);
   color: var(--status-ok-ink);
-  font-size: 12px;
+  font-size: var(--text-ui);
   flex: none;
 }
 
@@ -269,7 +269,7 @@
   border-radius: var(--radius-xs);
   background: var(--surface);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--text-ui);
 }
 
 .fig-crop-overlay {

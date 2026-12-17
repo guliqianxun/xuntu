@@ -13,6 +13,7 @@ import { OPEN_SETTINGS_EVENT } from '../app/ServerSettings';
 import { OPEN_LIBRARY_ACTION_EVENT, OPEN_ONBOARDING_EVENT } from '../app/onboarding';
 import { api } from '../app/api';
 import { copyAsyncTextToClipboard } from '../app/clipboard';
+import { copyPaperBibtex } from './copy-bibtex';
 import { track } from '../app/usage';
 import {
   APP_PREFERENCES_EVENT,
@@ -45,8 +46,16 @@ import { BatchImportDialog } from './BatchImportDialog';
 import { UploadPaper } from './UploadPaper';
 import { PaperComparisonDialog } from './PaperComparisonDialog';
 import { RssFeedView } from './RssFeedView';
+import { CollectionRecommendActions } from './CollectionRecommendActions';
+import { keepInboxPlace } from './inbox-place';
+import { recommendFeedOf } from './recommend';
 import { RssManageDialog } from './RssManageDialog';
-import { RSS_CHANGED_EVENT, emitRssChanged, type RssFeedsResponse } from './rss-types';
+import {
+  RSS_CHANGED_EVENT,
+  emitRssChanged,
+  type RssFeed,
+  type RssFeedsResponse,
+} from './rss-types';
 import { useFormatPlugins } from './useFormatPlugins';
 import { WebImportDialog, type WebImportJob } from './WebImportDialog';
 import { ZoteroImport } from './ZoteroImport';
@@ -579,6 +588,21 @@ export function PaperLibrary({
       });
   }, []);
 
+  /** To the inbox, opened at a collection's recommendations or their map. */
+  function openRecommendations(feed: RssFeed, map: boolean) {
+    track(map ? 'library.open_map' : 'library.open_recommendations');
+    keepInboxPlace({
+      feedId: feed.id,
+      isRecommended: true,
+      category: '',
+      view: feed.unread_count > 0 ? 'unread' : 'all',
+      query: '',
+      map,
+      inSight: [],
+    });
+    setSelected('rss');
+  }
+
   useEffect(() => {
     refreshRssFeeds();
     window.addEventListener(RSS_CHANGED_EVENT, refreshRssFeeds);
@@ -785,17 +809,7 @@ export function PaperLibrary({
     async (paperId: string) => {
       setError('');
       try {
-        const { copied, text } = await copyAsyncTextToClipboard(async () => {
-          const resp = await fetch(`/api/papers/${encodeURIComponent(paperId)}/bibtex`);
-          if (!resp.ok) throw new Error(`导出 BibTeX 失败 (${resp.status})`);
-          return resp.text();
-        });
-        if (!text.trim()) {
-          throw new Error('该文献未生成有效的 BibTeX 内容。');
-        }
-        if (!copied) {
-          throw new Error('浏览器阻止了剪贴板写入（非 HTTPS 页面常见），请改用批量「下载 .bib」。');
-        }
+        await copyPaperBibtex(paperId);
         setCopiedBibId(paperId);
         flashNotice('已复制 BibTeX 引用条目。');
         if (copiedBibTimerRef.current !== null) {
@@ -1279,6 +1293,7 @@ export function PaperLibrary({
               </div>
               <div className="library-actions">
                 <UploadPaper
+                  onMetadata={onPapersChanged}
                   onImported={(paper) => {
                     if (activeSelection.startsWith('local:')) {
                       void filePapersIntoCollection(activeSelection, [paper.id], {
@@ -1700,22 +1715,35 @@ export function PaperLibrary({
                     )}
                   </div>
                 )}
-                {current?.source === 'local' && (
+                {current && (
                   <div className="collection-actions">
-                    <button
-                      className="button small"
-                      onClick={() =>
-                        setEditor({ collection: current, parentId: current.parent_id })
-                      }
-                    >
-                      编辑分类
-                    </button>
-                    <button
-                      className="button small"
-                      onClick={() => setEditor({ parentId: current.id })}
-                    >
-                      新建子分类
-                    </button>
+                    {/* Not before the sources are known: asking anew would drop its keywords. */}
+                    {rssSummary.scheduler && (
+                      <CollectionRecommendActions
+                        key={current.id}
+                        collectionId={current.id}
+                        feed={recommendFeedOf(rssFeeds, current.id)}
+                        onOpen={openRecommendations}
+                      />
+                    )}
+                    {current.source === 'local' && (
+                      <>
+                        <button
+                          className="button small"
+                          onClick={() =>
+                            setEditor({ collection: current, parentId: current.parent_id })
+                          }
+                        >
+                          编辑分类
+                        </button>
+                        <button
+                          className="button small"
+                          onClick={() => setEditor({ parentId: current.id })}
+                        >
+                          新建子分类
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
                 {lastReadTopPaper && !rescueDismissed && !isLastReadVisible && (
@@ -2424,6 +2452,7 @@ export function PaperLibrary({
           organization={organization}
           defaultCollectionId={selected.startsWith('local:') ? selected : null}
           onClose={() => setShowBatchImport(false)}
+          onMetadata={onPapersChanged}
           onJobsQueued={(jobs) => {
             for (const job of jobs) onWebJobQueued?.(job);
           }}

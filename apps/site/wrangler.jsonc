@@ -1,0 +1,8 @@
+{
+  "name": "xuntu-site",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public", "not_found_handling": "404-page" },
+  // A route, not a custom domain: it sits in front of the DNS record the ISBE tunnel owns.
+  "routes": [{ "pattern": "moxunzhi.com/*", "zone_name": "moxunzhi.com" }],
+  "workers_dev": false
+}

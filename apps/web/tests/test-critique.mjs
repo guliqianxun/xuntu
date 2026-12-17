@@ -64,7 +64,7 @@ assert.deepEqual(events.at(-1), { list: true });
 let gradeReloads = 0;
 window.addEventListener('xuntu:verdict-grades-changed', () => gradeReloads++);
 events.length = 0;
-const grade = { key: '', seal: '精', label: '精读', negative: false };
+const grade = { key: '', seal: '精', label: '精读', negative: false, reference_only: true };
 await saveVerdictGrades([grade]);
 assert.deepEqual(requests.at(-1), {
   url: '/api/verdict-grades',

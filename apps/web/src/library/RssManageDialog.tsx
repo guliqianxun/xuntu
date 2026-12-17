@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { api } from '../app/api';
 import { Badge } from '../ui';
 import { LibraryDialog } from './LibraryDialog';
+import { RecommendSourceForm } from './RecommendSourceForm';
+import { parseRecommendUrl } from './recommend';
 import {
   ARXIV_PRESETS,
   FEED_INTERVAL_OPTIONS,
@@ -206,7 +208,7 @@ export function RssManageDialog({
 
   return (
     <LibraryDialog
-      title="管理订阅源与热榜（HF / GitHub / RSS / OPML）"
+      title="管理推荐、订阅源与热榜"
       size="xl"
       busy={busy}
       onClose={onClose}
@@ -235,6 +237,12 @@ export function RssManageDialog({
           {notice}
         </p>
       )}
+
+      <RecommendSourceForm
+        feeds={feeds}
+        busy={busy}
+        onSubmit={(url, minutes) => void subscribe(url, '', '', minutes)}
+      />
 
       <form
         className="rss-add-form"
@@ -464,7 +472,11 @@ export function RssManageDialog({
                       {feed.title}
                       {feed.category && <Badge tone="accent">{feed.category}</Badge>}
                     </strong>
-                    <small>{feed.feed_url}</small>
+                    <small>
+                      {feed.source_kind === 'openalex'
+                        ? `OpenAlex · 关键词：${parseRecommendUrl(feed.feed_url).keywords || '无'}`
+                        : feed.feed_url}
+                    </small>
                     <small className="rss-manage-timestamps">
                       <span>
                         未读 {feed.unread_count} / {feed.total_count}

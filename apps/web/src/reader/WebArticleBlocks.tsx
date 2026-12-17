@@ -40,7 +40,6 @@ export function WebInlineNotes({
   onCommit,
   onStartEdit,
   onUpdateColor,
-  onCaptureInbox,
   onSendToFramework,
   onDelete,
 }: {
@@ -61,7 +60,6 @@ export function WebInlineNotes({
   onCommit: (hlId: string, comment: string) => Promise<void>;
   onStartEdit: (hl: WebHighlight) => void;
   onUpdateColor: (id: string, color: string) => void;
-  onCaptureInbox: (hl: WebHighlight) => void;
   onSendToFramework: (hl: WebHighlight) => void;
   onDelete: (id: string) => void;
 }) {
@@ -216,16 +214,9 @@ export function WebInlineNotes({
                         <button
                           type="button"
                           className="text-button"
-                          onClick={() => onCaptureInbox(hl)}
-                        >
-                          收入 L0
-                        </button>
-                        <button
-                          type="button"
-                          className="text-button"
                           onClick={() => onSendToFramework(hl)}
                         >
-                          关联框架
+                          关联到框架
                         </button>
                         <button
                           type="button"
@@ -310,7 +301,7 @@ export function WebBlockView({
           backgroundColor: `${hl.color}5c`,
           borderBottomColor: hl.color,
         }}
-        title={hl.comment || '点击查看/编辑批注，或右键更改颜色/送入梳理'}
+        title={hl.comment || '点击查看/编辑批注，或右键改颜色、关联到框架'}
         onClick={(event) => {
           if (!window.getSelection()?.isCollapsed) return;
           event.stopPropagation();

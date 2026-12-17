@@ -497,11 +497,11 @@ def validate_reading_guide(guide: Any, *, source_sha256: str, page_count: int) -
     inbox = guide.get("inbox")
     if inbox is not None:
         if not isinstance(inbox, list) or len(inbox) > 1000:
-            raise HTTPException(422, "L0 原子收件箱列表无效")
+            raise HTTPException(422, "笔记列表无效")
         inbox_ids: set[str] = set()
         for item in inbox:
             if not isinstance(item, dict):
-                raise HTTPException(422, "原子收件箱项结构无效")
+                raise HTTPException(422, "笔记结构无效")
             iid = item.get("id")
             created_at = item.get("createdAt")
             src = item.get("source")
@@ -522,7 +522,7 @@ def validate_reading_guide(guide: Any, *, source_sha256: str, page_count: int) -
                     and not _valid_source(src, source_sha256=source_sha256, page_count=page_count)
                 )
             ):
-                raise HTTPException(422, "原子收件箱项字段或出处无效")
+                raise HTTPException(422, "笔记字段或出处无效")
             inbox_ids.add(iid)
 
     sources_map = guide.get("sources")
@@ -1183,7 +1183,10 @@ class WorkbenchStore:
         *,
         base_version: int,
         guide: dict[str, Any],
+        edited_at: float | None = None,
     ) -> dict[str, Any]:
+        """`edited_at`: when the reader last changed it, if that is not now. Merging two copies of a
+        library keeps the later one, so upkeep must not make an old guide look newly edited."""
         ident = paper["id"]
         digest = paper["sha256"]
         pages = paper.get("pdf_info", {}).get("pages", [])
@@ -1191,7 +1194,7 @@ class WorkbenchStore:
         if page_count < 1:
             raise HTTPException(409, "论文缺少有效页数信息，无法校验阅读框架")
         validated = validate_reading_guide(guide, source_sha256=digest, page_count=page_count)
-        now = time.time()
+        now = time.time() if edited_at is None else edited_at
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             self.initialize(db)

@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import { BrandLoadingBlock } from '../app/BrandMarks';
 import { api } from '../app/api';
 import { track } from '../app/usage';
@@ -11,6 +21,17 @@ import {
   RichMarkdownView,
   SegmentedTabs,
 } from '../ui';
+import {
+  DEFAULT_SORTS,
+  keepInboxPlace,
+  keepMapPlace,
+  recallInboxPlace,
+  sortContextOf,
+  type InboxSortMode,
+  type InboxViewMode,
+} from './inbox-place';
+import { PaperLabelMenu, usePaperLabels } from './PaperLabelMenu';
+import { syncInboxPopoverPosition } from './popover-position';
 import {
   SCHEDULER_INTERVAL_OPTIONS,
   computeFollowUpPreset,
@@ -35,21 +56,19 @@ import {
   type RssEntriesResponse,
   type RssEntry,
   type RssEntryDetail,
+  type RssFeed,
   type RssFeedsResponse,
+  type RssMap,
 } from './rss-types';
 import type { WebImportJob } from './WebImportDialog';
-
-type InboxViewMode = 'unread' | 'follow_up' | 'follow_up_due' | 'starred' | 'saved' | 'all';
-
-type InboxSortMode =
-  'source_desc' | 'ingested_desc' | 'follow_up_asc' | 'curated_desc' | 'hot_desc';
 
 type InboxLayoutMode = 'grouped' | 'flat';
 
 type SaveEntryMode = 'auto' | 'arxiv_html' | 'pdf' | 'web' | 'github_repo' | 'page_pdf';
 
-const RSS_LAYOUT_STORAGE_KEY = 'xuntu:rss-layout-mode';
+const RecommendMap = lazy(() => import('./RecommendMap'));
 
+const RSS_LAYOUT_STORAGE_KEY = 'xuntu:rss-layout-mode';
 function CheckReadIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -73,26 +92,6 @@ function safePublicHref(url: string | null | undefined): string | null {
 /** Mirrors the backend repo-root rule: only `github.com/<owner>/<repo>` has a README to save. */
 function isGithubRepoLink(url: string | null | undefined): boolean {
   return /^https:\/\/(www\.)?github\.com\/[^/?#]+\/[^/?#]+\/?$/.test(url ?? '');
-}
-
-function syncInboxPopoverPosition(
-  popoverEl: HTMLElement | null,
-  triggerEl: HTMLElement | null,
-  estWidth = 236,
-  estHeight = 310,
-): void {
-  if (!popoverEl || !triggerEl) return;
-  const rect = triggerEl.getBoundingClientRect();
-  const clampedWidth = Math.min(estWidth, Math.max(160, window.innerWidth - 16));
-  const maxLeft = Math.max(8, window.innerWidth - clampedWidth - 8);
-  const left = Math.max(8, Math.min(rect.right - clampedWidth, maxLeft));
-  const preferBottom = rect.bottom + 6;
-  const top =
-    preferBottom + estHeight <= window.innerHeight - 8
-      ? preferBottom
-      : Math.max(8, rect.top - estHeight - 6);
-  popoverEl.style.setProperty('--popover-left', `${Math.round(left)}px`);
-  popoverEl.style.setProperty('--popover-top', `${Math.round(top)}px`);
 }
 
 function TimerClockIcon() {
@@ -142,8 +141,9 @@ export function RssFeedView({
   const feeds = rssSummary.feeds;
   const scheduler = rssSummary.scheduler;
 
-  const [viewMode, setViewMode] = useState<InboxViewMode>('unread');
-  const [sortMode, setSortMode] = useState<InboxSortMode>('source_desc');
+  const [place] = useState(recallInboxPlace);
+  const [viewMode, setViewMode] = useState(place.view);
+  const [sorts, setSorts] = useState(place.sorts);
   const [layoutMode, setLayoutMode] = useState<InboxLayoutMode>(() => {
     try {
       return typeof window !== 'undefined' &&
@@ -154,9 +154,13 @@ export function RssFeedView({
       return 'grouped';
     }
   });
-  const [selectedCategory, setSelectedCategory] = useState<string>('');
-  const [selectedFeedId, setSelectedFeedId] = useState<string>('');
-  const [query, setQuery] = useState('');
+  const { labels: paperLabels, toggle: togglePaperLabel } = usePaperLabels();
+  const [mapWanted, setMapWanted] = useState(place.map);
+  const [loadedMap, setLoadedMap] = useState<{ feedId: string; map: RssMap } | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState(place.category);
+  const [selectedFeedId, setSelectedFeedId] = useState(place.feedId);
+  const [query, setQuery] = useState(place.query);
+  const [refreshingFeed, setRefreshingFeed] = useState(false);
   const [entries, setEntries] = useState<RssEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -205,10 +209,82 @@ export function RssFeedView({
     }
   }, [feeds, selectedFeedId]);
 
+  const selectedFeed = useMemo(
+    () => feeds.find((item) => item.id === selectedFeedId) || null,
+    [feeds, selectedFeedId],
+  );
+  const isRecommendFeed = selectedFeed
+    ? selectedFeed.source_kind === 'openalex'
+    : selectedFeedId !== '' && selectedFeedId === place.feedId && place.isRecommended;
+  const sortContext = sortContextOf(viewMode, isRecommendFeed);
+  const sortMode = sorts[sortContext] ?? DEFAULT_SORTS[sortContext];
+  const showMap = mapWanted && isRecommendFeed;
+  // Only ever the map of the source in view. A reload of the same one leaves it standing.
+  const recommendMap = loadedMap?.feedId === selectedFeedId ? loadedMap.map : null;
+  const activeView = showMap ? null : viewMode;
+  function chooseView(next: InboxViewMode) {
+    setMapWanted(false);
+    setViewMode(next);
+  }
+
+  useEffect(() => {
+    keepInboxPlace({
+      feedId: selectedFeedId,
+      isRecommended: isRecommendFeed,
+      category: selectedCategory,
+      view: viewMode,
+      query,
+      map: mapWanted,
+      sorts,
+    });
+  }, [selectedFeedId, isRecommendFeed, selectedCategory, viewMode, query, mapWanted, sorts]);
+
+  // By what was on screen, not by pixels: rows out of view are only guessed at in height.
+  useLayoutEffect(
+    () => () => {
+      const inSight = [...document.querySelectorAll<HTMLElement>('.inbox-entry-item')]
+        .filter((row) => !row.closest('.recommend-map'))
+        .map((row) => ({ entryId: row.id, rect: row.getBoundingClientRect() }))
+        .filter(({ rect }) => rect.bottom > 0 && rect.top < window.innerHeight)
+        .map(({ entryId, rect }) => ({ entryId, top: rect.top }));
+      // Left before the list had come: what was kept the last time still holds.
+      if (inSight.length > 0) keepInboxPlace({ inSight });
+    },
+    [],
+  );
+  const toRestore = useRef(place.inSight);
+  useLayoutEffect(() => {
+    if (loading || toRestore.current.length === 0) return;
+    const inSight = toRestore.current;
+    toRestore.current = [];
+    // What was opened may have been read since and gone from the list; its neighbours have not.
+    for (const { entryId, top } of inSight) {
+      const row = document.getElementById(entryId);
+      if (!row) continue;
+      row.scrollIntoView({ block: 'start' });
+      window.scrollBy(0, row.getBoundingClientRect().top - top);
+      return;
+    }
+  }, [loading]);
+
+  // The last request asked is the one that counts, whichever answers last.
+  const loadTicket = useRef(0);
   const loadEntries = useCallback(async () => {
+    const ticket = ++loadTicket.current;
+    const superseded = () => ticket !== loadTicket.current;
     setLoading(true);
     setError('');
     try {
+      if (showMap) {
+        const data = await api<RssMap & { entries: RssEntry[] }>(
+          `/rss/feeds/${encodeURIComponent(selectedFeedId)}/map`,
+        );
+        if (superseded()) return;
+        setLoadedMap({ feedId: selectedFeedId, map: data });
+        setEntries(data.entries);
+        setTotal(data.nodes.length);
+        return;
+      }
       const params = new URLSearchParams();
       if (selectedFeedId) params.set('feed_id', selectedFeedId);
       else if (selectedCategory) params.set('category', selectedCategory);
@@ -217,14 +293,15 @@ export function RssFeedView({
       if (query.trim()) params.set('q', query.trim());
       params.set('limit', '200');
       const data = await api<RssEntriesResponse>(`/rss/entries?${params.toString()}`);
+      if (superseded()) return;
       setEntries(data.items || []);
       setTotal(data.total || 0);
     } catch (failure) {
-      setError((failure as Error).message);
+      if (!superseded()) setError((failure as Error).message);
     } finally {
-      setLoading(false);
+      if (!superseded()) setLoading(false);
     }
-  }, [selectedFeedId, selectedCategory, viewMode, sortMode, query]);
+  }, [showMap, selectedFeedId, selectedCategory, viewMode, sortMode, query]);
 
   useEffect(() => {
     void loadEntries();
@@ -287,10 +364,6 @@ export function RssFeedView({
   const feedGroups = useMemo(() => groupFeedsByCategory(feeds), [feeds]);
   const entryFeedGroups = useMemo(() => groupEntriesByFeed(entries, feeds), [entries, feeds]);
   const showFeedGroups = layoutMode === 'grouped' && !selectedFeedId;
-  const selectedFeed = useMemo(
-    () => feeds.find((item) => item.id === selectedFeedId) || null,
-    [feeds, selectedFeedId],
-  );
   const activeMenuEntry = useMemo(
     () => entries.find((item) => item.id === activeMenuEntryId) || null,
     [entries, activeMenuEntryId],
@@ -365,6 +438,26 @@ export function RssFeedView({
     }
   }
 
+  async function refreshSelectedFeed(feed: RssFeed) {
+    setRefreshingFeed(true);
+    setError('');
+    setNotice('');
+    try {
+      const { added_entries: added } = await api<{ added_entries: number }>(
+        `/rss/feeds/${encodeURIComponent(feed.id)}/refresh`,
+        { method: 'POST' },
+      );
+      setNotice(added > 0 ? `「${feed.title}」新到 ${added} 条。` : `「${feed.title}」没有新的。`);
+      emitRssChanged();
+    } catch (failure) {
+      setError((failure as Error).message);
+      // The sidebar marks the source; a reload of the list would take the message away.
+      onFeedsChanged();
+    } finally {
+      setRefreshingFeed(false);
+    }
+  }
+
   async function markAllRead() {
     setError('');
     try {
@@ -401,7 +494,7 @@ export function RssFeedView({
         method: 'PATCH',
         body: JSON.stringify(patch),
       });
-      if (dismissInUnread && viewMode === 'unread' && patch.is_read === true) {
+      if (dismissInUnread && !showMap && viewMode === 'unread' && patch.is_read === true) {
         runViewTransition(() => {
           setEntries((prev) => prev.filter((item) => item.id !== entry.id));
           setTotal((prev) => Math.max(0, prev - 1));
@@ -745,7 +838,7 @@ export function RssFeedView({
 
   function renderEntryItem(entry: RssEntry, hideSourceLabel: boolean) {
     const badge = entryBadgeInfo(entry);
-    const pills = entryMetricPills(entry);
+    const pills = entryMetricPills(entry, paperLabels);
     const { takeaway, body } = extractEntrySummaryParts(entry);
     const savedPaperId = entry.saved_paper_id || entry.library_paper_id;
     const externalHref = safePublicHref(entry.link);
@@ -765,12 +858,17 @@ export function RssFeedView({
     const detailName = entry.link.includes('huggingface.co') ? '模型卡' : 'README';
     const download = isExpanded && entry.can_detail ? entryDownloadHint(entry) : null;
     const showTopline =
-      !hideSourceLabel || pills.length > 0 || Boolean(savedPaperId) || entry.follow_up_at != null;
+      !hideSourceLabel ||
+      pills.length > 0 ||
+      Boolean(savedPaperId) ||
+      Boolean(entry.metrics?.retracted) ||
+      entry.follow_up_at != null;
 
     return (
       <EntityRowCard
         as="li"
         key={entry.id}
+        id={entry.id}
         selected={isSelected}
         muted={entry.is_read}
         warn={isDue}
@@ -881,6 +979,7 @@ export function RssFeedView({
                 {pills.length > 0 && <span>{pills.join(' · ')}</span>}
               </span>
             )}
+            {entry.metrics?.retracted && <Badge tone="warn">已撤稿</Badge>}
             {savedPaperId && <Badge tone="ok">已存精读库</Badge>}
             {entry.follow_up_at != null && (
               <Badge
@@ -928,6 +1027,13 @@ export function RssFeedView({
               : `${entry.authors.slice(0, 5).join(' · ')}${
                   entry.authors.length > 5 ? ` 等 ${entry.authors.length} 位作者` : ''
                 }`}
+          </p>
+        )}
+
+        {entry.metrics?.why && (
+          <p className="inbox-entry-takeaway">
+            <strong>为什么</strong>
+            <span>{entry.metrics.why}</span>
           </p>
         )}
 
@@ -1061,6 +1167,21 @@ export function RssFeedView({
     );
   }
 
+  const feedback = (
+    <>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p className="comparison-notice" role="status">
+          {notice}
+        </p>
+      )}
+    </>
+  );
+
   return (
     <>
       <div className="library-intro inbox-hero is-compact">
@@ -1180,16 +1301,7 @@ export function RssFeedView({
         </div>
       </div>
 
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p className="comparison-notice" role="status">
-          {notice}
-        </p>
-      )}
+      {feedback}
 
       <div className="organized-library inbox-layout">
         <button
@@ -1215,10 +1327,10 @@ export function RssFeedView({
           <button
             type="button"
             className="collection-choice"
-            aria-current={viewMode === 'unread' ? 'true' : undefined}
+            aria-current={activeView === 'unread' ? 'true' : undefined}
             onClick={() => {
               track('rss.view.unread');
-              setViewMode('unread');
+              chooseView('unread');
               setMobileNavOpen(false);
             }}
           >
@@ -1233,11 +1345,10 @@ export function RssFeedView({
           <button
             type="button"
             className="collection-choice"
-            aria-current={viewMode === 'follow_up' ? 'true' : undefined}
+            aria-current={activeView === 'follow_up' ? 'true' : undefined}
             onClick={() => {
               track('rss.view.follow_up');
-              setViewMode('follow_up');
-              setSortMode('follow_up_asc');
+              chooseView('follow_up');
               setMobileNavOpen(false);
             }}
           >
@@ -1252,11 +1363,10 @@ export function RssFeedView({
             <button
               type="button"
               className="collection-choice"
-              aria-current={viewMode === 'follow_up_due' ? 'true' : undefined}
+              aria-current={activeView === 'follow_up_due' ? 'true' : undefined}
               onClick={() => {
                 track('rss.view.follow_up_due');
-                setViewMode('follow_up_due');
-                setSortMode('follow_up_asc');
+                chooseView('follow_up_due');
                 setMobileNavOpen(false);
               }}
             >
@@ -1268,10 +1378,10 @@ export function RssFeedView({
           <button
             type="button"
             className="collection-choice"
-            aria-current={viewMode === 'starred' ? 'true' : undefined}
+            aria-current={activeView === 'starred' ? 'true' : undefined}
             onClick={() => {
               track('rss.view.starred');
-              setViewMode('starred');
+              chooseView('starred');
               setMobileNavOpen(false);
             }}
           >
@@ -1282,10 +1392,10 @@ export function RssFeedView({
           <button
             type="button"
             className="collection-choice"
-            aria-current={viewMode === 'saved' ? 'true' : undefined}
+            aria-current={activeView === 'saved' ? 'true' : undefined}
             onClick={() => {
               track('rss.view.saved');
-              setViewMode('saved');
+              chooseView('saved');
               setMobileNavOpen(false);
             }}
           >
@@ -1296,10 +1406,10 @@ export function RssFeedView({
           <button
             type="button"
             className="collection-choice"
-            aria-current={viewMode === 'all' ? 'true' : undefined}
+            aria-current={activeView === 'all' ? 'true' : undefined}
             onClick={() => {
               track('rss.view.all');
-              setViewMode('all');
+              chooseView('all');
               setMobileNavOpen(false);
             }}
           >
@@ -1403,9 +1513,11 @@ export function RssFeedView({
                       ? '未分组源'
                       : selectedCategory
                     : '全部订阅源'}
-                <span>{total} 条</span>
+                <span>
+                  {!showMap ? `${total} 条` : recommendMap && `${recommendMap.nodes.length} 篇`}
+                </span>
               </h3>
-              <label className="select-all-visible">
+              <label className="select-all-visible" hidden={showMap}>
                 <input
                   type="checkbox"
                   checked={allVisibleSelected}
@@ -1431,7 +1543,40 @@ export function RssFeedView({
                 />
               )}
 
-              <div className="library-search">
+              {isRecommendFeed && (
+                <SegmentedTabs
+                  items={[
+                    { id: 'list', label: '列表' },
+                    { id: 'map', label: '脉络' },
+                  ]}
+                  value={mapWanted ? 'map' : 'list'}
+                  onChange={(next) => {
+                    track(`rss.recommend.${next}`);
+                    setLoading(true);
+                    setMapWanted(next === 'map');
+                  }}
+                  variant="segmented"
+                  roleType="group"
+                  aria-label="推荐的展示方式"
+                />
+              )}
+
+              {selectedFeed && (
+                <button
+                  type="button"
+                  className="button small"
+                  disabled={refreshingFeed}
+                  onClick={() => void refreshSelectedFeed(selectedFeed)}
+                >
+                  {refreshingFeed ? '正在查询…' : '刷新'}
+                </button>
+              )}
+
+              {entries.some((entry) => entry.metrics?.lane) && (
+                <PaperLabelMenu labels={paperLabels} onToggle={togglePaperLabel} />
+              )}
+
+              <div className="library-search" hidden={showMap}>
                 <input
                   ref={searchInputRef}
                   type="search"
@@ -1456,19 +1601,23 @@ export function RssFeedView({
               <select
                 className="inbox-sort-select"
                 aria-label="排序方式"
+                hidden={showMap}
                 value={sortMode}
-                onChange={(event) => setSortMode(event.target.value as InboxSortMode)}
+                onChange={(event) =>
+                  setSorts({ ...sorts, [sortContext]: event.target.value as InboxSortMode })
+                }
               >
                 <option value="source_desc">按信息源发生时间</option>
                 <option value="ingested_desc">按信箱收录时间</option>
                 <option value="follow_up_asc">按待跟进到期时间</option>
                 <option value="curated_desc">按整理配置时间</option>
-                <option value="hot_desc">按榜单热度（Upvotes / Stars）</option>
+                <option value="hot_desc">按相关度 / 榜单热度</option>
               </select>
 
               <button
                 type="button"
                 className="button small"
+                hidden={showMap}
                 disabled={entries.length === 0}
                 onClick={() => void markAllRead()}
               >
@@ -1503,7 +1652,7 @@ export function RssFeedView({
                   </button>
                 </span>
               )}
-              {query.trim() && (
+              {query.trim() && !showMap && (
                 <span className="active-filter-chip">
                   关键词：{query.trim()}
                   <button type="button" aria-label="清除关键词" onClick={() => setQuery('')}>
@@ -1514,9 +1663,39 @@ export function RssFeedView({
             </div>
           )}
 
-          {loading ? (
+          {showMap ? (
+            !recommendMap ? (
+              loading ? (
+                <BrandLoadingBlock label="正在铺开脉络…" />
+              ) : (
+                <EmptyState
+                  title="还没有这个源的脉络图"
+                  action={
+                    <button type="button" className="button" onClick={() => void loadEntries()}>
+                      再取一次
+                    </button>
+                  }
+                />
+              )
+            ) : recommendMap.nodes.length === 0 ? (
+              <EmptyState title="这次没有找到可以画进脉络的文献" />
+            ) : (
+              <Suspense fallback={<BrandLoadingBlock label="正在铺开脉络…" />}>
+                <RecommendMap
+                  key={selectedFeedId}
+                  map={recommendMap}
+                  entries={entries}
+                  feedback={feedback}
+                  place={recallInboxPlace().maps[selectedFeedId]}
+                  renderEntry={(entry) => renderEntryItem(entry, true)}
+                  onOpenPaper={onOpenPaper}
+                  onLeave={(left) => keepMapPlace(selectedFeedId, left)}
+                />
+              </Suspense>
+            )
+          ) : loading ? (
             <BrandLoadingBlock label="正在同步订阅信箱…" />
-          ) : feeds.length === 0 ? (
+          ) : entries.length === 0 && feeds.length === 0 ? (
             <EmptyState
               title="订阅信箱尚未配置信息源"
               action={

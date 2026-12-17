@@ -628,5 +628,5 @@ def test_m13_inbox_atomic_units_and_collapsed_canvas_persistence(tmp_path, monke
 
         # Portable Markdown export includes the L0 Atomic Inbox section
         exported_md = client.get(f"/api/papers/{pid}/reading-export?format=markdown").text
-        assert "### L0 原子收件箱" in exported_md
+        assert "### 笔记" in exported_md
         assert "Advection-Diffusion" in exported_md

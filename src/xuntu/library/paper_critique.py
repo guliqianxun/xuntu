@@ -1,12 +1,16 @@
 """Critique: the user's verdict on a paper and the problems they found in it.
 
 A verdict is one row per paper, carrying the key of a grade the user defined (`verdict_grades`,
-佳 / 废 to start with). Each problem is anchored to a saved
+佳 / 器 / 废 to start with). Each problem is anchored to a saved
 highlight (PDF annotation or web highlight, both mirrored in the `highlights` table): the quote
 and page or block are copied from that row on the server, never taken from the client, so every
 problem points back at the original text. Papers whose grade is marked negative are left out of
 「寻之」 library retrieval, comparison picking and cross-paper insights by default
 (`flagged_paper_ids`); a positive grade is a grade, not a problem, and hides nothing.
+
+Between the two, a `reference_only` grade (器) is for a document worth keeping for what it can be
+used for (a checklist, a standard, a survey) and not for what it argues: it stays findable, and
+「寻之」 is told so every time it comes up.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from contextlib import closing
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 CRITIQUE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS paper_verdicts (
@@ -47,12 +51,17 @@ CREATE TABLE IF NOT EXISTS verdict_grades (
     seal TEXT NOT NULL,
     label TEXT NOT NULL,
     negative INTEGER NOT NULL,
-    position INTEGER NOT NULL
+    position INTEGER NOT NULL,
+    reference_only INTEGER NOT NULL DEFAULT 0
 );
-INSERT INTO verdict_grades (key, seal, label, negative, position)
-SELECT * FROM (VALUES ('good', '佳', '好评', 0, 0), ('trash', '废', '垃圾堆', 1, 1))
+INSERT INTO verdict_grades (key, seal, label, negative, reference_only, position)
+SELECT * FROM (VALUES
+    ('good', '佳', '好评', 0, 0, 0),
+    ('tool', '器', '工具', 0, 1, 1),
+    ('trash', '废', '垃圾堆', 1, 0, 2))
 WHERE NOT EXISTS (SELECT 1 FROM verdict_grades);
 """
+MAX_GRADES = 8
 
 # "" = not classified: a 朱批 can be just ✗ or ？ with a note.
 Kind = Literal["", "factual", "method", "overclaim", "logic", "citation", "irreproducible"]
@@ -60,11 +69,12 @@ Severity = Literal["wrong", "doubtful"]
 
 # Grades that shipped before they became user-defined: a verdict carrying one of these keys stays
 # readable (and importable) even when the user no longer offers it.
-BUILTIN_GRADES: dict[str, tuple[str, str, bool]] = {
-    "good": ("佳", "好评", False),
-    "doubtful": ("疑", "存疑", True),
-    "flawed": ("误", "有硬伤", True),
-    "trash": ("废", "垃圾堆", True),
+BUILTIN_GRADES: dict[str, tuple[str, str, bool, bool]] = {
+    "good": ("佳", "好评", False, False),
+    "tool": ("器", "工具", False, True),
+    "doubtful": ("疑", "存疑", True, False),
+    "flawed": ("误", "有硬伤", True, False),
+    "trash": ("废", "垃圾堆", True, False),
 }
 KIND_LABELS = {
     "factual": "事实或数据错误",
@@ -77,7 +87,24 @@ KIND_LABELS = {
 SEVERITY_LABELS = {"wrong": "绝对错误", "doubtful": "存疑"}
 
 
+def _add_reference_grade(db: sqlite3.Connection) -> None:
+    """A library from before `reference_only` gets the column, and 器 once, after its own grades."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(verdict_grades)")}
+    if not columns or "reference_only" in columns:
+        return
+    db.execute("ALTER TABLE verdict_grades ADD COLUMN reference_only INTEGER NOT NULL DEFAULT 0")
+    rows = db.execute("SELECT key, seal, position FROM verdict_grades").fetchall()
+    # The user may have made their own 器, or filled the dialog: then theirs stand as they are.
+    if len(rows) < MAX_GRADES and not any(row[0] == "tool" or row[1] == "器" for row in rows):
+        db.execute(
+            "INSERT INTO verdict_grades (key, seal, label, negative, reference_only, position)"
+            " VALUES ('tool', '器', '工具', 0, 1, ?)",
+            (max((row[2] for row in rows), default=-1) + 1,),
+        )
+
+
 def ensure_tables(db: sqlite3.Connection) -> None:
+    _add_reference_grade(db)
     db.executescript(CRITIQUE_SCHEMA)
     created = db.execute(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'paper_verdicts'"
@@ -106,8 +133,16 @@ def _has_tables(db: sqlite3.Connection) -> bool:
     )
 
 
-def _grade(key: str, seal: str, label: str, negative: object) -> dict[str, Any]:
-    return {"key": key, "seal": seal, "label": label, "negative": bool(negative)}
+def _grade(
+    key: str, seal: str, label: str, negative: object, reference_only: object = False
+) -> dict[str, Any]:
+    return {
+        "key": key,
+        "seal": seal,
+        "label": label,
+        "negative": bool(negative),
+        "reference_only": bool(reference_only),
+    }
 
 
 def grades(db: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -115,7 +150,8 @@ def grades(db: sqlite3.Connection) -> list[dict[str, Any]]:
     return [
         _grade(*row)
         for row in db.execute(
-            "SELECT key, seal, label, negative FROM verdict_grades ORDER BY position, key"
+            "SELECT key, seal, label, negative, reference_only FROM verdict_grades"
+            " ORDER BY position, key"
         )
     ]
 
@@ -186,6 +222,14 @@ def _location(locator: dict[str, Any]) -> str:
     return f"段落 {block}" if isinstance(block, str) and block else ""
 
 
+def quote_and_place(
+    db: sqlite3.Connection, paper_id: str, highlight_id: str
+) -> tuple[str, str] | None:
+    """A saved highlight's text and where it sits; None when this document has no such highlight."""
+    row = _highlight(db, paper_id, highlight_id)
+    return (row["quote"], _location(json.loads(row["locator_json"]))) if row else None
+
+
 def paper_critique(db: sqlite3.Connection, paper_id: str) -> dict[str, Any]:
     """The verdict and problems for one paper, for the reader and for 「寻之」."""
     verdict = db.execute(
@@ -215,16 +259,22 @@ def critique_summary(db: sqlite3.Connection, paper_id: str) -> str | None:
     if not _has_tables(db):
         return None
     critique = paper_critique(db, paper_id)
-    # A positive grade is not a caveat: only a negative one or a marked problem is repeated.
+    # A positive grade is not a caveat: only a negative or reference-only one, or a marked
+    # problem, is repeated.
     verdict = critique["verdict"]
-    if verdict and not verdict["grade"]["negative"]:
+    if verdict and not (verdict["grade"]["negative"] or verdict["grade"]["reference_only"]):
         verdict = None
     if not verdict and not critique["problems"]:
         return None
     parts = []
     if verdict:
         reason = f"，理由：{verdict['reason']}" if verdict["reason"] else ""
-        parts.append(f"用户判定为「{verdict['grade']['label']}」{reason}")
+        use = (
+            "（只当清单、标准或工具查用，不作论证依据）"
+            if verdict["grade"]["reference_only"]
+            else ""
+        )
+        parts.append(f"用户判定为「{verdict['grade']['label']}」{use}{reason}")
     for problem in critique["problems"][:12]:
         label = SEVERITY_LABELS[problem["severity"]]
         if problem["kind"]:
@@ -245,7 +295,7 @@ def mark_problem(
     note: str = "",
 ) -> None:
     """One 朱批 per highlight: marking a marked highlight again only sets its severity."""
-    highlight = _highlight(db, paper_id, highlight_id)
+    highlight = quote_and_place(db, paper_id, highlight_id)
     if highlight is None:
         raise HTTPException(409, "找不到这条高亮：请等高亮保存完成后再标为问题")
     now = time.time()
@@ -266,8 +316,7 @@ def mark_problem(
             kind,
             severity,
             note.strip(),
-            highlight["quote"],
-            _location(json.loads(highlight["locator_json"])),
+            *highlight,
             now,
             now,
             paper_id,
@@ -299,11 +348,18 @@ class GradeBody(BaseModel):
     seal: str = Field(min_length=1, max_length=1)
     label: str = Field(min_length=1, max_length=12)
     negative: bool = False
+    reference_only: bool = False
+
+    @model_validator(mode="after")
+    def _one_consequence(self) -> GradeBody:
+        if self.negative and self.reference_only:
+            raise ValueError("一个等级不能既算「问题」又算「工具」")
+        return self
 
 
 class GradesBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    grades: list[GradeBody] = Field(min_length=1, max_length=8)
+    grades: list[GradeBody] = Field(min_length=1, max_length=MAX_GRADES)
 
 
 class ProblemBody(BaseModel):
@@ -414,7 +470,14 @@ def create_critique_router(
     def put_grades(body: GradesBody):
         """Replaces the offered grades. One still stamped on a document cannot be dropped."""
         rows = [
-            (grade.key or uuid.uuid4().hex[:8], grade.seal, grade.label, grade.negative, position)
+            (
+                grade.key or uuid.uuid4().hex[:8],
+                grade.seal,
+                grade.label,
+                grade.negative,
+                grade.reference_only,
+                position,
+            )
             for position, grade in enumerate(body.grades)
         ]
         kept = {row[0] for row in rows}
@@ -433,7 +496,11 @@ def create_critique_router(
                         f"还有 {used} 篇文档盖着「{old['seal']}」，先撤销这些判定再删除这个等级",
                     )
             db.execute("DELETE FROM verdict_grades")
-            db.executemany("INSERT INTO verdict_grades VALUES (?, ?, ?, ?, ?)", rows)
+            db.executemany(
+                "INSERT INTO verdict_grades (key, seal, label, negative, reference_only, position)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                rows,
+            )
             return grades(db)
 
     root = APIRouter()

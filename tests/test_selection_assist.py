@@ -267,3 +267,23 @@ def test_translate_selection_keeps_one_warm_client_and_drops_it_on_failure(
         assert len(closed) == 1
         assert client.post(url, json={"quote": "verifier"}).status_code == 200
         assert len(built) == 2
+
+
+@pytest.mark.parametrize(
+    ("interface", "target", "into", "already"),
+    [
+        ("zh", None, "Simplified Chinese", "Chinese, translate it into English"),
+        ("ja", None, "Japanese", "Japanese, translate it into English"),
+        ("en", None, "English", "English, restate it in simpler English"),
+        ("en", "zh", "Simplified Chinese", "Chinese, translate it into English"),
+        ("zh", "en", "English", "English, translate it into Chinese"),
+        ("ja", "zh", "Simplified Chinese", "Chinese, translate it into Japanese"),
+    ],
+)
+def test_translation_language_can_differ_from_the_interface(
+    monkeypatch: pytest.MonkeyPatch, interface: str, target: str | None, into: str, already: str
+):
+    monkeypatch.setattr(sa, "current_locale", lambda: interface)
+    text = sa._translate_instructions(target)
+    assert f"the `quote` in {into}, faithful" in text
+    assert already in " ".join(text.split())

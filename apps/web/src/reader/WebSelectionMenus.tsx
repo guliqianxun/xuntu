@@ -12,8 +12,6 @@ export function WebSelectionPopover({
   onCopy,
   onTranslate,
   onLookup,
-  onCaptureInbox,
-  onSendToGuide,
   onDismiss,
   gloss,
 }: {
@@ -23,8 +21,6 @@ export function WebSelectionPopover({
   onCopy: () => void;
   onTranslate: () => void;
   onLookup: () => void;
-  onCaptureInbox: () => void;
-  onSendToGuide: () => void;
   onDismiss: () => void;
   /** The translation shown under the buttons. */
   gloss?: ReactNode;
@@ -95,24 +91,6 @@ export function WebSelectionPopover({
         </button>
         <button
           type="button"
-          className="selection-pill-btn"
-          title="收入 L0 原子收件箱"
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => onCaptureInbox()}
-        >
-          收入 L0
-        </button>
-        <button
-          type="button"
-          className="selection-pill-btn"
-          title="送入右侧梳理面板（右键选区可新建论点）"
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => onSendToGuide()}
-        >
-          送入梳理
-        </button>
-        <button
-          type="button"
           className="selection-pill-close"
           aria-label="取消选区"
           title="取消选区（Esc）"
@@ -132,8 +110,8 @@ export function WebContextMenu({
   disabled,
   onCreateHighlight,
   onCopyText,
-  onCaptureInbox,
-  onSendToGuide,
+  onLinkHighlight,
+  onClaim,
   onUpdateColor,
   onFocusComment,
   onMarkProblem,
@@ -145,8 +123,9 @@ export function WebContextMenu({
   disabled: boolean;
   onCreateHighlight: (color: string, openComment?: boolean) => void;
   onCopyText: () => void;
-  onCaptureInbox: () => void;
-  onSendToGuide: (createClaim: boolean) => void;
+  onLinkHighlight: (highlight: WebHighlight) => void;
+  /** A new claim from the highlight, or from the selection, which is highlighted first. */
+  onClaim: () => void;
   onUpdateColor: (id: string, color: string) => void;
   onFocusComment: (id: string) => void;
   onMarkProblem?: (highlight: WebHighlight, severity: ProblemSeverity) => void;
@@ -155,11 +134,8 @@ export function WebContextMenu({
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [placement, setPlacement] = useState({ left: menu.point.x, top: menu.point.y });
-  const [synthesisOpen, setSynthesisOpen] = useState(false);
-  const [flipSubmenuLeft, setFlipSubmenuLeft] = useState(false);
 
   useEffect(() => {
-    setSynthesisOpen(false);
     const bounds = rootRef.current?.getBoundingClientRect();
     if (!bounds) return;
     const next = clampContextMenuPlacement(
@@ -168,7 +144,6 @@ export function WebContextMenu({
       { width: window.innerWidth, height: window.innerHeight },
     );
     setPlacement(next);
-    setFlipSubmenuLeft(next.left + bounds.width + 176 > window.innerWidth);
     rootRef.current
       ?.querySelector<HTMLButtonElement>('button:not(:disabled)')
       ?.focus({ preventScroll: true });
@@ -210,7 +185,6 @@ export function WebContextMenu({
         className="pdf-context-swatches"
         role="group"
         aria-label={menu.kind === 'selection' ? '创建高亮颜色' : '更改高亮颜色'}
-        onPointerEnter={() => setSynthesisOpen(false)}
       >
         {HIGHLIGHT_COLORS.map(({ label, color }) => (
           <button
@@ -243,7 +217,6 @@ export function WebContextMenu({
           role="menuitem"
           className="pdf-context-item"
           disabled={disabled}
-          onPointerEnter={() => setSynthesisOpen(false)}
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => {
             onDismiss();
@@ -260,7 +233,6 @@ export function WebContextMenu({
             role="menuitem"
             className="pdf-context-item"
             disabled={disabled}
-            onPointerEnter={() => setSynthesisOpen(false)}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => {
               onDismiss();
@@ -276,7 +248,6 @@ export function WebContextMenu({
         type="button"
         role="menuitem"
         className="pdf-context-item"
-        onPointerEnter={() => setSynthesisOpen(false)}
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => {
           onDismiss();
@@ -295,7 +266,6 @@ export function WebContextMenu({
             type="button"
             role="menuitem"
             className="pdf-context-item"
-            onPointerEnter={() => setSynthesisOpen(false)}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => {
               onDismiss();
@@ -311,66 +281,34 @@ export function WebContextMenu({
 
       <div className="pdf-context-divider" role="separator" />
 
-      <div className="pdf-context-submenu-anchor" onPointerEnter={() => setSynthesisOpen(true)}>
+      {menu.kind === 'annotation' && highlight && (
         <button
           type="button"
           role="menuitem"
-          aria-haspopup="menu"
-          aria-expanded={synthesisOpen}
-          className={`pdf-context-item ${synthesisOpen ? 'is-open' : ''}`}
+          className="pdf-context-item"
           onPointerDown={(event) => event.preventDefault()}
-          onClick={() => setSynthesisOpen((value) => !value)}
+          onClick={() => {
+            onDismiss();
+            onLinkHighlight(highlight);
+          }}
         >
-          <span>送入梳理</span>
-          <span className="pdf-context-chevron" aria-hidden="true">
-            ▸
-          </span>
+          <span>关联到框架</span>
         </button>
-        {synthesisOpen && (
-          <div
-            role="menu"
-            aria-label="梳理操作"
-            className={`pdf-context-submenu ${flipSubmenuLeft ? 'is-flip-left' : ''}`}
-          >
-            <button
-              type="button"
-              role="menuitem"
-              className="pdf-context-item"
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => {
-                onDismiss();
-                onCaptureInbox();
-              }}
-            >
-              收入 L0 收件箱
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="pdf-context-item"
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => {
-                onDismiss();
-                onSendToGuide(false);
-              }}
-            >
-              关联到框架
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="pdf-context-item is-accent"
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => {
-                onDismiss();
-                onSendToGuide(true);
-              }}
-            >
-              {menu.kind === 'selection' ? '新建论点' : '升格为论点'}
-            </button>
-          </div>
-        )}
-      </div>
+      )}
+      <button
+        type="button"
+        role="menuitem"
+        className="pdf-context-item"
+        title={menu.kind === 'selection' ? '高亮这段原文，并以它为依据新建论点' : undefined}
+        disabled={disabled}
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => {
+          onDismiss();
+          onClaim();
+        }}
+      >
+        <span>{menu.kind === 'selection' ? '新建论点' : '升格为论点'}</span>
+      </button>
 
       {menu.kind === 'annotation' && highlight && (
         <>
@@ -380,7 +318,6 @@ export function WebContextMenu({
             role="menuitem"
             className="pdf-context-item is-danger"
             disabled={disabled}
-            onPointerEnter={() => setSynthesisOpen(false)}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => {
               onDismiss();

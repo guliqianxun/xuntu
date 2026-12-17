@@ -12,6 +12,8 @@ import { HIGHLIGHT_COLORS } from '../reader/highlight-editor-state';
 import { XuntuBrandMark, XunzhiMark } from './BrandMarks';
 import { DataMigrationPanel } from './DataMigrationPanel';
 import { LicensePanel } from './LicensePanel';
+import { UpdatePanel } from './UpdatePanel';
+import { updateToolbarLabel, useDesktopUpdate } from './desktop-updates';
 import { OPEN_SETTINGS_EVENT, ServerSettings, type SettingsSection } from './ServerSettings';
 import { fetchAppInfoCached, getCachedAppInfo, type AppInfoData as AppInfo } from './runtime-cache';
 import {
@@ -23,14 +25,19 @@ import {
   type PdfPageTone,
   type ResolvedTheme,
   type ThemeMode,
+  type TranslationTarget,
 } from './app-preferences';
+import { LOCALE_NAMES, type LocaleSetting } from './i18n';
 import { runViewTransition } from './view-transition';
 import './app-toolbar.css';
 
 type Panel = 'account' | 'settings';
 
-function ToolbarIcon({ kind }: { kind: Panel | 'analytics' | 'help' }) {
-  const shapes: Record<Panel | 'analytics' | 'help', ReactNode> = {
+type ToolbarIconKind = Panel | 'analytics' | 'help' | 'update';
+
+function ToolbarIcon({ kind }: { kind: ToolbarIconKind }) {
+  const shapes: Record<ToolbarIconKind, ReactNode> = {
+    update: <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 20h14" />,
     analytics: (
       <>
         <path d="M4 19h16" />
@@ -111,6 +118,20 @@ const THEME_OPTIONS: readonly ChoiceCardOption<ThemeMode>[] = [
   { value: 'dark', label: '夜间精读', swatch: 'dark' },
 ];
 
+const LOCALE_OPTIONS: readonly ChoiceCardOption<LocaleSetting>[] = [
+  { value: 'system', label: '跟随系统' },
+  { value: 'zh', label: LOCALE_NAMES.zh },
+  { value: 'en', label: LOCALE_NAMES.en },
+  { value: 'ja', label: LOCALE_NAMES.ja },
+];
+
+const TRANSLATION_OPTIONS: readonly ChoiceCardOption<TranslationTarget>[] = [
+  { value: 'interface', label: '与界面语言相同' },
+  { value: 'zh', label: LOCALE_NAMES.zh },
+  { value: 'en', label: LOCALE_NAMES.en },
+  { value: 'ja', label: LOCALE_NAMES.ja },
+];
+
 const PDF_TONE_OPTIONS: readonly ChoiceCardOption<PdfPageTone>[] = [
   { value: 'original', label: '原色白纸', recommended: true },
   { value: 'warm', label: '暖色柔光' },
@@ -126,11 +147,6 @@ const TEXT_LAYER_OPTIONS: readonly ChoiceCardOption<AppPreferences['textLayerMod
 const MATH_RENDER_OPTIONS: readonly ChoiceCardOption<'katex' | 'source'>[] = [
   { value: 'katex', label: '渲染数学公式', recommended: true },
   { value: 'source', label: '显示 LaTeX 源码' },
-];
-
-const GLOSS_PLACEMENT_OPTIONS: readonly ChoiceCardOption<AppPreferences['glossPlacement']>[] = [
-  { value: 'sidebar', label: '侧栏一张卡（译查合一）', recommended: true },
-  { value: 'pill', label: '贴在选区下方（分开）' },
 ];
 
 const ZOTERO_IMPORT_OPTIONS: readonly ChoiceCardOption<'directory' | 'server'>[] = [
@@ -356,6 +372,28 @@ function ToolbarPanel({
               <div className="app-dialog-body">
                 {section === 'reading' && (
                   <>
+                    <SectionBlock title="界面语言 · Language">
+                      <ChoiceCardGroup
+                        ariaLabel="界面语言 · Language"
+                        variant="compact"
+                        columns={4}
+                        options={LOCALE_OPTIONS}
+                        value={draft.locale}
+                        onChange={(locale) => update({ locale })}
+                      />
+                    </SectionBlock>
+
+                    <SectionBlock title="划选翻译成">
+                      <ChoiceCardGroup
+                        ariaLabel="划选翻译成"
+                        variant="compact"
+                        columns={4}
+                        options={TRANSLATION_OPTIONS}
+                        value={draft.translateTo}
+                        onChange={(translateTo) => update({ translateTo })}
+                      />
+                    </SectionBlock>
+
                     <SectionBlock title="界面外观主题">
                       <ChoiceCardGroup
                         ariaLabel="界面外观主题"
@@ -397,17 +435,6 @@ function ToolbarPanel({
                         options={MATH_RENDER_OPTIONS}
                         value={draft.renderMath ? 'katex' : 'source'}
                         onChange={(value) => update({ renderMath: value === 'katex' })}
-                      />
-                    </SectionBlock>
-
-                    <SectionBlock title="选区译文显示位置">
-                      <ChoiceCardGroup
-                        ariaLabel="选区译文显示位置"
-                        variant="compact"
-                        columns={2}
-                        options={GLOSS_PLACEMENT_OPTIONS}
-                        value={draft.glossPlacement}
-                        onChange={(glossPlacement) => update({ glossPlacement })}
                       />
                     </SectionBlock>
 
@@ -500,7 +527,7 @@ function ToolbarPanel({
                           <dd>
                             {info?.version || '—'}{' '}
                             <Badge tone="neutral" size="xs">
-                              Alpha
+                              Beta
                             </Badge>
                           </dd>
                         </div>
@@ -518,6 +545,7 @@ function ToolbarPanel({
                         </div>
                       </dl>
                     </SurfaceCard>
+                    <UpdatePanel />
                     <SurfaceCard tone="subtle" padding="sm">
                       <h4 className="app-color-guide-title">高亮颜色建议</h4>
                       <dl className="app-info-list app-info-list--compact app-color-guide">
@@ -623,6 +651,7 @@ export function AppToolbar({
     return () => media.removeEventListener('change', onChange);
   }, []);
   const resolvedTheme = resolveThemeMode(preferences.themeMode, prefersDark);
+  const updateLabel = updateToolbarLabel(useDesktopUpdate());
   useEffect(() => {
     const onOpenSettings = (event: Event) => {
       const custom = event as CustomEvent<{ section?: SettingsSection }>;
@@ -651,6 +680,22 @@ export function AppToolbar({
         </button>
         <span className="app-tagline">真理在寻找的路上</span>
         <nav className="app-toolbar-actions" aria-label="全局工具栏">
+          {updateLabel && (
+            <button
+              type="button"
+              className="is-active"
+              onClick={() => {
+                setSettingsSectionHint('about');
+                setPanel('settings');
+              }}
+              aria-haspopup="dialog"
+              aria-label={`软件更新：${updateLabel}`}
+              title="软件更新"
+            >
+              <ToolbarIcon kind="update" />
+              <span>{updateLabel}</span>
+            </button>
+          )}
           {onOpenAnalytics && (
             <button
               type="button"

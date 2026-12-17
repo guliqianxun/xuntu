@@ -29,6 +29,7 @@ from xuntu.core.credentials import set_credentials_root
 from xuntu.core.data_lock import application_locks
 from xuntu.core.errors import DomainError
 from xuntu.core.license import LicenseStore, create_license_router, load_pro_plugin
+from xuntu.core.locale import create_locale_router, locale_middleware
 from xuntu.core.paper_types import PaperRecord, PublicPaperRecord, paper_media_kind
 from xuntu.core.schema_migrations import run_schema_migrations
 from xuntu.core.settings import RuntimeSettings, SettingsStore, create_settings_router
@@ -40,6 +41,7 @@ from xuntu.data_migration import create_data_migration_router
 from xuntu.knowledge.analytics import create_analytics_router
 from xuntu.knowledge.critique_review import create_review_router
 from xuntu.knowledge.critique_review import ensure_tables as ensure_review_tables
+from xuntu.knowledge.free_notes import carry_free_notes
 from xuntu.knowledge.multi_paper import create_comparison_router, ensure_comparison_schema
 from xuntu.knowledge.selection_lookup import create_lookup_router
 from xuntu.knowledge.workbench_store import WorkbenchStore
@@ -52,6 +54,8 @@ from xuntu.library.organization import (
     sync_zotero,
 )
 from xuntu.library.paper_batch import create_paper_batch_router
+from xuntu.library.paper_conversations import create_conversations_router
+from xuntu.library.paper_conversations import ensure_tables as ensure_conversation_tables
 from xuntu.library.paper_critique import create_critique_router
 from xuntu.library.paper_critique import ensure_tables as ensure_critique_tables
 from xuntu.library.paper_critique import verdicts as paper_verdicts
@@ -67,6 +71,7 @@ from xuntu.library.search_index import ensure_search_schema
 from xuntu.library.zotero_import_enricher import enrich_imported_paper
 from xuntu.library.zotero_library import ZoteroLibraryError, read_zotero, zotero_source_id
 from xuntu.library.zotero_upload import create_zotero_upload_router
+from xuntu.migration_sync import ensure_tables as ensure_sync_tables
 from xuntu.parsing.document import normalize_structure
 from xuntu.parsing.parse_artifacts import CANONICAL_PROVIDERS, load_verified_parse
 from xuntu.parsing.parse_jobs import ParseJobs, create_parse_router
@@ -75,6 +80,7 @@ from xuntu.reader.figure_editor import create_figure_editor_router
 from xuntu.reader.latex_macros import create_latex_macros_router
 from xuntu.reader.latex_macros import ensure_table as ensure_latex_macros_table
 from xuntu.reader.paper_reader import create_paper_reader_router
+from xuntu.reader.reading_positions import create_reading_positions_router
 from xuntu.reader.web_reader import WebImportJobs, create_web_reader_router
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -111,8 +117,15 @@ def init_db() -> None:
         ensure_usage_tables(db)
         ensure_critique_tables(db)
         ensure_review_tables(db)
+        ensure_conversation_tables(db)
+        ensure_sync_tables(db)
         run_schema_migrations(db)
     WORKBENCH.bootstrap_legacy_storage()
+    carry_notes()
+
+
+def carry_notes() -> None:
+    carry_free_notes(data_root=DATA, connect=connect, workbench=WORKBENCH)
 
 
 def initial_runtime_settings() -> RuntimeSettings:
@@ -384,7 +397,7 @@ async def lifespan(_: FastAPI):
             PARSER.close()
 
 
-app = FastAPI(title="xuntu", version="0.2.0b1", lifespan=lifespan)
+app = FastAPI(title="xuntu", version="0.2.0b3", lifespan=lifespan)
 
 
 @app.exception_handler(DomainError)
@@ -423,6 +436,9 @@ def _trusted_host(host_header: str) -> bool:
     except ValueError:
         return False
     return bool(parsed.hostname and parsed.hostname.lower() in allowed)
+
+
+app.middleware("http")(locale_middleware)
 
 
 @app.middleware("http")
@@ -670,6 +686,7 @@ app.include_router(
     )
 )
 app.include_router(create_license_router(LICENSE))
+app.include_router(create_locale_router())
 app.include_router(
     create_settings_router(
         store=SETTINGS,
@@ -685,6 +702,7 @@ app.include_router(
         settings=SETTINGS,
         public=public,
         app_version=app.version,
+        on_imported=carry_notes,
     )
 )
 app.include_router(
@@ -741,8 +759,10 @@ app.include_router(
     )
 )
 app.include_router(create_latex_macros_router(connect=connect, get_paper=get_paper))
+app.include_router(create_reading_positions_router(connect=connect, get_paper=get_paper))
 app.include_router(create_usage_router(connect, app_version=app.version))
 app.include_router(create_critique_router(connect=connect, get_paper=get_paper))
+app.include_router(create_conversations_router(connect=connect, get_paper=get_paper))
 app.include_router(
     create_review_router(
         data_root=lambda: DATA, connect=connect, get_paper=get_paper, settings=SETTINGS

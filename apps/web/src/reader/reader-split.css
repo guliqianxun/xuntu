@@ -45,7 +45,7 @@
   border-radius: var(--radius-xs);
   color: var(--ink-on-accent);
   background: var(--accent-solid);
-  font-size: 11px;
+  font-size: var(--text-aux);
   white-space: nowrap;
   pointer-events: none;
   box-shadow: var(--shadow-sm);
@@ -70,7 +70,7 @@
   background: var(--status-warn-bg);
   color: var(--status-warn-ink);
   border: 1px solid var(--status-warn-border);
-  font-size: 11px;
+  font-size: var(--text-ui);
 }
 .reader-split-handle[hidden] {
   display: none;

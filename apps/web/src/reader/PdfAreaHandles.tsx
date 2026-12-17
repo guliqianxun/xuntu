@@ -29,7 +29,6 @@ export function PdfAreaHandles({
   disabled,
   onResizeRect,
   onEditImage,
-  onCaptureInbox,
   onSendToGuide,
 }: {
   annotation: NativeAnnotation;
@@ -39,7 +38,6 @@ export function PdfAreaHandles({
   disabled: boolean;
   onResizeRect: (annotationId: string, nextRect: PdfRect) => void;
   onEditImage?: (annotation: NativeAnnotation, rect: PdfRect) => void;
-  onCaptureInbox?: (annotation: NativeAnnotation) => void;
   onSendToGuide?: (annotation: NativeAnnotation) => void;
 }) {
   const dragRef = useRef<DragState | null>(null);
@@ -191,22 +189,13 @@ export function PdfAreaHandles({
             编辑 / 标注图片
           </button>
         )}
-        {onCaptureInbox && (
-          <button
-            type="button"
-            className="pdf-area-chip-btn"
-            onClick={() => onCaptureInbox(annotation)}
-          >
-            收入 L0
-          </button>
-        )}
         {onSendToGuide && (
           <button
             type="button"
             className="pdf-area-chip-btn"
             onClick={() => onSendToGuide(annotation)}
           >
-            关联论点
+            关联到框架
           </button>
         )}
       </div>

@@ -300,7 +300,6 @@ assert.equal(
   listBlocked({
     busy: true,
     pendingSave: { current: Promise.resolve() },
-    noteStatus: { busy: false },
     conflict: false,
   }),
   false,
@@ -310,7 +309,6 @@ assert.equal(
   listBlocked({
     busy: true,
     pendingSave: { current: null },
-    noteStatus: { busy: false },
     conflict: false,
   }),
   true,
@@ -320,16 +318,6 @@ assert.equal(
   listBlocked({
     busy: false,
     pendingSave: { current: null },
-    noteStatus: { busy: true },
-    conflict: false,
-  }),
-  true,
-);
-assert.equal(
-  listBlocked({
-    busy: false,
-    pendingSave: { current: null },
-    noteStatus: { busy: false },
     conflict: true,
   }),
   true,
@@ -365,7 +353,6 @@ function pendingSelection() {
   const context = {
     busy: false,
     conflict: false,
-    noteStatus: { busy: false },
     pendingSave: { current: null },
     selectionRequest: { current: 0 },
     workspaceRef: { current: workspace },
@@ -575,7 +562,7 @@ await action;
 assert.equal(flow.selected(), 'upper');
 assert.deepEqual(flow.pages, [], 'unmounted reader cannot apply a late selection');
 flow = pendingSelection();
-flow.context.noteStatus.busy = true;
+flow.context.conflict = true;
 await flow.callbacks.selectAnnotation('later');
 assert.equal(flow.requests(), 0);
 assert.equal(flow.selected(), 'upper');
@@ -604,7 +591,7 @@ flow.resolve();
 await Promise.all([blurSave, action]);
 assert.equal(flow.selected(), 'later');
 assert.deepEqual(flow.pages, [], 'original click keeps the currently visible later page');
-assert.deepEqual(flow.notes, [true]);
+assert.deepEqual(flow.notes, [], 'selecting on the page never opens or closes the sidebar');
 assert.match(flow.messages.at(-1), /已选中原文高亮/);
 assert.equal(
   flow.context.workspaceRef.current.document.annotations.find((item) => item.id === 'upper')
@@ -640,7 +627,7 @@ for (const pdfLast of [false, true]) {
   assert.equal(flow.requests(), 1);
   assert.equal(flow.selected(), pdfLast ? 'later' : 'lower');
   assert.deepEqual(flow.pages, pdfLast ? [] : [1]);
-  assert.deepEqual(flow.notes, pdfLast ? [true] : []);
+  assert.deepEqual(flow.notes, [], 'neither entry point touches the sidebar');
   assert.equal(
     flow.messages.some((message) => message.includes('已选中原文')),
     pdfLast,
@@ -652,9 +639,6 @@ assert.equal(flow.requests(), 0);
 assert.equal(flow.selected(), 'upper', 'no hit does not cancel the current selection');
 
 for (const mutate of [
-  (state) => {
-    state.noteStatus.busy = true;
-  },
   (state) => {
     state.conflict = true;
   },

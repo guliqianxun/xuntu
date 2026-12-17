@@ -405,8 +405,13 @@ def _register_library_tools(agent: Agent[AgentTurnDeps, str]) -> None:
 
         ranked.sort(key=lambda item: item[0], reverse=True)
         top = ranked[:bounded_limit]
-        for _score, _hit, card in top:
-            ctx.deps.cite_paper(card)
+        with closing(ctx.deps.connect()) as db:
+            for _score, hit, card in top:
+                # A paper can be in the results and still carry a caveat: 器, or marked problems.
+                critique = critique_summary(db, hit["paper_id"])
+                if critique:
+                    hit["user_critique"] = critique
+                ctx.deps.cite_paper(card)
 
         ctx.deps.record_trace(
             tool_name="search_local_library",

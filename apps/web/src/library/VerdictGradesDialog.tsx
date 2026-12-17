@@ -5,7 +5,10 @@ import { LibraryDialog } from './LibraryDialog';
 /** A row being edited; `id` only keys the row, a new grade is sent with key ''. */
 type Draft = VerdictGrade & { id: string };
 
-/** The user's own grades: the seal's character, its name, and whether it marks a problem. */
+const natureOf = (grade: VerdictGrade) =>
+  grade.negative ? 'problem' : grade.reference_only ? 'tool' : 'grade';
+
+/** The user's own grades: the seal's character, its name, and what it does to the document. */
 export function VerdictGradesDialog({
   grades,
   onClose,
@@ -27,11 +30,12 @@ export function VerdictGradesDialog({
     setError('');
     try {
       await saveVerdictGrades(
-        drafts.map(({ key, seal, label, negative }) => ({
+        drafts.map(({ key, seal, label, negative, reference_only }) => ({
           key,
           seal: seal.trim(),
           label: label.trim(),
           negative,
+          reference_only,
         })),
       );
       onClose();
@@ -51,7 +55,8 @@ export function VerdictGradesDialog({
         }}
       >
         <p className="muted">
-          印章一个字，名称自己起。算作「问题」的等级会让文档进入「问题文献」，寻之检索与多篇对比默认略过。
+          印章一个字，名称自己起。算作「问题」的等级会让文档进入「问题文献」，寻之检索与多篇对比默认略过；
+          算作「工具」的仍能搜到，但寻之只拿它查用，不当论据。
         </p>
         <ul className="verdict-grade-rows">
           {drafts.map((row) => (
@@ -76,11 +81,17 @@ export function VerdictGradesDialog({
               />
               <select
                 aria-label="等级性质"
-                value={row.negative ? 'problem' : 'grade'}
+                value={natureOf(row)}
                 disabled={busy}
-                onChange={(event) => edit(row.id, { negative: event.target.value === 'problem' })}
+                onChange={(event) =>
+                  edit(row.id, {
+                    negative: event.target.value === 'problem',
+                    reference_only: event.target.value === 'tool',
+                  })
+                }
               >
                 <option value="grade">评价</option>
+                <option value="tool">工具</option>
                 <option value="problem">问题</option>
               </select>
               <button
@@ -103,7 +114,14 @@ export function VerdictGradesDialog({
             onClick={() =>
               setDrafts((rows) => [
                 ...rows,
-                { id: crypto.randomUUID(), key: '', seal: '', label: '', negative: false },
+                {
+                  id: crypto.randomUUID(),
+                  key: '',
+                  seal: '',
+                  label: '',
+                  negative: false,
+                  reference_only: false,
+                },
               ])
             }
           >

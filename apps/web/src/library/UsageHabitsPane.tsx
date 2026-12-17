@@ -46,13 +46,15 @@ const FEATURE_LABELS: Record<string, string> = {
   'api:PUT /api/papers/{ident}/ink-strokes': '手写批注',
   'api:POST /api/papers/{ident}/translate-selection': '划选翻译（译）',
   'api:POST /api/papers/{ident}/lookup-selection': '划选查词（查）',
-  'api:POST /api/papers/{ident}/anchors/pin': '固化证据锚点',
+  'api:POST /api/papers/{ident}/anchors/pin': '锁定出处',
   'api:PUT /api/papers/{ident}/reading-guide': '编辑阅读指南',
   'api:PUT /api/papers/{ident}/knowledge': '编辑论点与证据',
   'api:POST /api/papers/{ident}/ai-synthesize': 'AI 综合整理',
   'api:POST /api/papers/{ident}/ai-suggest-selection': 'AI 划选建议',
   'api:PUT /api/papers/{ident}/verdict': '设置文档判语',
   'api:POST /api/papers/{ident}/problems': '添加朱批 / 问题标注',
+  'api:POST /api/papers/{ident}/conversations': '留下与寻之的对话',
+  'api:POST /api/papers/{ident}/conversations/{conversation_id}/links': '对话关联高亮',
   'api:POST /api/papers/{ident}/review': 'AI 审读',
   'api:POST /api/papers/{ident}/review/{candidate_id}/adopt': '采纳审读朱批',
   'api:POST /api/papers/{ident}/materials-curation': '添加图表素材',
@@ -85,6 +87,8 @@ const FEATURE_LABELS: Record<string, string> = {
   // 界面交互
   'ui:library.view.papers': '切换到精读文献库',
   'ui:library.view.rss': '切换到订阅信箱',
+  'ui:library.open_recommendations': '从分类看推荐',
+  'ui:library.open_map': '从分类看脉络',
   'ui:library.batch_import': '打开批量导入',
   'ui:library.drag_to_collection': '拖拽归入分类',
   'ui:onboarding.open': '打开新手引导',
@@ -97,6 +101,8 @@ const FEATURE_LABELS: Record<string, string> = {
   'ui:rss.view.all': '信箱 · 全部信件',
   'ui:rss.layout.grouped': '信箱 · 按源分组',
   'ui:rss.layout.flat': '信箱 · 时间平铺',
+  'ui:rss.recommend.list': '信箱 · 推荐列表',
+  'ui:rss.recommend.map': '信箱 · 推荐脉络',
   'ui:rss.open_saved_paper': '从信箱打开精读',
   'ui:reader.view.pdf': '切换到 PDF 原文',
   'ui:reader.view.split': '切换到原文对照',
@@ -107,6 +113,8 @@ const FEATURE_LABELS: Record<string, string> = {
   'ui:reader.machine-text': '切换解析文字层',
   'ui:reader.gloss.keep': 'PDF 划选留存释义（留）',
   'ui:reader.gloss.jump': 'PDF 查词跳转原文',
+  'ui:reader.gloss.open': '查词打开另一篇',
+  'ui:reader.back': '回到跳转前的地方',
   'ui:web.zoom': '网页缩放',
   'ui:web.inline-notes': '网页页内批注',
   'ui:web.ink': '网页手写批注',
@@ -119,9 +127,9 @@ const FEATURE_LABELS: Record<string, string> = {
   'ui:guide.tab.framework': '侧栏 · 框架',
   'ui:guide.tab.relations': '侧栏 · 关系',
   'ui:guide.tab.details': '侧栏 · 细节',
-  'ui:guide.mode.stream': '梳理 · 对象流',
-  'ui:guide.mode.canvas': '梳理 · 无限白板',
-  'ui:guide.mode.classic': '梳理 · 经典框架',
+  'ui:guide.mode.stream': '笔记 · 列表',
+  'ui:guide.mode.canvas': '笔记 · 白板',
+  'ui:guide.mode.classic': '笔记 · 论点框架',
   'ui:export.reading.markdown': '导出 · 阅读记录 Markdown',
   'ui:export.reading.json': '导出 · 阅读记录 JSON',
   'ui:export.canvas.obsidian_zip': '导出 · Obsidian 资源包',
@@ -142,7 +150,8 @@ const TIERS: { id: FeatureUse['tier']; label: string; hint: string }[] = [
 ];
 
 const label = (feature: string) =>
-  FEATURE_LABELS[feature] ?? feature.replace(/^api:/, '').replace(/^ui:/, '界面 · ');
+  FEATURE_LABELS[feature] ??
+  (feature.startsWith('ui:') ? `界面 · ${feature.slice(3)}` : feature.replace(/^api:/, ''));
 
 function parseDownloadFilename(header: string | null, fallback: string): string {
   if (!header) return fallback;

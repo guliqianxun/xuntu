@@ -24,7 +24,9 @@ const ready = {
 };
 const action = (patch) => readerShortcutAction({ ...ready, ...patch });
 assert.equal(action({ key: 'h', hasTextSelection: true }), 'highlight');
-assert.equal(action({ key: 'Enter' }), 'edit');
+// Enter writes a note: on the selection if there is one, else on the highlight that is selected.
+assert.equal(action({ key: 'Enter', hasTextSelection: true }), 'comment');
+assert.equal(action({ key: 'Enter', canHighlight: false }), 'edit');
 // 译 / 留: T needs a selection to translate, L needs a result to keep; typing is never taken over.
 assert.equal(action({ key: 't', canTranslate: true }), 'translate');
 assert.equal(action({ key: 'T', canTranslate: true }), 'translate');
@@ -67,7 +69,7 @@ for (const key of [
 }
 for (const key of ['h', '1', '2', '3', '4', '5', '[', ']', 'Enter', 'Delete', 'Backspace'])
   assert.equal(action({ key, interactive: true }), null);
-assert.equal(action({ key: 'Enter', hasTextSelection: true }), null);
+assert.equal(action({ key: 'Enter', canHighlight: false, hasTextSelection: true }), null);
 assert.equal(action({ key: 'h', canHighlight: false }), null);
 for (const [index, key] of ['1', '2', '3', '4', '5'].entries()) {
   assert.equal(action({ key, hasTextSelection: true }), `highlight-${index + 1}`);
@@ -75,7 +77,7 @@ for (const [index, key] of ['1', '2', '3', '4', '5'].entries()) {
 }
 assert.equal(action({ key: '[' }), 'toggle-notes');
 assert.equal(action({ key: ']' }), 'toggle-notes');
-assert.equal(action({ key: 'Enter', canEdit: false }), null);
+assert.equal(action({ key: 'Enter', canHighlight: false, canEdit: false }), null);
 assert.equal(action({ key: 'Escape' }), 'cancel');
 assert.equal(action({ key: 'Escape', canCancel: false }), null);
 assert.equal(action({ key: 's', ctrl: true, meta: true }), null);
@@ -144,14 +146,13 @@ function runBinding(key, overrides = {}, eventOverrides = {}) {
     dirty: true,
     busy: false,
     pendingSave: { current: null },
-    noteStatus: { busy: false },
     conflict: false,
     excerpt: {},
     selected: { id: 'a' },
     selectedPolicy: { readOnlyReason: null, deleteDisabledReason: null },
     areaMode: true,
     notesOpen: true,
-    pane: { current: { contains: () => true } },
+    pane: { current: { contains: () => true, querySelector: () => null } },
     HIGHLIGHT_COLORS: [
       { color: '#ffd400' },
       { color: '#ff6666' },
@@ -167,8 +168,8 @@ function runBinding(key, overrides = {}, eventOverrides = {}) {
       calls.push(color === '#ffd400' ? 'highlight' : `highlight:${color}`),
     deleteHighlight: (id) => calls.push(`delete:${id}`),
     setNotesOpen: (v) => calls.push(`notes:${v}`),
-    setReadingTab: (v) => calls.push(`tab:${v}`),
-    setFocusComment: (v) => calls.push(`focus:${v}`),
+    commentSelection: () => calls.push('comment'),
+    openNote: (id) => calls.push(`note:${id}`),
     setAreaMode: () => {},
     materialCapture: null,
     cancelMaterialCapture: () => calls.push(`materialCapture:null`),
@@ -195,7 +196,9 @@ function runBinding(key, overrides = {}, eventOverrides = {}) {
   });
   return calls;
 }
-assert.deepEqual(runBinding('Enter'), ['prevent', 'notes:true', 'tab:annotations', 'focus:true']);
+// Neither way of writing a note opens the sidebar or switches its tab.
+assert.deepEqual(runBinding('Enter'), ['prevent', 'note:a']);
+assert.deepEqual(runBinding('Enter', { selectionCollapsed: false }), ['prevent', 'comment']);
 assert.deepEqual(runBinding('Escape', { areaMode: false, materialCapture: { mode: 'rebox' } }), [
   'prevent',
   'materialCapture:null',
@@ -210,7 +213,6 @@ for (const blocked of [
   { busy: true },
   { pendingSave: { current: Promise.resolve() } },
   { conflict: true },
-  { noteStatus: { busy: true } },
   { selectedPolicy: { readOnlyReason: 'other owner' } },
   { selectedPolicy: { deleteDisabledReason: 'derived version' } },
 ])

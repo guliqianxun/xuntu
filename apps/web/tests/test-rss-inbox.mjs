@@ -20,6 +20,15 @@ import {
   readmeForDisplay,
   shortFeedSidebarTitle,
 } from '../src/library/rss-inbox-state.ts';
+import {
+  DEFAULT_SORTS,
+  keepInboxPlace,
+  keepMapPlace,
+  recallInboxPlace,
+  sortContextOf,
+} from '../src/library/inbox-place.ts';
+import { buildRecommendUrl, parseRecommendUrl, recommendFeedOf } from '../src/library/recommend.ts';
+import { MAP_CARD, mapLayout, mapRelations } from '../src/library/recommend-map-layout.ts';
 
 const EMOJI_OR_SYMBOL_RE = /[\p{Extended_Pictographic}★☆✓✔⚡📥⏰🔥]/u;
 
@@ -63,6 +72,39 @@ assert.equal(
 );
 assert.equal(buildGithubTrendingTitle('all', 'daily'), 'GitHub Trending · All（日榜）');
 assert.equal(buildGithubTrendingTitle('Rust', 'weekly'), 'GitHub Trending · Rust（周榜）');
+
+const recommendUrl = buildRecommendUrl('local:ab12', ' "sea fog" AND (satellite OR 预报) ');
+assert.ok(recommendUrl.startsWith('https://api.openalex.org/works?collection='));
+assert.deepEqual(parseRecommendUrl(recommendUrl), {
+  collectionId: 'local:ab12',
+  keywords: '"sea fog" AND (satellite OR 预报)',
+});
+
+const recommendFeed = { id: 'f1', source_kind: 'openalex', feed_url: recommendUrl };
+const plainFeed = { id: 'f2', source_kind: 'rss', feed_url: 'https://example.org/?collection=x' };
+assert.equal(recommendFeedOf([plainFeed, recommendFeed], 'local:ab12'), recommendFeed);
+assert.equal(recommendFeedOf([plainFeed, recommendFeed], 'x'), undefined);
+
+// The inbox's place: what is in view decides the order until the reader says otherwise, and what
+// was kept survives a partial change, an older record and storage that cannot be used.
+assert.equal(DEFAULT_SORTS[sortContextOf('unread', true)], 'hot_desc');
+assert.equal(DEFAULT_SORTS[sortContextOf('unread', false)], 'source_desc');
+assert.equal(DEFAULT_SORTS[sortContextOf('follow_up_due', true)], 'follow_up_asc');
+assert.equal(recallInboxPlace().view, 'unread', 'no storage: the beginning');
+const stored = new Map();
+globalThis.sessionStorage = {
+  getItem: (key) => stored.get(key) ?? null,
+  setItem: (key, value) => stored.set(key, value),
+};
+keepInboxPlace({ feedId: 'f1', map: true });
+keepMapPlace('f1', { chosenUid: 'openalex:W1', fullscreen: false, viewport: null });
+keepInboxPlace({ view: 'all' });
+assert.equal(recallInboxPlace().feedId, 'f1');
+assert.equal(recallInboxPlace().view, 'all');
+assert.equal(recallInboxPlace().maps.f1.chosenUid, 'openalex:W1');
+stored.forEach((_value, key) => stored.set(key, '{not json'));
+assert.equal(recallInboxPlace().feedId, '', 'unreadable record: the beginning');
+delete globalThis.sessionStorage;
 
 // 3. Interval & timer formatting
 assert.equal(formatIntervalShort(-1, 360), '手动');
@@ -121,6 +163,71 @@ assert.deepEqual(entryBadgeInfo({ source_kind: 'rss', arxiv_id: null }), {
   label: 'RSS',
   className: 'is-rss',
 });
+
+assert.equal(entryBadgeInfo({ source_kind: 'openalex', arxiv_id: '2602.00001' }).label, '荐');
+assert.deepEqual(
+  entryMetricPills({
+    feed_title: '海雾',
+    metrics: { lane: 'root', why: '…', venue: 'Remote Sensing', cited_by_count: 0 },
+  }),
+  ['共同引用', 'Remote Sensing'],
+);
+
+const labelled = {
+  feed_title: '海雾',
+  metrics: { lane: 'new', venue: 'Remote Sensing', publisher: 'MDPI', top_percent: 10 },
+};
+assert.deepEqual(entryMetricPills(labelled, ['publisher', 'standing']), ['MDPI', '同领域前 10%']);
+assert.deepEqual(entryMetricPills(labelled, []), []);
+
+const node = (date) => ({ uid: date, title: date, date, lane: 'new', cited_by_count: 0 });
+const citationMap = {
+  nodes: [node('1995-09'), node('2020-01'), node('2020-05'), node('')],
+  cites: [
+    [1, 0],
+    [2, 0],
+    [2, 1],
+  ],
+  trunk: [0, 1, 2],
+  unresolved: 0,
+  left_out: 0,
+};
+const layout = mapLayout(citationMap);
+assert.deepEqual(
+  layout.bands.map((band) => band.label),
+  ['1995', '2020', '未知'],
+);
+assert.equal(new Set([0, 1, 2].map((index) => layout.cards[index].x)).size, 1, 'one trunk column');
+assert.ok(layout.cards[3].x > layout.cards[2].x, 'the rest stands beside the trunk');
+// Years without a trunk paper join the next that has one, as long as they fit beside it.
+const sparse = mapLayout({
+  nodes: ['1984', '1995', '2002', '2012', '2014', '2020', '2021'].map((year) => node(`${year}-01`)),
+  cites: [],
+  trunk: [1, 2, 5],
+  unresolved: 0,
+  left_out: 0,
+});
+assert.deepEqual(
+  sparse.bands.map((band) => band.label),
+  ['1984–1995', '2002', '2012–2020', '2021'],
+);
+assert.equal(sparse.cards[0].y, sparse.cards[1].y);
+
+const crowded = {
+  nodes: Array.from({ length: 11 }, () => node('2026-01')),
+  cites: [],
+  trunk: [0, 1, 2, 3],
+  unresolved: 0,
+  left_out: 0,
+};
+const placed = mapLayout({ ...crowded, nodes: [...crowded.nodes, node('2027-01')] }).cards;
+placed.forEach((a, i) =>
+  placed.slice(i + 1).forEach((b) => {
+    const apart = Math.abs(a.x - b.x) >= MAP_CARD.width || Math.abs(a.y - b.y) >= MAP_CARD.height;
+    assert.ok(apart, 'cards never overlap, between years neither');
+  }),
+);
+assert.deepEqual(mapRelations(citationMap, 1), { cites: [0], citedBy: [2] });
 
 const pills = entryMetricPills({
   id: 'e1',

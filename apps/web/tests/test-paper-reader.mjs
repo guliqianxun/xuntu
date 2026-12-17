@@ -182,17 +182,14 @@ const navigate = runInNewContext(navigationCode + '\nnavigateAnchor;', {
   pane: { current: { scrollIntoView: () => {} } },
 });
 const fixedAnchor = { ...first.annotations[0], source_sha256: empty.source_sha256 };
-assert.equal(navigate('first', fixedAnchor), '');
+assert.equal(navigate(fixedAnchor), '');
 assert.deepEqual(navigationEvents[0], ['page', 1]);
 assert.match(navigationEvents.at(-1)[1], /已定位保存的 PDF 出处/);
 navigationEvents.length = 0;
-assert.equal(navigate('deleted', { ...fixedAnchor, id: 'deleted' }), '');
+assert.equal(navigate({ ...fixedAnchor, id: 'deleted' }), '');
 assert.match(navigationEvents.at(-1)[1], /固定的历史出处/);
 navigationEvents.length = 0;
-assert.equal(
-  navigate(null, { source_sha256: empty.source_sha256, position: { pageIndex: 0 } }),
-  '',
-);
+assert.equal(navigate({ source_sha256: empty.source_sha256, position: { pageIndex: 0 } }), '');
 assert.match(navigationEvents.at(-1)[1], /历史高亮未重新绘制/);
 for (const anchor of [
   null,
@@ -200,7 +197,7 @@ for (const anchor of [
   { ...fixedAnchor, position: { pageIndex: 1 } },
 ]) {
   navigationEvents.length = 0;
-  assert.ok(navigate(null, anchor), 'Unavailable sources must still report an error');
+  assert.ok(navigate(anchor), 'Unavailable sources must still report an error');
   assert.equal(navigationEvents.length, 0);
 }
 console.log(

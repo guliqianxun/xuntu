@@ -1,10 +1,20 @@
 /** 译 / 查 for the live selection. Shared by the PDF and web readers; no React, no DOM. */
 
+import { loadPreferences } from '../app/app-preferences.ts';
+import { serverText } from '../app/i18n.ts';
+import type { ReadingPlace } from './reading-place';
+
 export type GlossTerm = { term: string; sense: string; is_name: boolean };
 export type SelectionTranslation = { translation: string; terms: GlossTerm[] };
 
 /** A passage of original text: `page` for a PDF, `block_id` for a web snapshot. */
-export type LookupHit = { page: number | null; block_id: string | null; snippet: string };
+type HitPlace = { page: number | null; block_id: string | null };
+export type LookupHit = HitPlace & { snippet: string };
+/** Show a hit: in this document, or in the one `paperId` names. */
+export type ShowHit = (hit: HitPlace, paperId?: string) => void;
+/** What the reader can be asked to show for a hit; nothing when the index knows no place. */
+export const placeOfHit = (hit: HitPlace): ReadingPlace | undefined =>
+  hit.page ? { page: hit.page, fraction: 0 } : hit.block_id ? { block: hit.block_id } : undefined;
 export type LookupResult = {
   term: string;
   /** False: this document's text is not indexed yet (an unparsed PDF), so `here` is empty. */
@@ -23,9 +33,6 @@ export type LookupResult = {
     here: boolean;
   }[];
 };
-
-/** Where a result shows: one card in the sidebar (译查合一), or under the selection pill (分开). */
-export type GlossPlacement = 'sidebar' | 'pill';
 
 export type Pending<T> =
   { status: 'loading' } | { status: 'error'; message: string } | { status: 'done'; result: T };
@@ -53,7 +60,9 @@ async function post<T>(url: string, payload: unknown, failure: string, fetcher: 
   const body = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(
-      typeof body?.detail === 'string' ? body.detail : `${failure} (${response.status})`,
+      typeof body?.detail === 'string'
+        ? serverText(body.detail)
+        : `${failure} (${response.status})`,
     );
   }
   return body as T;
@@ -65,9 +74,14 @@ export async function translateSelection(
   context: string,
   fetcher: GlossFetch = fetch,
 ): Promise<SelectionTranslation> {
+  const { translateTo } = loadPreferences();
   const body = await post<SelectionTranslation>(
     `/api/papers/${encodeURIComponent(paperId)}/translate-selection`,
-    { quote, context: context.slice(0, 2000) },
+    {
+      quote,
+      context: context.slice(0, 2000),
+      ...(translateTo !== 'interface' && { target: translateTo }),
+    },
     '翻译失败',
     fetcher,
   );
@@ -154,7 +168,12 @@ export function glossComment(quote: string, result: SelectionTranslation): strin
   return short ? `${quote.trim()}：${result.translation}` : result.translation;
 }
 
-/** Below 900px the sidebar covers the page, so a result there would hide the text it explains. */
-export function glossInSidebar(placement: GlossPlacement, viewportWidth: number): boolean {
-  return placement === 'sidebar' && viewportWidth > 900;
+/**
+ * A result shows where the reader is already looking: the sidebar card only while the sidebar is
+ * open on 「所有标注」, otherwise under the selection. Asking never opens the sidebar or switches
+ * its tab. Below 900px the sidebar covers the page, so a result there would hide the text it
+ * explains.
+ */
+export function glossInSidebar(viewportWidth: number, notesOpen: boolean, tab: string): boolean {
+  return viewportWidth > 900 && notesOpen && tab === 'annotations';
 }

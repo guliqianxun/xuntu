@@ -21,6 +21,7 @@ export type EntityRowCardProps = {
   actions?: ReactNode;
   expandedContent?: ReactNode;
   className?: string;
+  id?: string;
   'data-paper-id'?: string;
   children?: ReactNode;
 };
@@ -46,6 +47,7 @@ export function EntityRowCard({
   actions,
   expandedContent,
   className,
+  id,
   'data-paper-id': dataPaperId,
   children,
 }: EntityRowCardProps) {
@@ -67,6 +69,7 @@ export function EntityRowCard({
   return (
     <Tag
       className={classes}
+      id={id}
       data-paper-id={dataPaperId}
       draggable={draggable || undefined}
       onDragStart={onDragStart}

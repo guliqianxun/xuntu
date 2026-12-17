@@ -7,14 +7,18 @@ import * as geometry from '../src/reader/continuous-pdf-state.ts';
 
 const identity = { paperId: 'paper-A', sourceSha256: 'a'.repeat(64), pageCount: 6 };
 const saved = {
-  schema: 'xuntu-reading-progress@1',
+  schema: 'xuntu-reading-progress@2',
   paper_id: identity.paperId,
   source_sha256: identity.sourceSha256,
   page_count: 6,
   page_index: 3,
   fraction: 0.42,
   zoom: 1.25,
+  updated_at: 1000,
 };
+// As browsers kept it before places had a time.
+const legacy = { ...saved, schema: 'xuntu-reading-progress@1' };
+delete legacy.updated_at;
 const values = new Map();
 const writes = [];
 const storage = {
@@ -27,6 +31,18 @@ const storage = {
 const key = progress.readingProgressKey(identity);
 values.set(key, JSON.stringify(saved));
 assert.deepEqual(progress.readReadingProgress(identity, () => storage).progress, saved);
+values.set(key, JSON.stringify(legacy));
+assert.deepEqual(
+  progress.readReadingProgress(identity, () => storage).progress,
+  { ...saved, updated_at: 0 },
+  'a place without a time is read, as one of unknown age',
+);
+values.set(key, JSON.stringify({ ...saved, updated_at: Date.now() / 1000 + 3600 }));
+assert.equal(
+  progress.readReadingProgress(identity, () => storage).progress.updated_at,
+  0,
+  'a time still to come is not trusted',
+);
 for (const patch of [
   { extra: 1 },
   { page_index: -1 },
@@ -39,6 +55,9 @@ for (const patch of [
   { zoom: 9 },
   { zoom: 0.2 },
   { zoom: true },
+  { updated_at: -1 },
+  { updated_at: NaN },
+  { updated_at: undefined },
   { page_count: 7 },
   { paper_id: 'other' },
   { source_sha256: 'b'.repeat(64) },
@@ -59,25 +78,19 @@ const denied = () => {
 };
 assert.equal(progress.readReadingProgress(identity, denied).unavailable, true);
 assert.equal(progress.readReadingProgress(identity, () => ({ getItem: denied })).unavailable, true);
-let failures = 0;
-const blockedWriter = progress.createProgressWriter(identity, () => failures++, denied);
-blockedWriter.record(saved);
-blockedWriter.flush();
-assert.equal(failures, 1);
-const writer = progress.createProgressWriter(
-  identity,
-  () => assert.fail(),
-  () => storage,
-);
-writer.record(saved);
-writer.flush();
-writer.record(saved);
-writer.flush();
-assert.equal(writes.length, 1, 'deduplicate the same position');
+const accepted = [];
+const writer = progress.createProgressWriter(identity, (value) => accepted.push(value), 60_000);
 writer.record({ ...saved, page_index: 4 });
 writer.record({ ...saved, page_index: 5 });
+writer.record({ ...saved, page_index: 9 });
+assert.equal(accepted.length, 0, 'writes are throttled');
 writer.flush();
-assert.equal(JSON.parse(writes.at(-1)[1]).page_index, 5, 'flush the latest accepted sample');
+writer.flush();
+assert.deepEqual(
+  accepted.map((value) => value.page_index),
+  [5],
+  'flush the latest accepted sample, once',
+);
 const otherIdentity = { ...identity, sourceSha256: 'b'.repeat(64) };
 assert.notEqual(progress.readingProgressKey(otherIdentity), key);
 assert.equal(progress.readReadingProgress(otherIdentity, () => storage).progress, null);
@@ -89,9 +102,38 @@ const hookSource = ts.transpileModule(
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   },
 ).outputText;
-function mountReader(readerIdentity = identity, storageProvider = () => storage) {
+/** The library, answering when told to. */
+function createLibrary() {
+  const library = { saved: [], asked: 0 };
+  library.answer = new Promise((resolve, reject) => {
+    library.say = async (value) => {
+      if (value instanceof Error) reject(value);
+      else resolve(value);
+      await settle();
+    };
+  });
+  return library;
+}
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+class Element {
+  constructor(inPages) {
+    this.inPages = inPages;
+  }
+  closest(selector) {
+    return selector === '.paper-reader-canvas' ? this : null;
+  }
+  querySelector(selector) {
+    return this.inPages && selector === '.continuous-pdf-pages' ? {} : null;
+  }
+}
+function mountReader(
+  readerIdentity = identity,
+  storageProvider = () => storage,
+  library = createLibrary(),
+) {
   const slots = [],
     listeners = new Map();
+  const timers = [];
   let cursor = 0,
     effects = [];
   const sameDeps = (a, b) =>
@@ -134,15 +176,26 @@ function mountReader(readerIdentity = identity, storageProvider = () => storage)
         : {
             ...progress,
             readReadingProgress: (id) => progress.readReadingProgress(id, storageProvider),
-            createProgressWriter: (id, fail) =>
-              progress.createProgressWriter(id, fail, storageProvider),
+            saveBrowserProgress: (id, value) =>
+              progress.saveBrowserProgress(id, value, storageProvider),
+            loadLibraryProgress: () => {
+              library.asked += 1;
+              return library.answer;
+            },
+            saveLibraryProgress: (_id, value) => void library.saved.push(value),
           },
+    Element,
+    setTimeout: (fn) => timers.push(fn),
+    clearTimeout: (id) => delete timers[id - 1],
     window: {
       addEventListener: (event, fn) => listeners.set(event, fn),
       removeEventListener: (event) => listeners.delete(event),
     },
   });
   return {
+    library,
+    touch: (inPages = true) => listeners.get('wheel')({ target: new Element(inPages) }),
+    runTimers: () => timers.splice(0).forEach((fn) => fn?.()),
     render(active = true) {
       cursor = 0;
       effects = [];
@@ -172,9 +225,23 @@ sample(state, 0);
 reader.flush();
 assert.equal(writes.length, 0);
 state = reader.render();
+sample(state, 3, 0.42);
+sample(state, 3, 0.421);
+reader.flush();
+assert.equal(writes.length, 0, 'coming to rest on the saved place is not reading it again');
 sample(state, 4);
 reader.flush();
 assert.equal(JSON.parse(values.get(key)).page_index, 4);
+assert.ok(JSON.parse(values.get(key)).updated_at > 1000);
+assert.deepEqual(
+  reader.library.saved.map((value) => value.page_index),
+  [4],
+  'a closing page hands its last place to the library too',
+);
+writes.length = 0;
+sample(state, 4, 0.501);
+reader.flush();
+assert.equal(writes.length, 0, 'laying the same place out again does not make it newer');
 state.setZoom(1.5);
 state = reader.render();
 sample(state, 4);
@@ -184,9 +251,11 @@ reader.unmount();
 
 const oldReader = mountReader();
 state = oldReader.render();
+sample(state, 4);
 sample(state, 2, 0.2);
 const newReader = mountReader(otherIdentity);
 const newState = newReader.render();
+sample(newState, 0, 0);
 sample(newState, 5, 0.3);
 oldReader.unmount();
 newReader.unmount();
@@ -195,9 +264,130 @@ assert.equal(JSON.parse(values.get(progress.readingProgressKey(otherIdentity))).
 const deniedReader = mountReader(identity, denied);
 state = deniedReader.render();
 assert.match(state.progressNotice, /无法保存/);
+await deniedReader.library.say({ ...saved, page_index: 1 });
+state = deniedReader.render();
+assert.equal(state.navigation.page, 2, 'the library works without browser storage');
+sample(state, 1, 0.42);
 sample(state, 2);
 deniedReader.flush();
+assert.equal(deniedReader.library.saved.at(-1).page_index, 2);
 deniedReader.unmount();
+
+/** Opens the document with this in the browser, and returns the reader before the library answers. */
+function open(local) {
+  values.clear();
+  if (local) values.set(key, JSON.stringify(local));
+  const opened = mountReader();
+  opened.state = opened.render();
+  return opened;
+}
+const local = () => JSON.parse(values.get(key));
+
+// A browser with nothing of its own: wait for the library instead of showing page 1 first.
+let opened = open(null);
+assert.equal(opened.state.placed, false);
+await opened.library.say(saved);
+state = opened.render();
+assert.deepEqual(
+  [state.placed, state.page, state.navigation.page, state.navigation.fraction, state.zoom],
+  [true, 4, 4, 0.42, 1.25],
+);
+assert.deepEqual(local(), saved, 'kept here for the next time, with its own time');
+sample(state, 3, 0.4199);
+opened.flush();
+assert.equal(opened.library.saved.length, 0, 'what came from the library is not sent back as new');
+opened.unmount();
+
+// Nothing anywhere, a library that fails, and one that is slow: page 1, without a word.
+for (const reply of [null, new Error('offline'), undefined]) {
+  opened = open(null);
+  if (reply === undefined) opened.runTimers();
+  else await opened.library.say(reply);
+  state = opened.render();
+  assert.deepEqual([state.placed, state.page, state.progressNotice], [true, 1, '']);
+  opened.unmount();
+}
+
+// A place kept here shows at once. The library's replaces it only when it is the later one.
+for (const [here, stored, page, sent] of [
+  [saved, { ...saved, page_index: 5, updated_at: 2000 }, 6, []],
+  [saved, { ...saved, page_index: 5, updated_at: 500 }, 4, [1000]],
+  [saved, null, 4, [1000]],
+  // From before places had a time: handed over, but never against what the library has.
+  [legacy, null, 4, [0]],
+  [legacy, { ...saved, page_index: 5, updated_at: 1 }, 6, []],
+  [legacy, { ...saved, page_index: 5, updated_at: 0 }, 6, []],
+]) {
+  opened = open(here);
+  assert.deepEqual([opened.state.placed, opened.state.page], [true, 4]);
+  await opened.library.say(stored);
+  state = opened.render();
+  assert.equal(state.navigation.page, page);
+  assert.deepEqual(
+    opened.library.saved.map((value) => value.updated_at),
+    sent,
+  );
+  assert.equal(local().page_index, page - 1);
+  opened.unmount();
+}
+opened = open(legacy);
+await opened.library.say(new Error('offline'));
+opened.unmount();
+assert.deepEqual(local(), legacy, 'kept for the next try when the library cannot be reached');
+
+// An answer that comes once reading has begun leaves the page alone.
+const late = { ...saved, page_index: 0, updated_at: Date.now() / 1000 };
+for (const begin of [
+  (it) => it.touch(),
+  (it) => {
+    sample(it.state, 3, 0.42);
+    sample(it.state, 3, 0.6);
+  },
+  (it) => it.state.navigate(4),
+  (it) => it.state.setZoom(1.5),
+]) {
+  opened = open(saved);
+  begin(opened);
+  opened.render();
+  await opened.library.say(late);
+  assert.equal(opened.render().navigation.page, 4);
+  opened.unmount();
+}
+opened = open(saved);
+opened.touch(false);
+await opened.library.say(late);
+assert.equal(opened.render().navigation.page, 1, 'nothing was on screen to read yet');
+opened.unmount();
+
+// Closed before the answer: no change to what is kept here.
+opened = open(saved);
+opened.unmount();
+await opened.library.say(late);
+assert.deepEqual(local(), saved);
+
+// What goes over the wire, and that a failed save stays quiet.
+const requests = [];
+globalThis.fetch = async (url, options) => {
+  requests.push([url, options]);
+  if (options.method === 'PUT') throw new TypeError('Failed to fetch');
+  const { source_sha256, page_index, fraction, zoom, updated_at } = saved;
+  return Response.json({ source_sha256, page_index, fraction, zoom, updated_at });
+};
+assert.deepEqual(await progress.loadLibraryProgress(identity), saved);
+progress.saveLibraryProgress(identity, saved);
+await settle();
+assert.equal(
+  requests[0][0],
+  `/api/papers/paper-A/reading-position?source_sha256=${identity.sourceSha256}`,
+);
+assert.equal(requests[1][1].keepalive, true, 'the last save outlives the page');
+assert.deepEqual(Object.keys(JSON.parse(requests[1][1].body)), [
+  'source_sha256',
+  'page_index',
+  'fraction',
+  'zoom',
+  'updated_at',
+]);
 
 // Run the production ContinuousPdfPages measurement/layout callbacks, including browser clamping.
 const component = ts.createSourceFile(
@@ -366,5 +556,5 @@ assert.equal(
 );
 
 console.log(
-  'Reading progress: strict storage, actual hook lifecycle, PDF geometry readiness and resize/clamp passed',
+  'Reading progress: strict storage, library sync, actual hook lifecycle, PDF geometry readiness and resize/clamp passed',
 );

@@ -31,5 +31,5 @@
   color: var(--status-warn-ink);
   background: var(--status-warn-bg);
   border-bottom: 1px solid var(--status-warn-border);
-  font-size: 12px;
+  font-size: var(--text-ui);
 }

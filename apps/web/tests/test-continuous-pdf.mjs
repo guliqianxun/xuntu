@@ -90,7 +90,6 @@ const capture = runInNewContext(code + '\ncaptureSelection;', {
   conflict: false,
   pendingSave: { current: null },
   capturedSelection: { current: null },
-  noteStatus: { busy: false },
   machineLayout: null,
   page: 1,
   window: { getSelection: () => selection },

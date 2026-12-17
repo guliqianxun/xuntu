@@ -1,0 +1,221 @@
+/* Sits on the shared canvas (ui/canvas.css); only its own cards and lines are here. */
+.recommend-map .object-canvas-viewport {
+  /* What the window leaves below the inbox heading, so the whole canvas is on screen at once. */
+  height: max(440px, calc(100dvh - 336px));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.recommend-map.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--bg-app);
+}
+.recommend-map.is-fullscreen .object-canvas-viewport {
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+}
+.recommend-map.is-fullscreen .map-note {
+  display: none;
+}
+.map-feedback {
+  position: absolute;
+  z-index: 8;
+  top: 10px;
+  left: 50%;
+  max-width: min(560px, calc(100% - 20px));
+  transform: translateX(-50%);
+}
+.map-note {
+  margin: 8px 0 0;
+  font-size: var(--text-ui);
+  line-height: 1.6;
+  color: var(--ink-muted);
+}
+.map-line {
+  fill: none;
+  stroke: var(--ink-faint);
+  stroke-width: 1;
+}
+.map-line.is-backdrop {
+  opacity: 0.28;
+}
+.map-line.is-trunk {
+  stroke: var(--accent-solid);
+  stroke-width: 4;
+  opacity: 0.5;
+}
+.map-line.is-cites {
+  stroke: var(--accent-solid);
+  stroke-width: 2.5;
+}
+.map-line.is-cited-by {
+  stroke: var(--brand-spark);
+  stroke-width: 2.5;
+}
+.has-chosen .map-line.is-backdrop {
+  opacity: 0.1;
+}
+.has-chosen .map-line.is-trunk {
+  opacity: 0.2;
+}
+.map-year {
+  position: absolute;
+  left: 0;
+  display: grid;
+  align-content: center;
+  width: 46px;
+  height: 72px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+.map-node {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  gap: 2px;
+  align-content: center;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-left: 5px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.map-node:hover {
+  background: var(--surface-hover);
+}
+.map-node:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.map-node[aria-pressed='true'] {
+  z-index: 4;
+  border-color: var(--accent-solid);
+  background: var(--accent-soft);
+}
+.has-chosen .map-node:not(.is-related, [aria-pressed='true']) > * {
+  opacity: 0.35;
+}
+.map-node.is-mine {
+  border-left-color: var(--accent-solid);
+}
+.map-node.is-new {
+  border-left-color: var(--status-info-ink);
+}
+.map-node.is-catch_up {
+  border-left-color: var(--status-purple-ink);
+}
+.map-node.is-root {
+  border-left-color: var(--quote-border);
+}
+.map-node-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--text-ui);
+  line-height: 1.4;
+}
+.map-node small {
+  overflow: hidden;
+  font-size: var(--text-aux);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-muted);
+}
+.is-far .map-node small {
+  display: none;
+}
+.is-far .map-node-title {
+  -webkit-line-clamp: 3;
+  font-size: 17px;
+  line-height: 1.2;
+}
+.is-far .map-year {
+  font-size: 19px;
+}
+.map-detail {
+  position: absolute;
+  z-index: 6;
+  display: grid;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-popover);
+  user-select: text;
+  cursor: auto;
+  touch-action: pan-y;
+}
+.map-detail > p {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0;
+  padding: 7px 8px 7px 14px;
+  border-bottom: 1px solid var(--line-subtle);
+  background: var(--surface-subtle);
+  font-size: var(--text-body);
+  color: var(--ink-secondary);
+}
+.map-detail > p i {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  margin-right: 6px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+.map-detail > p i.is-cites {
+  background: var(--accent-solid);
+}
+.map-detail > p i.is-cited-by {
+  background: var(--brand-spark);
+}
+.map-detail > p button {
+  margin-left: auto;
+  padding: 2px 9px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 16px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.map-detail > p button:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+/* The inbox card as it is, less what would make it taller than the room beside a node. */
+.map-detail .inbox-entry-item {
+  border: 0;
+  box-shadow: none;
+}
+.map-detail .inbox-entry-summary:not(.is-expanded),
+.map-detail .inbox-timestamps {
+  display: none;
+}
+.map-detail-mine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  font-size: var(--text-body);
+}
+.map-detail-mine button {
+  flex: none;
+}

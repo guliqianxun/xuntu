@@ -2,6 +2,7 @@ import './app/crypto-compat';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from './app/api';
+import { currentLocale, resolveLocale } from './app/i18n';
 import { track } from './app/usage';
 import { CRITIQUE_CHANGED, type CritiqueChangedDetail } from './critique/critique';
 import { LatexMacrosProvider } from './ui/latex-macros';
@@ -30,7 +31,17 @@ import type { AnalyticsTab, LibraryHealthFilter } from './library/AnalyticsCente
 import type { WebImportJob } from './library/WebImportDialog';
 import { useWebImportJobs } from './library/useWebImportJobs';
 import { DATA_MIGRATION_EVENT, type LibraryPaper as Paper } from './library/library-state';
+import {
+  goTo,
+  paperInUrl,
+  placeEntry,
+  settleHere,
+  type ReadingPlace,
+} from './reader/reading-place';
 import './style.css';
+
+/** Which side of a PDF with an HTML companion shows a place: pages are the PDF's, blocks the HTML's. */
+const companionViewOf = (place?: ReadingPlace) => (place && 'block' in place ? 'html' : 'pdf');
 
 const PaperReader = lazy(() =>
   import('./reader/PaperReader').then((mod) => ({ default: mod.PaperReader })),
@@ -53,7 +64,9 @@ const OnboardingGuideDialog = lazy(() =>
 function App() {
   const [preferences, setPreferences] = useState(loadPreferences);
   function updatePreferences(value: AppPreferences) {
-    setPreferences(savePreferences(localStorage, value));
+    const saved = savePreferences(localStorage, value);
+    setPreferences(saved);
+    if (resolveLocale(saved.locale) !== currentLocale()) location.reload();
   }
   const { themeMode, pdfPageTone } = preferences;
   useEffect(() => {
@@ -163,18 +176,6 @@ function App() {
   }, [hasActiveParse, refresh]);
   const [companionViewMode, setCompanionViewMode] = useState<'pdf' | 'html'>('pdf');
   const [syncingCompanionId, setSyncingCompanionId] = useState<string | null>(null);
-  const [requestedPdfJump, setRequestedPdfJump] = useState<{ page: number; nonce: string } | null>(
-    null,
-  );
-  const [requestedHtmlJumpBlock, setRequestedHtmlJumpBlock] = useState<{
-    blockId: string;
-    nonce: string;
-  } | null>(null);
-  useEffect(() => {
-    setCompanionViewMode('pdf');
-    setRequestedPdfJump(null);
-    setRequestedHtmlJumpBlock(null);
-  }, [paperId]);
   const handleSyncCompanionHtml = useCallback(
     async (targetPaperId: string) => {
       setSyncingCompanionId(targetPaperId);
@@ -231,30 +232,39 @@ function App() {
   }, [recordPaperOpened]);
   useEffect(() => {
     const onPop = () => {
+      // Coming back is staying, also to or from a document with no reader on screen.
+      settleHere();
       if (navigationBlocked) return;
-      const nextId = new URLSearchParams(location.search).get('paper');
-      if (nextId && !paperId) {
-        savedScrollYRef.current = window.scrollY;
-        recordPaperOpened(nextId);
-      }
+      const nextId = paperInUrl();
+      if (nextId && !paperId) savedScrollYRef.current = window.scrollY;
+      if (nextId && nextId !== paperId) recordPaperOpened(nextId);
+      const { next, at } = placeEntry();
+      const place = next ?? at;
+      if (place || nextId !== paperId) setCompanionViewMode(companionViewOf(place));
       setPaperId(nextId);
     };
+    // Back pressed while a save held the page: follow it as soon as the save is done.
+    if (paperInUrl() !== paperId) onPop();
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, [navigationBlocked, paperId, recordPaperOpened]);
   const consumeScrollRestore = useCallback(() => {
     savedScrollYRef.current = 0;
   }, []);
-  function open(id: string | null) {
-    if (navigationBlocked) return;
+  /** Open a document (null: the library), at a place in it if given; Back returns to this one. */
+  function open(id: string | null, place?: ReadingPlace) {
+    if (id === paperId && !place) return;
+    const view = companionViewOf(place);
+    const changesView = Boolean(place) && hasReadyCompanionHtml && view !== companionViewMode;
+    if (navigationBlocked && (id !== paperId || changesView)) return;
     if (id && !paperId) {
       savedScrollYRef.current = window.scrollY;
     }
-    if (id) {
-      recordPaperOpened(id);
-    }
+    if (id && id !== paperId) recordPaperOpened(id);
+    goTo(id, place);
     setPaperId(id);
-    history.pushState({}, '', id ? `?paper=${encodeURIComponent(id)}` : location.pathname);
+    if (id !== paperId) setCompanionViewMode(view);
+    else if (changesView) switchCompanionView(view);
   }
   useEffect(() => {
     const onGlobalKeyDown = (event: KeyboardEvent) => {
@@ -397,6 +407,7 @@ function App() {
                       title={activePaper.title}
                       sourceSha256={activePaper.sha256}
                       renderMath={preferences.renderMath}
+                      onOpenPaper={open}
                       onNavigationBlockedChange={setNavigationBlocked}
                     />
                   ) : activePaper.readable === false ? (
@@ -411,20 +422,13 @@ function App() {
                       guidePageCount={activePaper.page_count}
                       renderMath={preferences.renderMath}
                       hasCompanionPdf
-                      requestedJumpBlock={requestedHtmlJumpBlock}
-                      onJumpToPdfPage={(targetPage) => {
-                        switchCompanionView('pdf');
-                        setRequestedPdfJump({
-                          page: targetPage,
-                          nonce: `${targetPage}-${Date.now()}`,
-                        });
-                      }}
+                      onJumpToPdfPage={(page) => open(activePaper.id, { page, fraction: 0 })}
+                      onOpenPaper={open}
                       onNavigationBlockedChange={setNavigationBlocked}
                     />
                   ) : (
                     <PaperReader
                       defaultTextLayerMode={preferences.textLayerMode}
-                      glossPlacement={preferences.glossPlacement}
                       paperId={activePaper.id}
                       title={activePaper.title}
                       sourceSha256={activePaper.sha256}
@@ -435,18 +439,12 @@ function App() {
                       canSyncCompanionHtml={canSyncCompanion}
                       syncingCompanionHtml={syncingCompanionId === activePaper.id}
                       onSyncCompanionHtml={() => void handleSyncCompanionHtml(activePaper.id)}
-                      requestedJumpPage={requestedPdfJump}
                       onJumpToCompanionBlock={
                         hasReadyCompanionHtml
-                          ? (blockId) => {
-                              switchCompanionView('html');
-                              setRequestedHtmlJumpBlock({
-                                blockId,
-                                nonce: `${blockId}-${Date.now()}`,
-                              });
-                            }
+                          ? (block) => open(activePaper.id, { block })
                           : undefined
                       }
+                      onOpenPaper={open}
                       onNavigationBlockedChange={setNavigationBlocked}
                     />
                   )}
@@ -528,18 +526,12 @@ function App() {
               currentPaperTitle={papers.find((item) => item.id === paperId)?.title ?? null}
               onOpenPaper={(id) => open(id)}
               onJumpToCitation={(targetId, cite) => {
-                if (targetId !== paperId) {
-                  open(targetId);
-                }
-                if (cite.page !== undefined) {
-                  if (companionViewMode === 'html') {
-                    setCompanionViewMode('pdf');
-                  }
-                  setRequestedPdfJump({
-                    page: cite.page,
-                    nonce: `${targetId}-p${cite.page}-${Date.now()}`,
-                  });
-                }
+                const target = papers.find((item) => item.id === targetId);
+                const place =
+                  cite.page !== undefined && target?.media_kind !== 'web'
+                    ? { page: cite.page, fraction: 0 }
+                    : undefined;
+                if (place || targetId !== paperId) open(targetId, place);
               }}
               onOrganizationChanged={() => setOrganizationRefreshKey((k) => k + 1)}
               onPapersChanged={() => void refresh()}

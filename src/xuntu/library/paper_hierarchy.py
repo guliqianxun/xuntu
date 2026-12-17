@@ -38,6 +38,10 @@ OPTIONAL_PAPER_TABLES = (
     "paper_verdicts",
     "paper_problems",
     "paper_review_suggestions",
+    "paper_conversations",
+    "paper_conversation_links",
+    "sync_received",
+    "reading_positions",
 )
 
 

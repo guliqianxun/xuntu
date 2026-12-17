@@ -34,12 +34,15 @@ export function BatchImportDialog({
   organization,
   defaultCollectionId = null,
   onClose,
+  onMetadata,
   onJobsQueued,
   onCompleted,
 }: {
   organization: Organization | null;
   defaultCollectionId?: string | null;
   onClose: () => void;
+  /** An uploaded paper got its title and authors. */
+  onMetadata: () => void;
   onJobsQueued: (jobs: WebImportJob[]) => void;
   onCompleted: (summary: BatchSummaryReport) => void;
 }) {
@@ -160,7 +163,7 @@ export function BatchImportDialog({
         const file = files[idx];
         setProgressText(`正在导入本地文件 ${idx + 1} / ${files.length}：${file.name}`);
         try {
-          const imported = await uploadSingleLocalFile(file);
+          const imported = await uploadSingleLocalFile(file, onMetadata);
           uploadedIds.push(imported.id);
         } catch (failure) {
           failures.push({ label: file.name, error: (failure as Error).message });

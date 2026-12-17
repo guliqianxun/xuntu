@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import type { TextLayerMode } from './automatic-text-layer';
 import { ReaderIcon } from './ReaderIcon';
 import { READER_ZOOM_LEVELS } from './reading-progress';
+import { copyPaperBibtex } from '../library/copy-bibtex';
 import { track } from '../app/usage';
 
 export type ReaderViewMode = 'pdf' | 'split' | 'parsed';
@@ -98,6 +99,88 @@ export function ReaderPageControls({
           {zoomOptions}
         </select>
       </label>
+    </>
+  );
+}
+
+function goBackToPlace() {
+  track('reader.back');
+  history.back();
+}
+
+/** After a jump: back to the place it was made from. The same step as the browser's own Back. */
+export function ReaderBackButton({ to }: { to: string | null }) {
+  useEffect(() => {
+    if (!to) return;
+    // Browsers have this key; the desktop shell does not, and there it must never pass the first page.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'ArrowLeft' || !event.altKey || event.ctrlKey || event.shiftKey) return;
+      if (event.target instanceof Element && event.target.closest('input, textarea, select'))
+        return;
+      event.preventDefault();
+      goBackToPlace();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [to]);
+  if (!to) return null;
+  return (
+    <button
+      type="button"
+      className="reader-back-place"
+      title={`回到${to}（Alt + ←）`}
+      onClick={goBackToPlace}
+    >
+      <span aria-hidden="true">↩</span>
+      <span>回到{to}</span>
+    </button>
+  );
+}
+
+/** Opens and closes the sidebar in both readers. Closed, it also says what it is. */
+export function ReaderSidebarButton({
+  paperId,
+  open,
+  onToggle,
+}: {
+  paperId: string;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`reader-icon-button${open ? '' : ' reader-sidebar-open'}`}
+      aria-label={open ? '收起阅读侧栏' : '打开阅读侧栏'}
+      aria-expanded={open}
+      aria-controls={`paper-notes-${paperId}`}
+      title={open ? '收起阅读侧栏' : '打开阅读侧栏：章节、图表公式、标注与笔记'}
+      onClick={onToggle}
+    >
+      <ReaderIcon name="notes" />
+      {!open && <span>侧栏</span>}
+    </button>
+  );
+}
+
+/** In the tools menu of both readers: cite what is being read without going back to the library. */
+export function CopyBibtexButton({ paperId }: { paperId: string }) {
+  const [result, setResult] = useState('');
+  return (
+    <>
+      <button
+        type="button"
+        className="button small"
+        onClick={() => {
+          copyPaperBibtex(paperId).then(
+            () => setResult('已复制 BibTeX，可以直接粘贴。'),
+            (failure: Error) => setResult(failure.message),
+          );
+        }}
+      >
+        复制 BibTeX
+      </button>
+      {result && <p role="status">{result}</p>}
     </>
   );
 }
@@ -254,6 +337,7 @@ export function ReaderToolsPopover({
           >
             打开原始 PDF ↗
           </a>
+          <CopyBibtexButton paperId={paperId} />
           <label>
             文字选择方式
             <select

@@ -1,6 +1,8 @@
-import type { NativeAnnotation, PdfPosition, SelectionExcerpt } from '../reader/paper-reader-state';
+import type { NativeAnnotation, PdfPosition } from '../reader/paper-reader-state';
 import type { MachineTextSource } from '../reader/machine-text-selection';
+import { serverText } from '../app/i18n.ts';
 import { positionPages } from '../reader/pdf-positions.mjs';
+import type { CanvasPortSide, CanvasViewport } from '../ui/canvas-geometry.ts';
 
 export type ReadingTab =
   'outline' | 'materials' | 'annotations' | 'framework' | 'relations' | 'details';
@@ -166,6 +168,7 @@ export const ATOMIC_INBOX_KINDS = {
   snippet: '原文摘记',
 } as const;
 export type AtomicInboxKind = keyof typeof ATOMIC_INBOX_KINDS;
+/** 笔记: a thought of the reader's own, or one imported. It is written and shown in the object stream. */
 export type AtomicInboxItem = {
   id: string;
   kind: AtomicInboxKind;
@@ -216,7 +219,7 @@ export type ReadingGuide = {
 export type ObjectCanvasNodeKind = 'note' | 'material' | 'group';
 export type ObjectCanvasEdgeKind =
   'supports' | 'illustrates' | 'limits' | 'compares' | 'questions' | 'leads_to';
-export type CanvasPortSide = 'top' | 'right' | 'bottom' | 'left';
+export type { CanvasPortSide };
 export type ObjectCanvasColor = 'teal' | 'amber' | 'rose' | 'slate' | 'violet';
 
 export type ObjectCanvasNode = {
@@ -246,11 +249,7 @@ export type ObjectCanvasEdge = {
   label: string;
 };
 
-export type ObjectCanvasViewport = {
-  panX: number;
-  panY: number;
-  zoom: number;
-};
+export type ObjectCanvasViewport = CanvasViewport;
 
 export type ObjectCanvasState = {
   version: 1;
@@ -315,16 +314,6 @@ export function sourceFromAnnotation(annotation: NativeAnnotation): ReadingSourc
       : {}),
   };
 }
-export function sourcesFromSelection(parts: SelectionExcerpt[]): ReadingSource[] {
-  return parts.map((part) => ({
-    page: part.position.pageIndex + 1,
-    quote: part.text,
-    position: structuredClone(part.position),
-    kind: 'text',
-    origin: 'selection',
-    ...(part.xuntu_text_source ? { machineText: structuredClone(part.xuntu_text_source) } : {}),
-  }));
-}
 export function appendSources(
   existing: ReadingSource[],
   incoming: ReadingSource[],
@@ -348,6 +337,29 @@ export function blankClaim(page: number): ReadingClaim {
     formula: '',
     reflection: '',
     relations: [],
+  };
+}
+
+export type GuideContents = { notes: number; board: number; claims: number; framework: boolean };
+
+/** What the reader has put in each view. The prepared example does not count until it is edited. */
+export function guideContents(guide: ReadingGuide): GuideContents {
+  const nodes = guide.objectCanvas?.nodes ?? [];
+  const claims = guide.example ? 0 : guide.claims.length;
+  return {
+    notes:
+      (guide.inbox?.length ?? 0) +
+      nodes.filter((node) => node.kind === 'note' && !isBoardNote(node)).length,
+    board: nodes.length,
+    claims,
+    framework:
+      !guide.example &&
+      (claims > 0 ||
+        !!guide.recall.trim() ||
+        Object.values(guide.framework).some((text) => text.trim()) ||
+        !!guide.argumentNotes?.length ||
+        !!guide.frameworkComparisons?.length ||
+        Object.values(guide.sources ?? {}).some((sources) => sources.length > 0)),
   };
 }
 
@@ -768,7 +780,7 @@ export function guideMarkdown(title: string, guide: ReadingGuide): string {
   const sources = (items: ReadingSource[] = []) => {
     for (const source of items) {
       lines.push(
-        `出处：PDF 第 ${source.page} 页${source.evidenceState === 'confirmed' ? ' · 已确认固化锚点' : ''}${source.machineText ? ' · 机器识别文字，未核验' : ''}。`,
+        `出处：PDF 第 ${source.page} 页${source.evidenceState === 'confirmed' ? ' · 出处已锁定' : ''}${source.machineText ? ' · 机器识别文字，未核验' : ''}。`,
       );
       if (source.quote) lines.push(`> ${source.quote.replace(/\n/g, '\n> ')}`);
       if (source.position) lines.push(`原文区域坐标：${JSON.stringify(source.position)}`);
@@ -839,7 +851,7 @@ export function guideMarkdown(title: string, guide: ReadingGuide): string {
     notes();
   }
   if (guide.inbox?.length) {
-    lines.push('### L0 原子收件箱（待归类）', '');
+    lines.push('### 笔记', '');
     for (const item of guide.inbox) {
       lines.push(
         `- [${ATOMIC_INBOX_KINDS[item.kind]} · ${FRAMEWORK_ATTRIBUTIONS[item.attribution]}] ${item.title || '未命名条目'}${item.body ? `：${item.body}` : ''}`,
@@ -975,7 +987,7 @@ async function parseGuideJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const body = await response.json().catch(() => ({ detail: response.statusText }));
     throw new Error(
-      typeof body?.detail === 'string' ? body.detail : `请求失败 (${response.status})`,
+      typeof body?.detail === 'string' ? serverText(body.detail) : `请求失败 (${response.status})`,
     );
   }
   return response.json() as Promise<T>;
@@ -1274,34 +1286,30 @@ export function addInboxItem(guide: ReadingGuide, item: AtomicInboxItem): Readin
   };
 }
 
-export function removeInboxItem(guide: ReadingGuide, id: string): ReadingGuide {
-  const next = (guide.inbox || []).filter((item) => item.id !== id);
-  return { ...guide, inbox: next };
+const BOARD_NOTE = 'note:';
+/** The id a note has on the board: the board shows the note itself, not a copy with its own life. */
+export const boardNoteId = (item: { id: string }) => BOARD_NOTE + item.id;
+/** Such a card stays on the board when its note has become a claim; it is no note of its own. */
+export const isBoardNote = (node: { id: string }) => node.id.startsWith(BOARD_NOTE);
+
+/**
+ * A draft saved over a copy that has moved on keeps the notes that copy gained: they came from
+ * elsewhere (an import, 寻之, an upgrade) and the draft never had the chance to know them.
+ */
+export function keepGainedNotes(draft: ReadingGuide, saved: ReadingGuide): ReadingGuide {
+  const known = new Set(draft.inbox?.map((item) => item.id));
+  const gained = (saved.inbox ?? []).filter((item) => !known.has(item.id));
+  return gained.length ? { ...draft, inbox: [...gained, ...(draft.inbox ?? [])] } : draft;
 }
 
-export function pinInboxItemSource(
-  guide: ReadingGuide,
-  itemId: string,
-  pinned: { anchor_id: string; pinned_at: number },
-): ReadingGuide {
-  const inbox = guide.inbox || [];
-  let changed = false;
-  const nextInbox = inbox.map((item) => {
-    if (item.id !== itemId || !item.source || item.source.evidenceState === 'confirmed') {
-      return item;
-    }
-    changed = true;
-    return {
-      ...item,
-      source: {
-        ...structuredClone(item.source),
-        evidenceState: 'confirmed' as const,
-        anchorId: pinned.anchor_id,
-        pinnedAt: pinned.pinned_at,
-      },
-    };
+/** What is written into a note on the board is written into the note. */
+export function withObjectCanvas(guide: ReadingGuide, canvas: ObjectCanvasState): ReadingGuide {
+  const nodes = new Map(canvas.nodes.map((node) => [node.id, node]));
+  const inbox = guide.inbox?.map((item) => {
+    const node = nodes.get(boardNoteId(item));
+    return node ? { ...item, title: node.title, body: node.markdown } : item;
   });
-  return changed ? { ...guide, inbox: nextInbox } : guide;
+  return { ...guide, objectCanvas: canvas, ...(inbox ? { inbox } : {}) };
 }
 
 export function promoteInboxItemToClaim(
@@ -1310,7 +1318,7 @@ export function promoteInboxItemToClaim(
   fallbackPage: number,
 ): { guide: ReadingGuide; claimId: string } {
   const item = (guide.inbox || []).find((candidate) => candidate.id === id);
-  if (!item) throw new Error('原子收件箱条目不存在。');
+  if (!item) throw new Error('这条笔记已经不在了。');
   const next = blankClaim(item.source?.page ?? Math.max(1, fallbackPage));
   next.title = item.title || '新的论点';
   next.statement = item.body || item.source?.quote || item.title;
@@ -1342,7 +1350,7 @@ export function attachInboxItemToClaim(
   noteKind?: keyof typeof ARGUMENT_NOTE_KINDS,
 ): { guide: ReadingGuide; noteId: string } {
   const item = (guide.inbox || []).find((candidate) => candidate.id === id);
-  if (!item) throw new Error('原子收件箱条目不存在。');
+  if (!item) throw new Error('这条笔记已经不在了。');
   if (!guide.claims.some((claim) => claim.id === claimId)) {
     throw new Error('目标论点不存在。');
   }

@@ -50,8 +50,9 @@ description: Xuntu UI Craft 与现代原生 Web 交互规范（基于 GoogleChro
    - 列表项（`.organized-paper-item`、`rss-entry-card`）启用：
      ```css
      content-visibility: auto;
-     contain-intrinsic-size: auto 76px;
+     contain-intrinsic-size: auto 112px;
      ```
+     数值取列表项的实际高度；改了字号或行内内容就重新量一次。
    - 注意：因为开启 `content-visibility: auto` 会建立布局/绘制 containment，任何弹出菜单都必须进入 Top Layer（原生 `[popover]`）或挂在列表外层，不可被卡片自身裁切。
 5. **渐进增强 `document.startViewTransition`**：
    - 视图切换（如分析中心 Tab 切换）通过安全封装 `if (document.startViewTransition && !reducedMotion)` 调用；不阻塞、不报错、在不支持浏览器中直接同步更新状态。
@@ -59,6 +60,7 @@ description: Xuntu UI Craft 与现代原生 Web 交互规范（基于 GoogleChro
 ## 3. TypeScript / React 工程约定
 
 - 不在 `@ts-ignore` 中逃避类型检查；实验性 CSS 属性（如 React inline `style` 中的 `anchorName`）使用明确的 `CSSProperties` 断言或 DOM `style.setProperty(...)`。
+- 字号只用 `tokens.css` 的三档：`--text-aux`（12px，页码、时间、计数、徽章）、`--text-ui`（13px，按钮、标签页、菜单、表单）、`--text-body`（14px，批注、笔记、摘录、译文、摘要、回答）；标题另定，界面文字不低于 12px。
 - 保持原有中文字体排版对比度（统一通过 `var(--accent-solid)`、`var(--bg-app)`、`var(--surface)`、`var(--line)` 等语义变量承载主题色与纸张层次）与紧凑高可读节奏。
 - 每次修改后运行 `npm run format && npm run check` 验证 ESLint、Prettier、31+ Node `.mjs` 单测、TypeScript strict 编译与 Vite 打包全绿。
 

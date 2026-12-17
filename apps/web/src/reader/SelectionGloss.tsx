@@ -1,5 +1,5 @@
 import { HIGHLIGHT_COLORS } from './highlight-editor-state';
-import type { Gloss, LookupHit, LookupResult, Pending } from './selection-gloss';
+import type { Gloss, LookupResult, Pending, ShowHit } from './selection-gloss';
 
 /** 紫色「解释」: the colour a kept gloss is saved in. */
 export const GLOSS_COLOR = HIGHLIGHT_COLORS[4].color;
@@ -7,8 +7,7 @@ export const GLOSS_COLOR = HIGHLIGHT_COLORS[4].color;
 type GlossActions = {
   /** 查 one of the words the translation named. */
   onLookupTerm: (term: string) => void;
-  /** Jump to a passage of this document. */
-  onJump: (hit: LookupHit) => void;
+  onJump: ShowHit;
 };
 
 function Status({ pending, loading }: { pending: Pending<unknown>; loading: string }) {
@@ -33,13 +32,7 @@ const whereOf = (hit: { page: number | null; block_id: string | null }) =>
   hit.page ? `p.${hit.page}` : hit.block_id || '';
 
 /** 查 · 本地: this document, the rest of the library, and the reader's earlier notes. */
-function LookupBody({
-  result,
-  onJump,
-}: {
-  result: LookupResult;
-  onJump: (hit: LookupHit) => void;
-}) {
+function LookupBody({ result, onJump }: { result: LookupResult; onJump: ShowHit }) {
   const empty = !result.here_count && !result.library.length && !result.kept.length;
   return (
     <div className="selection-gloss-lookup">
@@ -67,10 +60,16 @@ function LookupBody({
           <ul className="selection-gloss-hits">
             {result.kept.map((item) => (
               <li key={`${item.paper_id}:${item.highlight_id}`}>
-                <span className="selection-gloss-where">
-                  {item.here ? whereOf(item) || '本文' : item.title}
-                </span>
-                {item.comment}
+                <button
+                  type="button"
+                  title={item.here ? '跳到这一处' : '打开那篇，到这一处'}
+                  onClick={() => onJump(item, item.paper_id)}
+                >
+                  <span className="selection-gloss-where">
+                    {item.here ? whereOf(item) || '本文' : item.title}
+                  </span>
+                  {item.comment}
+                </button>
               </li>
             ))}
           </ul>
@@ -82,10 +81,16 @@ function LookupBody({
           <ul className="selection-gloss-hits">
             {result.library.map((item) => (
               <li key={item.paper_id}>
-                <span className="selection-gloss-where">
-                  {item.title} · {item.count} 处
-                </span>
-                {item.hits[0]?.snippet}
+                <button
+                  type="button"
+                  title="打开那篇，到这一处"
+                  onClick={() => onJump(item.hits[0], item.paper_id)}
+                >
+                  <span className="selection-gloss-where">
+                    {item.title} · {item.count} 处
+                  </span>
+                  {item.hits[0].snippet}
+                </button>
               </li>
             ))}
           </ul>
@@ -139,7 +144,7 @@ export function GlossBody({
 
 type KeepProps = { keepDisabled: boolean; onKeep: () => void };
 
-/** 分开: the result sits under the selection pill. */
+/** The result sits under the selection pill: the sidebar is closed or on another tab. */
 export function PillGloss({
   gloss,
   keepDisabled,
@@ -166,7 +171,7 @@ export function PillGloss({
   );
 }
 
-/** 译查合一: one card at the top of the annotations tab. */
+/** One card at the top of the annotations tab, while that tab is the one on screen. */
 export function GlossCard({
   gloss,
   keepDisabled,

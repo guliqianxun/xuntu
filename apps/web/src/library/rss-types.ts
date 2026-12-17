@@ -1,6 +1,6 @@
 export const RSS_CHANGED_EVENT = 'xuntu:rss-changed';
 
-export type RssSourceKind = 'rss' | 'hf_papers' | 'hf_models' | 'github_trending';
+export type RssSourceKind = 'rss' | 'hf_papers' | 'hf_models' | 'github_trending' | 'openalex';
 
 export type RssSchedulerStatus = {
   enabled: boolean;
@@ -70,6 +70,41 @@ export type RssEntryMetrics = {
   evals?: string[];
   gated?: boolean;
   file_count?: number;
+  /** Recommendations for a collection: which part they come from, and the reason shown. */
+  lane?: 'new' | 'catch_up' | 'root';
+  why?: string;
+  venue?: string | null;
+  cited_by_count?: number | null;
+  publisher?: string;
+  /** First author's institution. */
+  institution?: string;
+  work_type?: string;
+  topic?: string;
+  /** Among the most cited 1% or 10% of the same field, type and year. */
+  top_percent?: 1 | 10;
+  is_oa?: boolean;
+  retracted?: boolean;
+};
+
+export type RssMapNode = {
+  uid: string;
+  title: string;
+  /** YYYY-MM */
+  date: string;
+  lane: 'mine' | 'new' | 'catch_up' | 'root';
+  cited_by_count: number;
+  paper_id: string | null;
+};
+
+/** A collection with its recommendations: nodes oldest first, citations as [citing, cited]. */
+export type RssMap = {
+  nodes: RssMapNode[];
+  cites: [number, number][];
+  trunk: number[];
+  /** Papers of the collection with no DOI / arXiv id, or unknown to OpenAlex. */
+  unresolved: number;
+  /** Papers of the collection not asked about: only the newest 50 are. */
+  left_out: number;
 };
 
 /** A model card / README kept with the entry, as fetched. */

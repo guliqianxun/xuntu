@@ -66,14 +66,24 @@ console.log(
   'Reading guide: source isolation, annotation anchors, recovery validation, and structured export passed.',
 );
 
-const { sourcesFromSelection, sourceFromAnnotation, appendSources, organizeFramework } =
+const { sourceFromAnnotation, appendSources, organizeFramework } =
   await import('../src/guide/reading-guide.ts');
 const { enrichExampleSources } = await import('../src/guide/reading-guide-example.ts');
 const parts = [
-  { text: 'First page', position: { pageIndex: 0, rects: [[1, 2, 30, 40]] } },
-  { text: 'Second page', position: { pageIndex: 1, rects: [[1, 2, 30, 40]] } },
+  {
+    id: 'part-1',
+    type: 'highlight',
+    text: 'First page',
+    position: { pageIndex: 0, rects: [[1, 2, 30, 40]] },
+  },
+  {
+    id: 'part-2',
+    type: 'highlight',
+    text: 'Second page',
+    position: { pageIndex: 1, rects: [[1, 2, 30, 40]] },
+  },
 ];
-const selected = sourcesFromSelection(parts);
+const selected = parts.map(sourceFromAnnotation);
 parts[0].position.rects[0][0] = 999;
 assert.equal(selected[0].position.rects[0][0], 1);
 const annotated = sourceFromAnnotation({
@@ -256,7 +266,6 @@ function nodeText(node) {
 function mountGuide() {
   const manual = emptyGuide('component-pdf');
   manual.claims.push(blankClaim(1));
-  const notes = { type: 'notes-stub', props: { children: 'Existing note graph' } };
   const slots = [];
   const protections = [];
   const focused = [];
@@ -309,7 +318,7 @@ function mountGuide() {
       if (name === './reading-guide-example') return exampleModule;
       if (name === './reading-graph') return graphModule;
       if (name === './ReadingSourcePreview') return { ReadingSourcePreview: 'source-preview-stub' };
-      if (name === './AtomicInboxPanel') return { AtomicInboxPanel: 'inbox-stub' };
+      if (name === './ArrangeMenu') return { ArrangeMenu: 'arrange-menu-stub' };
       if (name === './FrameworkReview') return { FrameworkReview: 'framework-stub' };
       if (name === './ReadingRelationGraph') return { ReadingRelationGraph: 'relation-graph-stub' };
       if (name === '../reader/ReaderIcon') return { ReaderIcon: 'icon-stub' };
@@ -320,7 +329,6 @@ function mountGuide() {
   return {
     protections,
     focused,
-    notes,
     failSaving: () => (failStorage = true),
     render(nextTab = tab) {
       tab = nextTab;
@@ -338,8 +346,6 @@ function mountGuide() {
         onOpenSource() {},
         onProtectionChange: (blocked) => protections.push(blocked),
         pdf: null,
-        incomingSelection: null,
-        children: notes,
       });
       effects.forEach((effect) => effect());
       const nodes = componentElements(tree);
@@ -375,11 +381,6 @@ const statementField = (current) =>
 view = ordinarySidebar.render('details');
 statementField(view).props.onChange({ target: { value: 'My retained manual claim' } });
 view = ordinarySidebar.render('framework');
-assert.ok(view.nodes.includes(ordinarySidebar.notes), 'note graph stays mounted');
-assert.ok(
-  !view.visible.includes(ordinarySidebar.notes),
-  'details note graph is hidden on framework',
-);
 assert.ok(view.nodes.some((node) => node.type === 'relation-graph-stub'));
 assert.deepEqual(
   view.visible.filter((node) => node.props.role === 'tabpanel').map((node) => node.props.id),
@@ -391,7 +392,6 @@ pressTab(ordinarySidebar.render(), 'framework', 'End');
 assert.equal(activeTabIn(ordinarySidebar.render()), 'reading-tab-details');
 view = ordinarySidebar.render('details');
 assert.equal(statementField(view).props.value, 'My retained manual claim');
-assert.ok(view.visible.includes(ordinarySidebar.notes));
 ordinarySidebar.failSaving();
 statementField(view).props.onChange({ target: { value: 'Unsaved manual draft' } });
 view = ordinarySidebar.render('framework');
@@ -517,7 +517,7 @@ async function mockFetch(url, init = {}) {
       if (name === './reading-guide-example') return exampleModule;
       if (name === './reading-graph') return graphModule;
       if (name === './ReadingSourcePreview') return { ReadingSourcePreview: 'source-preview-stub' };
-      if (name === './AtomicInboxPanel') return { AtomicInboxPanel: 'inbox-stub' };
+      if (name === './ArrangeMenu') return { ArrangeMenu: 'arrange-menu-stub' };
       if (name === './FrameworkReview') return { FrameworkReview: 'framework-stub' };
       if (name === './ReadingRelationGraph') return { ReadingRelationGraph: 'relation-graph-stub' };
       if (name === '../reader/ReaderIcon') return { ReaderIcon: 'icon-stub' };
@@ -540,8 +540,6 @@ async function mockFetch(url, init = {}) {
       onOpenSource() {},
       onProtectionChange: (blocked) => remoteProtections.push(blocked),
       pdf: null,
-      incomingSelection: null,
-      children: null,
     });
     rEffects.forEach((fn) => fn());
     return { nodes: componentElements(tree), visible: componentElements(tree, true) };
@@ -573,6 +571,30 @@ async function mockFetch(url, init = {}) {
   renderRemote();
   assert.equal(remoteProtections.at(-1), true);
   assert.ok(fakeStorage.getItem(`${GUIDE_DRAFT_PREFIX}paper-a:remote-sha`));
+
+  // Reloading writes the draft over the copy that moved on, but not over the notes it gained
+  const reopen = async () => {
+    remoteSlots.length = 0;
+    renderRemote();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    renderRemote();
+  };
+  const note = { kind: 'observation', title: '', attribution: 'inference', createdAt: 1 };
+  const carried = { ...note, id: 'carried', body: 'Carried over by the upgrade' };
+  serverState.version += 1;
+  serverState.guide = { ...serverState.guide, inbox: [carried] };
+  rejectPut = false;
+  await reopen();
+  assert.equal(serverState.guide.claims[0].statement, 'Protected on conflict');
+  assert.deepEqual(serverState.guide.inbox, [carried]);
+
+  // A draft made from the copy that is still the saved one is right about everything it left out
+  const draftKey = `${GUIDE_DRAFT_PREFIX}paper-a:remote-sha`;
+  assert.equal(fakeStorage.getItem(`${draftKey}:base`), null, 'Saved: nothing left to recover');
+  fakeStorage.setItem(draftKey, JSON.stringify({ ...serverState.guide, inbox: [] }));
+  fakeStorage.setItem(`${draftKey}:base`, String(serverState.version));
+  await reopen();
+  assert.deepEqual(serverState.guide.inbox, [], 'A note deleted while offline stays deleted');
 }
 console.log(
   'Reading guide SQLite persistence: legacy localStorage auto-migration, CAS single-flight saves, and conflict recovery passed.',
@@ -682,7 +704,7 @@ const navAfterDelete = resolveAnchorNavigation(
   'remote-sha',
 );
 assert.equal(navAfterDelete.kind, 'historical');
-assert.match(guideMarkdown('Paper', afterRewrite), /已确认固化锚点/);
+assert.match(guideMarkdown('Paper', afterRewrite), /出处已锁定/);
 console.log(
   'Three-state excerpt lifecycle: mutable highlight resize, draft live-sync, confirmed anchor immutability, and post-delete historical navigation passed.',
 );
@@ -808,7 +830,7 @@ assert.ok(embeddedOutline.nodes[0].fraction > 0.2 && embeddedOutline.nodes[0].fr
       if (name === './reading-guide-example') return exampleModule;
       if (name === './reading-graph') return graphModule;
       if (name === './ReadingSourcePreview') return { ReadingSourcePreview: 'source-preview-stub' };
-      if (name === './AtomicInboxPanel') return { AtomicInboxPanel: 'inbox-stub' };
+      if (name === './ArrangeMenu') return { ArrangeMenu: 'arrange-menu-stub' };
       if (name === './FrameworkReview') return { FrameworkReview: 'framework-stub' };
       if (name === './ReadingRelationGraph') return { ReadingRelationGraph: 'relation-graph-stub' };
       if (name === '../reader/ReaderIcon') return { ReaderIcon: 'icon-stub' };
@@ -833,11 +855,9 @@ assert.ok(embeddedOutline.nodes[0].fraction > 0.2 && embeddedOutline.nodes[0].fr
       onOpenSource() {},
       onProtectionChange() {},
       pdf: null,
-      incomingSelection: null,
       outline: outlineStub,
       annotationsPanel: marksStub,
       annotationCount: 3,
-      children: null,
     });
     pEffects.forEach((fn) => fn());
     return { nodes: componentElements(tree), visible: componentElements(tree, true) };
@@ -845,7 +865,7 @@ assert.ok(embeddedOutline.nodes[0].fraction > 0.2 && embeddedOutline.nodes[0].fr
 
   // In pure reading mode ('outline'), synthesis bar, PASS intro, source tray, and footer are hidden!
   let progView = renderProgressive();
-  assert.deepEqual(tabsIn(progView).map(nodeText), ['章节', '所有标注3']);
+  assert.deepEqual(tabsIn(progView).map(nodeText), ['章节', '所有标注3', '笔记']);
   assert.ok(progView.visible.includes(outlineStub));
   assert.equal(
     progView.visible.some((n) => n.props?.className === 'reading-synthesis-bar'),
@@ -860,34 +880,68 @@ assert.ok(embeddedOutline.nodes[0].fraction > 0.2 && embeddedOutline.nodes[0].fr
     false,
   );
 
-  // Clicking "梳理 ▾" unfolds the synthesis sub-bar ('框架 / 关系 / 细节')
-  progView.visible.find((n) => n.props?.className === 'reading-synthesis-toggle').props.onClick();
+  // 「笔记」 is one more tab. Here no notes list is mounted, so it opens on the claim framework.
+  const notesTab = () => tabsIn(progView).find((n) => n.props.id === 'reading-tab-notes');
+  notesTab().props.onClick();
   progView = renderProgressive();
   assert.equal(currentTab, 'framework');
+  assert.equal(notesTab().props['aria-selected'], true);
   assert.ok(progView.visible.some((n) => n.props?.className === 'reading-synthesis-bar'));
   assert.ok(progView.visible.some((n) => n.props?.className === 'reading-intro'));
 
-  // Clicking "梳理 ▴" folds synthesis right back to pure reading ('annotations')
-  progView.visible.find((n) => n.props?.className === 'reading-synthesis-toggle').props.onClick();
+  // The other tabs lead back to pure reading, and 「笔记」 to the tab of the framework left open.
+  currentTab = 'details';
   progView = renderProgressive();
-  assert.equal(currentTab, 'annotations');
+  tabsIn(progView)
+    .find((n) => n.props.id === 'reading-tab-annotations')
+    .props.onClick();
+  progView = renderProgressive();
   assert.ok(progView.visible.includes(marksStub));
   assert.equal(
     progView.visible.some((n) => n.props?.className === 'reading-synthesis-bar'),
     false,
   );
+  notesTab().props.onClick();
+  assert.equal(currentTab, 'details');
+}
+
+// What each view holds: the prepared example is nobody's work until it is edited.
+{
+  const { guideContents } = guideModule;
+  const blank = emptyGuide('sha');
+  assert.deepEqual(
+    { ...guideContents(blank) },
+    { notes: 0, board: 0, claims: 0, framework: false },
+  );
+  const example = { ...blank, example: true, claims: [blankClaim(1)], recall: 'prepared' };
+  assert.equal(guideContents(example).framework, false);
+  assert.equal(guideContents({ ...blank, recall: 'mine' }).framework, true);
+  assert.equal(guideContents({ ...blank, claims: [blankClaim(1)] }).claims, 1);
+  const board = {
+    version: 1,
+    edges: [],
+    nodes: [
+      { id: 'n1', kind: 'note', x: 0, y: 0, title: 'only on the board', markdown: '' },
+      { id: 'm1', kind: 'material', x: 0, y: 0, title: 'Fig. 1', markdown: '' },
+    ],
+  };
+  const held = guideContents({ ...blank, objectCanvas: board });
+  assert.deepEqual([held.notes, held.board], [1, 2]);
 }
 console.log(
   'Reading-first progressive sidebar: PDF outline extraction, clean reading mode, and on-demand synthesis drawer passed.',
 );
 
-// M1.3: L0 Atomic Inbox capture, draft sync, confirmed anchor pinning, promotion to L1 Claim, and attach to L2 ArgumentNote
+// Notes: draft sources follow their highlight, locked ones do not, the board shows the note itself, and a
+// note becomes a claim or part of one.
 {
   const {
     createInboxItem,
     addInboxItem,
-    removeInboxItem,
-    pinInboxItemSource,
+    boardNoteId,
+    isBoardNote,
+    keepGainedNotes,
+    withObjectCanvas,
     promoteInboxItemToClaim,
     attachInboxItemToClaim,
   } = guideModule;
@@ -917,7 +971,7 @@ console.log(
   inboxGuide = addInboxItem(addInboxItem(inboxGuide, termItem), questionItem);
   assert.equal(inboxGuide.inbox.length, 2);
   assert.doesNotThrow(() => readGuide(JSON.stringify(inboxGuide), 'remote-sha', 5));
-  assert.match(guideMarkdown('Paper', inboxGuide), /L0 原子收件箱/);
+  assert.match(guideMarkdown('Paper', inboxGuide), /### 笔记/);
 
   // Draft sources inside inbox follow live highlight edits
   const editedHl = {
@@ -929,12 +983,16 @@ console.log(
   assert.equal(inboxGuide.inbox[0].source.quote, 'Expanded term excerpt');
   assert.equal(inboxGuide.inbox[0].source.page, 2);
 
-  // Pinning freezes one inbox item into a Confirmed Anchor while other items remain draft
+  // A source locked when notes could still be locked stays as it was; the others remain draft
   const anchorHash = 'anchor:' + 'e'.repeat(64);
-  inboxGuide = pinInboxItemSource(inboxGuide, termItem.id, {
-    anchor_id: anchorHash,
-    pinned_at: 1700000500,
-  });
+  inboxGuide = {
+    ...inboxGuide,
+    inbox: inboxGuide.inbox.map((item) =>
+      item.id === termItem.id
+        ? { ...item, source: { ...item.source, evidenceState: 'confirmed', anchorId: anchorHash } }
+        : item,
+    ),
+  };
   const furtherEdited = { ...editedHl, text: 'Third edit after pin' };
   inboxGuide = syncDraftSourcesWithAnnotations(inboxGuide, [furtherEdited]);
   assert.equal(
@@ -966,13 +1024,38 @@ console.log(
     'Third edit after pin',
   );
 
-  // Removing an inbox item works cleanly
-  const withExtra = addInboxItem(
-    attached.guide,
-    createInboxItem({ kind: 'snippet', body: 'Temp' }),
+  // Written on the board, the note itself changes; the rest of the board is left alone.
+  const node = { kind: 'note', x: 0, y: 0, title: 'Renamed', markdown: 'Rewritten on the board' };
+  const board = {
+    version: 1,
+    nodes: [
+      { ...node, id: boardNoteId(questionItem) },
+      { ...node, id: 'board-only', title: 'Drawn there' },
+    ],
+    edges: [],
+  };
+  const drawn = withObjectCanvas(inboxGuide, board);
+  assert.deepEqual(
+    drawn.inbox.map((item) => [item.title, item.body]),
+    [
+      ['Renamed', 'Rewritten on the board'],
+      ['Advection prior', 'Enforces continuity equation.'],
+    ],
   );
-  assert.equal(removeInboxItem(withExtra, withExtra.inbox[0].id).inbox.length, 0);
+  assert.equal(drawn.objectCanvas, board);
+  assert.equal(drawn.inbox.length, 2, 'A note that exists only on the board stays there');
+  assert.deepEqual(board.nodes.map(isBoardNote), [true, false]);
+
+  // A draft from before an upgrade, an import or 寻之 added a note does not write that note away
+  const draft = { ...inboxGuide, recall: 'Mine', inbox: inboxGuide.inbox.slice(0, 1) };
+  const merged = keepGainedNotes(draft, inboxGuide);
+  assert.equal(merged.recall, 'Mine');
+  assert.deepEqual(
+    new Set(merged.inbox.map((item) => item.id)),
+    new Set([termItem.id, questionItem.id]),
+  );
+  assert.equal(keepGainedNotes(inboxGuide, draft), inboxGuide, 'Nothing gained, nothing changed');
 }
 console.log(
-  'L0 Atomic Inbox: capture, draft sync, confirmed pinning, promotion to L1 claim, and attachment to L2 note passed.',
+  'Notes: draft sync, locked sources, promotion to a claim, attachment and the board passed.',
 );

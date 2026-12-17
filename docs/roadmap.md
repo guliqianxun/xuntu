@@ -9,7 +9,7 @@
 xuntu 围绕姿态 A（**Local-First 本地科研精读工作台**）持续演进，已完成以下主线交付：
 
 1. **多模态本地入库与阅读**：支持 PDF 连续精读、网页/Markdown 零信任本地快照（`WebArticleReader`）、arXiv PDF 优先入库及伴随 LaTeXML HTML 图表/公式对齐、Zotero 只读目录与客户端目录校验导入，以及多格式文档插件解析。
-2. **三态证据流、渐进式「阅读指南」与无限对象白板**：建立「可变视觉高亮 → 草稿自动跟随 → 锁定固化内容寻址锚点」三态生命周期，覆盖线性对象流（`ObjectStreamPanel`）、L0 原子收件箱、L1 框架与主张整理、L2 关系图、真无限对象白板（`InfiniteObjectCanvas`）及 Obsidian `.canvas` ZIP / `.docx` / HTML 多格式导出。
+2. **三态证据流、渐进式「阅读指南」与无限对象白板**：建立「可变视觉高亮 → 草稿自动跟随 → 锁定固化内容寻址锚点」三态生命周期，覆盖线性对象流（`ObjectStreamPanel`）、笔记、框架与主张整理、关系图、真无限对象白板（`InfiniteObjectCanvas`）及 Obsidian `.canvas` ZIP / `.docx` / HTML 多格式导出。
 3. **多源解析与商业化云端对齐**：统一收敛至基于 Role-based AI Provider 的本地/API VLM 分块解析（含坐标校验循环、8 手柄交互重框选与局部公式 OCR/修订），支持 `local_vlm` / `cloud_hybrid`（SHA-256 哈希判重与回退） / `cloud_only` 解析策略与 `xuntu_cloud` 代理网关。
 4. **内置科研助手「寻之」与「馆藏中心」**：内置支持 SSE 流式输出、富格式 Markdown/KaTeX 渲染、PI 学术导师审稿技能包与 `propose_*` 两步预览确认流的科研助手「寻之」；提供独立双层 RSS/Atom/OPML 与 HF/GitHub 热榜订阅信箱及定时调度器；顶栏「馆藏中心」汇聚馆藏漏斗、数据健康体检、跨文献对比矩阵、概念洞察与后台任务管理。
 5. **数据可靠性、离线授权与桌面安全加固**：提供形式化 SQLite Schema 版本迁移台账（`schema_migrations.py`）、`xuntu-backup@1` 跨平台分包备份迁移与 SHA-256 断链重连、RFC 8032 Ed25519 离线授权校验（`XUNTU1.`），以及 Windows DPAPI 凭据加密、Tauri v2 CSP 收敛与 Sidecar 会话引导令牌。

@@ -1,10 +1,10 @@
 {
   "name": "xuntu-desktop",
   "private": true,
-  "version": "0.2.0-beta.1",
+  "version": "0.2.0-beta.3",
   "description": "Electron cross-platform desktop shell for xuntu research workbench",
   "author": "liuzhiheng <noreply@xuntu.local>",
-  "homepage": "https://github.com/guliqianxun/xuntu",
+  "homepage": "https://moxunzhi.com",
   "main": "electron/main.cjs",
   "scripts": {
     "test": "node --test tests/*.mjs",
@@ -29,6 +29,12 @@
     "productName": "xuntu",
     "copyright": "Copyright (c) 2026 liuzhiheng",
     "asar": true,
+    "detectUpdateChannel": false,
+    "publish": {
+      "provider": "generic",
+      "url": "https://moxunzhi.com/updates/",
+      "channel": "latest"
+    },
     "directories": {
       "buildResources": "build",
       "output": "dist"
@@ -130,5 +136,8 @@
     "appImage": {
       "artifactName": "${productName}_${version}_linux_${arch}.${ext}"
     }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

@@ -19,6 +19,18 @@ assert.deepEqual(result, { translation: '验证器', terms: [] });
 assert.equal(sent[0].url, '/api/papers/p%2F1/translate-selection');
 assert.equal(sent[0].body.quote, 'verifier');
 assert.equal(sent[0].body.context.length, 2000);
+assert.equal(
+  'target' in sent[0].body,
+  false,
+  'follows the interface language unless one is chosen',
+);
+globalThis.localStorage = { getItem: () => JSON.stringify({ version: 1, translateTo: 'ja' }) };
+await translateSelection('p', 'verifier', '', async (url, init) => {
+  sent.push({ url, body: JSON.parse(init.body) });
+  return reply(200, { translation: '検証器', terms: [] });
+});
+delete globalThis.localStorage;
+assert.equal(sent[1].body.target, 'ja');
 
 // The server's reason reaches the reader: a local-only document, an unconfigured model.
 await assert.rejects(
@@ -142,9 +154,11 @@ assert.equal(
   '译文',
 );
 
+// The result goes where the reader already looks: asking never opens the sidebar or its tab.
+assert.equal(glossInSidebar(1280, true, 'annotations'), true);
+assert.equal(glossInSidebar(1280, false, 'annotations'), false, 'a closed sidebar stays closed');
+assert.equal(glossInSidebar(1280, true, 'outline'), false, 'another tab is left alone');
 // Below 900px the sidebar covers the page, so the result stays under the selection.
-assert.equal(glossInSidebar('sidebar', 1280), true);
-assert.equal(glossInSidebar('sidebar', 900), false);
-assert.equal(glossInSidebar('pill', 1280), false);
+assert.equal(glossInSidebar(900, true, 'annotations'), false);
 
 console.log('selection gloss tests passed');

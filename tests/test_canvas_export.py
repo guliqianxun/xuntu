@@ -558,6 +558,29 @@ def test_zero_friction_fallback_from_annotations_curation_and_guide(pdf_env):
     assert any("Confirmed Anchor" in t for t in titles)
     assert len(bundle_with_guide.assets) >= 2
 
+    # With something on the board, the notes beside it are exported too, and one on it only once.
+    on_board, beside = guide_no_canvas["inbox"][0], {**guide_no_canvas["inbox"][0], "id": "in2"}
+    card = {"kind": "note", "x": 10, "y": 900, "width": 300, "height": 200, "markdown": ""}
+    guide_with_board = {
+        **guide_no_canvas,
+        "inbox": [on_board, {**beside, "title": "写在对象流里"}],
+        "objectCanvas": {
+            "version": 1,
+            "nodes": [
+                {**card, "id": "drawn", "title": "画在白板上"},
+                {**card, "id": "note:in1", "title": "Confirmed Anchor"},
+            ],
+            "edges": [],
+        },
+    }
+    workbench.save_reading_guide(paper, base_version=1, guide=guide_with_board)
+    with_board = build_canvas_export_bundle(tmp_path, paper, workbench)
+    assert with_board.synthesized_fallback is False
+    shown = [node.title for node in with_board.nodes if node.kind == "note"]
+    assert shown[:2] == ["画在白板上", "Confirmed Anchor"]
+    assert len(shown) == 3 and shown[2].endswith("写在对象流里")
+    assert min(node.y for node in with_board.nodes[2:]) > 1100, "below the board, not over it"
+
 
 def test_web_snapshot_export_and_asset_integrity_boundaries(tmp_path: Path):
     png_bytes = encode_png(bytes([20, 120, 220] * (16 * 12)), 16, 12, channels=3)
