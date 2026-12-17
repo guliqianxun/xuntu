@@ -1,0 +1,51 @@
+{
+  "version": "0.2.0-beta.3",
+  "files": [
+    {
+      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_amd64.deb",
+      "sha512": "M/VJ4B9hZKu9zTkGHaPEWZcb0c0B4v4KyJdUdiLPk8jQal8PPTteG31e7OhN773TAIU/w0opHGsUvc/VPpDhwg==",
+      "size": 145323116
+    },
+    {
+      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_linux_x86_64.AppImage",
+      "sha512": "XaqYRzOZfjcr+NWPTw1FgA316hKRmvLf9jPY+b01FifFAjWMjcHQrjydcQMV7fU/INqzF2KrePlE/9mFDdU1bA==",
+      "size": 175515869
+    },
+    {
+      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_linux_x86_64.tar.gz",
+      "sha512": "bHHDa76f/mhwec2MzwpypMOtFuLbXDW3HbufQ99VawPXC3dCxNXafMOy4XL6UCQgueQR7cQtj3IdV5NwWj9Kpw==",
+      "size": 173561141
+    },
+    {
+      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_mac_arm64.dmg",
+      "sha512": "alt8s458u1d++4YaIlXvnhOeh07C8WSyLZPsMMxTwY0nkNnC8DabUZBCEDjMbQiKjzEt0KP+3rC/7qXp75AKqw==",
+      "size": 164611851
+    },
+    {
+      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_mac_arm64.zip",
+      "sha512": "75adjQTO+Cgd0/C91iLSwVVoUaCngjaYnjm9dhvEdR54g3A1PpTLfUt7Li0X8MxIGlKbKsYP0P2DfNvsU3Lqyw==",
+      "size": 160429974
+    },
+    {
+      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_mac_x64.dmg",
+      "sha512": "d21zbExPO8Y5tllZ42ANYoRTlu/9lbGWKqzmTrkwTazELqfV2SaIIxG4eGsU0jWXl682uGWenCIaPNl0cjcr2A==",
+      "size": 168278395
+    },
+    {
+      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_mac_x64.zip",
+      "sha512": "tRWk0w7URhmGbuApZqoAYv3RAmqfmAzWll1k+xyTAP1jNzR8tSNNhP8EhMGadRY6HotuVTTdzu68dT0G8Evc9A==",
+      "size": 164176223
+    },
+    {
+      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_win_x64-setup.exe",
+      "sha512": "71p4UwfzKrWtCZbVmf0ujbDkgojb7v5TOOTJ5LPbmSU5FQv00QW1mLa64YyFqoVcKhv4efJwxauFc5BxXFe7SQ==",
+      "size": 161194159
+    },
+    {
+      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_win_x64_portable.zip",
+      "sha512": "ZAH/LP1lkkm5ChQp/3Be0S8ywWTsb1nneSWWugaDdO+4yUtNvb+bs+/KJtEv4+xUjw3Pl+H46x/t92R+KVl+4A==",
+      "size": 198005344
+    }
+  ],
+  "releaseDate": "2026-12-17T08:30:45.000Z"
+}
