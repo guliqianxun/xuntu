@@ -1,7 +1,7 @@
 {
   "name": "xuntu-desktop",
   "private": true,
-  "version": "0.2.0-beta.3",
+  "version": "0.2.0-beta.4",
   "description": "Electron cross-platform desktop shell for xuntu research workbench",
   "author": "liuzhiheng <noreply@xuntu.local>",
   "homepage": "https://moxunzhi.com",

@@ -398,7 +398,7 @@ async def lifespan(_: FastAPI):
             PARSER.close()
 
 
-app = FastAPI(title="xuntu", version="0.2.0b3", lifespan=lifespan)
+app = FastAPI(title="xuntu", version="0.2.0b4", lifespan=lifespan)
 
 
 @app.exception_handler(DomainError)

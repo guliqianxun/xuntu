@@ -1,6 +1,6 @@
 [project]
 name = "xuntu"
-version = "0.2.0b3"
+version = "0.2.0b4"
 description = "Local paper reading, evidence tracking and research object organization"
 readme = "README.md"
 license = "MIT"
