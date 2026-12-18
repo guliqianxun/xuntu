@@ -1,51 +1,51 @@
 {
-  "version": "0.2.0-beta.3",
+  "version": "0.2.0-beta.4",
   "files": [
     {
-      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_amd64.deb",
-      "sha512": "M/VJ4B9hZKu9zTkGHaPEWZcb0c0B4v4KyJdUdiLPk8jQal8PPTteG31e7OhN773TAIU/w0opHGsUvc/VPpDhwg==",
-      "size": 145323116
+      "url": "download/v0.2.0-beta.4/xuntu_0.2.0-beta.4_amd64.deb",
+      "sha512": "3erzucSMDt0t20poonLfA5Cnxoiqjmx4EFYUCP0PCecFf9lVKhoyK8vHqBEw1DbCay7USeswCdrFbrNCEDB5QQ==",
+      "size": 145375200
     },
     {
-      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_linux_x86_64.AppImage",
-      "sha512": "XaqYRzOZfjcr+NWPTw1FgA316hKRmvLf9jPY+b01FifFAjWMjcHQrjydcQMV7fU/INqzF2KrePlE/9mFDdU1bA==",
-      "size": 175515869
+      "url": "download/v0.2.0-beta.4/xuntu_0.2.0-beta.4_linux_x86_64.AppImage",
+      "sha512": "yStgpAve7DdaEg2T3mpde+iw1HQh5PLFp08E2lC2sLS2o5c1mtoA/BpoW1hsWAnO8MONv+sON+2SOizy4USILg==",
+      "size": 175532194
     },
     {
-      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_linux_x86_64.tar.gz",
-      "sha512": "bHHDa76f/mhwec2MzwpypMOtFuLbXDW3HbufQ99VawPXC3dCxNXafMOy4XL6UCQgueQR7cQtj3IdV5NwWj9Kpw==",
-      "size": 173561141
+      "url": "download/v0.2.0-beta.4/xuntu_0.2.0-beta.4_linux_x86_64.tar.gz",
+      "sha512": "AZB/wAH4rR26XL50Ma71eEZ9lK1uvj8805G1qqUkg3rOqbs/u9N01kkWQrkm4EJDy+Y4r7815iFOixtx3avpow==",
+      "size": 173576086
     },
     {
-      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_mac_arm64.dmg",
-      "sha512": "alt8s458u1d++4YaIlXvnhOeh07C8WSyLZPsMMxTwY0nkNnC8DabUZBCEDjMbQiKjzEt0KP+3rC/7qXp75AKqw==",
-      "size": 164611851
+      "url": "download/v0.2.0-beta.4/xuntu_0.2.0-beta.4_mac_arm64.dmg",
+      "sha512": "Q79sQKQ2Xj0qF9wSzmrpwrG3xG3ivLDknjyHjwiOkZuBsC9tpmCVZLlmvQ8xi4uM6KJbd4K2+sAPXBo9KQ3rGg==",
+      "size": 164618470
     },
     {
-      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_mac_arm64.zip",
-      "sha512": "75adjQTO+Cgd0/C91iLSwVVoUaCngjaYnjm9dhvEdR54g3A1PpTLfUt7Li0X8MxIGlKbKsYP0P2DfNvsU3Lqyw==",
-      "size": 160429974
+      "url": "download/v0.2.0-beta.4/xuntu_0.2.0-beta.4_mac_arm64.zip",
+      "sha512": "83uPhhV+ApRyaasXQAPpaBt9OmnIfy9gmaS3iP416GiK4k74jlt320W76vic+kEwPrxh+ybzkael0Vvqdvu1DQ==",
+      "size": 160444389
     },
     {
-      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_mac_x64.dmg",
-      "sha512": "d21zbExPO8Y5tllZ42ANYoRTlu/9lbGWKqzmTrkwTazELqfV2SaIIxG4eGsU0jWXl682uGWenCIaPNl0cjcr2A==",
-      "size": 168278395
+      "url": "download/v0.2.0-beta.4/xuntu_0.2.0-beta.4_mac_x64.dmg",
+      "sha512": "/g8SaxXxoSSASuPGyl37vvqGfYUbaPf76td+UrRkV9GTQN62ZxqfUVJMbcRwFuYgLaQGQ0Z1HfEderoE8SelTA==",
+      "size": 168296184
     },
     {
-      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_mac_x64.zip",
-      "sha512": "tRWk0w7URhmGbuApZqoAYv3RAmqfmAzWll1k+xyTAP1jNzR8tSNNhP8EhMGadRY6HotuVTTdzu68dT0G8Evc9A==",
-      "size": 164176223
+      "url": "download/v0.2.0-beta.4/xuntu_0.2.0-beta.4_mac_x64.zip",
+      "sha512": "jPEsAciscvX8KuJJBwnwqNaiV3PGq4Oet/39YyV6I0VvKfqSE0QiUqlIRSq0dT2Nejo2ppKcWvHstEzTQA8Tnw==",
+      "size": 164191459
     },
     {
-      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_win_x64-setup.exe",
-      "sha512": "71p4UwfzKrWtCZbVmf0ujbDkgojb7v5TOOTJ5LPbmSU5FQv00QW1mLa64YyFqoVcKhv4efJwxauFc5BxXFe7SQ==",
-      "size": 161194159
+      "url": "download/v0.2.0-beta.4/xuntu_0.2.0-beta.4_win_x64-setup.exe",
+      "sha512": "fPzx9o5SsMJAPcRnfOlJTfySzqoRxx/kWbuMCv4Jzg1BK1Ug42ShnucQ0tLXw83ObHYn1S0U33zMncZM9vK+1Q==",
+      "size": 161211297
     },
     {
-      "url": "download/v0.2.0-beta.3/xuntu_0.2.0-beta.3_win_x64_portable.zip",
-      "sha512": "ZAH/LP1lkkm5ChQp/3Be0S8ywWTsb1nneSWWugaDdO+4yUtNvb+bs+/KJtEv4+xUjw3Pl+H46x/t92R+KVl+4A==",
-      "size": 198005344
+      "url": "download/v0.2.0-beta.4/xuntu_0.2.0-beta.4_win_x64_portable.zip",
+      "sha512": "W0dQimGoUP9v0ZGpeowAvnM9H/YWkWZ7x5ZNeAaj68hLAkXlr/T5xgS4gS8ANdo63gWzWV0VNQvfnz4HQo/73A==",
+      "size": 198021701
     }
   ],
-  "releaseDate": "2026-12-17T08:30:45.000Z"
+  "releaseDate": "2026-12-18T07:46:40.000Z"
 }
