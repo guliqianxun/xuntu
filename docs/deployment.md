@@ -11,6 +11,8 @@ cp .env.example .env
 
 已有 `.env` 时保留并编辑它。局域网试用将 `XUNTU_BIND_HOST` 设为服务器的局域网 IPv4 地址（服务端会自动信任该 Host；若通过自定义局域网主机名访问，可在 `XUNTU_ALLOWED_HOSTS` 中以逗号分隔列出允许的主机名），`XUNTU_PORT` 是宿主机端口。`XUNTU_LIBRARY` 是提前创建的只读文献目录；不使用目录导入时可以保留空的 `./library`。使用已有数据时，按[备份与恢复](backup-and-restore.md#迁移到-docker-服务器)在首次启动前导入。
 
+两台寻途之间按分类同步（「设置 → 数据迁移 → 从另一台同步」）：两边设同一个 `XUNTU_SYNC_TOKEN`（足够长的随机串），并在发起同步的一边用 `XUNTU_SYNC_PEERS` 列出对方的地址（逗号分隔，如 `http://192.168.1.50:8010`）。对方的 `XUNTU_ALLOWED_HOSTS` 要包含你用来访问它的主机名。没设口令时同步接口一律返回 401；不在名单里的地址不会被访问，重定向不跟随。同步只拉对方有差别的记录和缺的 PDF，不同步删除、设置与 API Key；要两边一致，在两边各拉一次。
+
 ```bash
 docker compose build xuntu
 docker compose up --no-build --pull never -d

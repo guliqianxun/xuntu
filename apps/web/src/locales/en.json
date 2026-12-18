@@ -2909,5 +2909,16 @@
   "下载进度": "Download progress",
   "当前文档还有没保存的内容。先关掉设置把它保存好，再回来安装。": "The open document has unsaved changes. Close settings, save them, then come back to install.",
   "没有连上更新服务器，请稍后再试。": "Could not reach the update server. Try again later.",
-  "下载没有完成，当前版本不受影响，可以重试。": "The download did not finish. Your current version is unaffected; you can try again."
+  "下载没有完成，当前版本不受影响，可以重试。": "The download did not finish. Your current version is unaffected; you can try again.",
+  "从另一台同步": "Sync from another machine",
+  "把对方这个分类里新写的、改过的拉过来，缺的 PDF 一份份补上。只动有差别的；删掉的不会跟着删。要两边一致，在对方也拉一次。": "Pulls what is new or changed in this category on the other machine, and fetches missing PDFs one at a time. Only what differs moves; deletions are not carried over. To make both sides match, pull from the other side too.",
+  "对方": "Peer",
+  "分类": "Category",
+  "对方没有分类": "The peer has no categories",
+  "正在同步…": "Syncing…",
+  "同步": "Sync",
+  "同步完成（{0} 秒）": "Sync finished ({0} s)",
+  " · 两边都改过 {0} 处": " · {0} changed on both sides",
+  " · {0} 份 PDF 没下完，再点一次会接着下": " · {0} {0:PDF|PDFs} did not finish; sync again to resume",
+  "记录 {0} 篇 · PDF {1} 份 · 共 {2}{3}{4}": "Records {0} · PDFs {1} · {2} total{3}{4}"
 }

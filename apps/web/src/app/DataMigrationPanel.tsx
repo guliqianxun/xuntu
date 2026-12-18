@@ -3,6 +3,7 @@ import { DATA_MIGRATION_EVENT, type LibraryPaper } from '../library/library-stat
 import { emitRssChanged } from '../library/rss-types';
 import { Badge, ChoiceCardGroup, SurfaceCard, type ChoiceCardOption } from '../ui';
 import { CarryPanel } from './CarryPanel';
+import { PeerSyncPanel } from './PeerSyncPanel';
 import { OPEN_SETTINGS_EVENT, type SettingsSection } from './ServerSettings';
 import { api, ApiError } from './api';
 import {
@@ -99,7 +100,7 @@ export function DataMigrationPanel({
   const [status, setStatus] = useState<MigrationStatus | null>(() => getCachedMigrationStatus());
   const [loadingStatus, setLoadingStatus] = useState(() => !getCachedMigrationStatus());
   const [busyAction, setBusyAction] = useState<
-    null | 'export' | 'carry' | 'import' | 'relink-library' | 'attach-files'
+    null | 'export' | 'carry' | 'sync' | 'import' | 'relink-library' | 'attach-files'
   >(null);
   const [progressText, setProgressText] = useState('');
   const [error, setError] = useState('');
@@ -410,6 +411,16 @@ export function DataMigrationPanel({
           exporting={busyAction === 'carry'}
           formatBytes={formatBytes}
           onExport={(params) => void downloadBundle('carry', params)}
+        />
+
+        <PeerSyncPanel
+          busy={busy}
+          formatBytes={formatBytes}
+          onBusy={(next) => setBusyAction(next ? 'sync' : null)}
+          onSynced={() => {
+            notifyLibraryMigrated();
+            void refreshStatus();
+          }}
         />
 
         <SurfaceCard as="section" padding="md" className="migration-card">

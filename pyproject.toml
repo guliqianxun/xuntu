@@ -61,6 +61,7 @@ files = [
     "src/xuntu/core/data_lock.py",
     "src/xuntu/core/errors.py",
     "src/xuntu/data_migration.py",
+    "src/xuntu/peer_sync.py",
     "src/xuntu/core/ed25519.py",
     "src/xuntu/core/license.py",
     "src/xuntu/core/schema_migrations.py",

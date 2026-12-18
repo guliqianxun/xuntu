@@ -802,11 +802,14 @@ def build_export_archive(
     collection_ids: set[str] | None = None,
     unfiled: bool = False,
     skip_held_files: bool = False,
+    only_paper_ids: set[str] | None = None,
+    with_pdfs: bool = True,
 ) -> tuple[Path, str, dict[str, Any]]:
     """Build a portable POSIX ZIP archive under the chosen split/full scope.
 
-    With `collection_ids` or `unfiled`, only those papers (see `select_papers`). With
-    `skip_held_files`, without the PDFs the other side was last seen to have.
+    With `collection_ids` or `unfiled`, only those papers (see `select_papers`), narrowed further
+    to `only_paper_ids` if given. With `skip_held_files`, without the PDFs the other side was last
+    seen to have; without `with_pdfs`, without any PDF (web page assets still come).
     """
     root = data_root.resolve()
     partial = bool(collection_ids) or unfiled
@@ -836,6 +839,8 @@ def build_export_archive(
             paper_ids = (
                 select_papers(db, collection_ids or set(), unfiled=unfiled) if partial else None
             )
+            if paper_ids is not None and only_paper_ids is not None:
+                paper_ids &= only_paper_ids
             if paper_ids is not None and not paper_ids:
                 raise MigrationError("所选分类里没有文献", 422)
             papers_meta = []
@@ -927,7 +932,7 @@ def build_export_archive(
                         continue
                     paper_dir = root / pid
                     media_kind = paper.get("media_kind", "pdf")
-                    if media_kind != "web":
+                    if media_kind != "web" and with_pdfs:
                         src_pdf = paper_dir / "source.pdf"
                         if src_pdf.exists() or src_pdf.is_symlink():
                             if not _safe_regular_file(src_pdf, max_bytes=MAX_PDF_BYTES):
@@ -1657,36 +1662,47 @@ def _merge_tables_in_tx(
         if not isinstance(row, dict) or row.get("material_id") not in valid_materials:
             continue
         cur = db.execute(
-            "SELECT version FROM canvas_layouts WHERE scope_key = ?", (row["scope_key"],)
+            "SELECT version, updated_at FROM canvas_layouts WHERE scope_key = ?",
+            (row["scope_key"],),
         ).fetchone()
+        incoming_version = int(row.get("version") or 1)
         if cur is None:
             db.execute(
                 """
                 INSERT INTO canvas_layouts(
-                    scope_key, material_id, version, viewport_json, collapsed_ids_json, node_positions_json
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    scope_key, material_id, version, viewport_json, collapsed_ids_json,
+                    node_positions_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     row["scope_key"],
                     row["material_id"],
-                    int(row.get("version") or 1),
+                    incoming_version,
                     row.get("viewport_json", "{}"),
                     row.get("collapsed_ids_json", "[]"),
                     row.get("node_positions_json", "{}"),
+                    float(row.get("updated_at") or 0.0),
                 ),
             )
-        elif int(row.get("version") or 1) > int(cur["version"]):
+        # The later save wins; layouts that never stamp a time (web highlights) go by version.
+        # The version only ever rises here, so a page open on the old layout is told it changed.
+        elif (float(row.get("updated_at") or 0.0), incoming_version) > (
+            float(cur["updated_at"] or 0.0),
+            int(cur["version"]),
+        ):
             db.execute(
                 """
                 UPDATE canvas_layouts
-                SET version = ?, viewport_json = ?, collapsed_ids_json = ?, node_positions_json = ?
+                SET version = ?, viewport_json = ?, collapsed_ids_json = ?, node_positions_json = ?,
+                    updated_at = ?
                 WHERE scope_key = ?
                 """,
                 (
-                    int(row.get("version") or 1),
+                    max(incoming_version, int(cur["version"]) + 1),
                     row.get("viewport_json", "{}"),
                     row.get("collapsed_ids_json", "[]"),
                     row.get("node_positions_json", "{}"),
+                    float(row.get("updated_at") or 0.0),
                     row["scope_key"],
                 ),
             )

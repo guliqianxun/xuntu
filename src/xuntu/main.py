@@ -76,6 +76,7 @@ from xuntu.parsing.document import normalize_structure
 from xuntu.parsing.parse_artifacts import CANONICAL_PROVIDERS, load_verified_parse
 from xuntu.parsing.parse_jobs import ParseJobs, create_parse_router
 from xuntu.parsing.token_graph import create_token_source_router
+from xuntu.peer_sync import create_peer_sync_router
 from xuntu.reader.figure_editor import create_figure_editor_router
 from xuntu.reader.latex_macros import create_latex_macros_router
 from xuntu.reader.latex_macros import ensure_table as ensure_latex_macros_table
@@ -701,6 +702,15 @@ app.include_router(
         connect=connect,
         settings=SETTINGS,
         public=public,
+        app_version=app.version,
+        on_imported=carry_notes,
+    )
+)
+app.include_router(
+    create_peer_sync_router(
+        data_root=lambda: DATA,
+        connect=connect,
+        settings=SETTINGS,
         app_version=app.version,
         on_imported=carry_notes,
     )

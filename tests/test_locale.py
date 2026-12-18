@@ -92,3 +92,10 @@ def test_no_key_is_translated_twice() -> None:
         raw = (locale.CATALOGS / f"{language}.json").read_text(encoding="utf-8")
         pairs = json.loads(raw, object_pairs_hook=list)
         assert len(pairs) == len({key for key, _ in pairs}), "a key is translated twice"
+
+
+def test_no_key_is_a_bare_pattern() -> None:
+    """「{0}：{1}」 would match any text with a colon and cut short better translations of it."""
+    for language in ("en", "ja"):
+        for source in locale.catalog(language):
+            assert CHINESE.search(PLACEHOLDER.sub("", source)), source
