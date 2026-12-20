@@ -488,15 +488,26 @@ def load_projection_inputs(
     """Definitions, aliases, rules and manual rows (resets left out); all empty without the tables."""
     if not _has_table(db, "field_definitions"):
         return [], {}, {}, {}
-    rows = db.execute(
-        "SELECT field_key, match_kind, match_key_norm, target_value_json FROM field_lookup_rules"
-    ).fetchall()
     # A table holds few distinct values (一区…四区), so each is decoded once, not once per rule.
     # ponytail: still reads every rule per request; cache by custom_fields_version if that drags.
-    values = {raw: json.loads(raw) for raw in {row[3] for row in rows}}
     rules: dict[str, dict[Probe, Any]] = {}
-    for field_key, kind, norm, raw in rows:
-        rules.setdefault(field_key, {})[(kind, norm)] = values[raw]
+    values: dict[str, Any] = {}
+    last_key: str | None = None
+    table: dict[Probe, Any] = {}
+    for field_key, kind, norm, raw in db.execute(
+        "SELECT field_key, match_kind, match_key_norm, target_value_json FROM field_lookup_rules"
+    ):
+        if field_key != last_key:
+            last_key = field_key
+            existing = rules.get(field_key)
+            if existing is None:
+                existing = rules[field_key] = {}
+            table = existing
+        try:
+            decoded = values[raw]
+        except KeyError:
+            decoded = values[raw] = json.loads(raw)
+        table[(kind, norm)] = decoded
     query = "SELECT paper_id, field_key, value_json FROM paper_field_values WHERE value_json != ?"
     if paper_ids is None:
         manual_rows = db.execute(query, (RESET_VALUE_JSON,))
