@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { runViewTransition } from '../app/view-transition';
+import { runViewTransition } from './view-transition';
 
 export type SegmentedTabItem<T extends string = string> = {
   id: T;

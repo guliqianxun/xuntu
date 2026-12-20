@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from process_tree import running
 
 from xuntu import desktop_sidecar, main
 
@@ -22,7 +23,7 @@ def test_desktop_sidecar_handshake_and_stdin_graceful_shutdown(tmp_path: Path) -
         "<!doctype html><title>xuntu desktop</title>", encoding="utf-8"
     )
 
-    proc = subprocess.Popen(
+    with running(
         [
             sys.executable,
             "-m",
@@ -42,8 +43,7 @@ def test_desktop_sidecar_handshake_and_stdin_graceful_shutdown(tmp_path: Path) -
         stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
-    )
-    try:
+    ) as proc:
         assert proc.stdout is not None
         ready_line = proc.stdout.readline().strip()
         assert ready_line.startswith("XUNTU_READY http://127.0.0.1:"), ready_line
@@ -68,10 +68,6 @@ def test_desktop_sidecar_handshake_and_stdin_graceful_shutdown(tmp_path: Path) -
         exit_code = proc.wait(timeout=10)
         assert exit_code == 0
         assert (data_dir / "desktop-sidecar.log").is_file()
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait(timeout=5)
 
 
 def test_wrap_sidecar_session_auth_enforces_token_and_cookie(
@@ -148,7 +144,7 @@ def test_desktop_sidecar_require_session_token_subprocess(tmp_path: Path) -> Non
         "<!doctype html><title>xuntu secured</title>", encoding="utf-8"
     )
 
-    proc = subprocess.Popen(
+    with running(
         [
             sys.executable,
             "-m",
@@ -169,8 +165,7 @@ def test_desktop_sidecar_require_session_token_subprocess(tmp_path: Path) -> Non
         stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
-    )
-    try:
+    ) as proc:
         assert proc.stdout is not None
         ready_line = proc.stdout.readline().strip()
         assert ready_line.startswith("XUNTU_READY http://127.0.0.1:"), ready_line
@@ -205,7 +200,3 @@ def test_desktop_sidecar_require_session_token_subprocess(tmp_path: Path) -> Non
         assert exit_code == 0
         log_text = (data_dir / "desktop-sidecar.log").read_text(encoding="utf-8")
         assert token not in log_text
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait(timeout=5)

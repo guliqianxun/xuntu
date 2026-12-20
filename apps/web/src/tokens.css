@@ -1,6 +1,7 @@
 :root,
 :root[data-theme='light'] {
   color-scheme: light;
+  accent-color: var(--accent-solid);
   --font-sans: Inter, system-ui, -apple-system, 'Noto Sans CJK SC', sans-serif;
   --font-serif:
     'Noto Serif SC', 'Source Han Serif SC', Georgia, 'Times New Roman', system-ui, sans-serif;
@@ -21,6 +22,7 @@
 
   /* Brand marks */
   --brand-seal-bg: #176d59;
+  --brand-seal-ink: var(--ink-on-accent, #ffffff);
   --brand-seal-frame: #9be2ca;
   --brand-seal-node: #ffd97d;
   --brand-spark: #e59a28;
@@ -31,8 +33,13 @@
   --surface-subtle: #f7faf8;
   --surface-muted: #edf3ee;
   --surface-elevated: #ffffff;
+  /* Opaque paper kept for reading and canvas views over a background. */
+  --surface-solid: #ffffff;
+  --surface-subtle-solid: #f7faf8;
+  --surface-elevated-solid: #ffffff;
   --surface-translucent: rgba(255, 255, 255, 0.94);
   --surface-hover: #f0f6f2;
+  --card-backdrop-filter: none;
   --bg-canvas: #e4e8e0;
   --bg-canvas-dot: #d2dcd0;
   --backdrop: rgba(18, 32, 25, 0.46);
@@ -145,6 +152,10 @@
   --surface-subtle: #f5efe3;
   --surface-muted: #ece4d5;
   --surface-elevated: #fdfaf3;
+  /* Opaque paper kept for reading and canvas views over a background. */
+  --surface-solid: #fbf7ef;
+  --surface-subtle-solid: #f5efe3;
+  --surface-elevated-solid: #fdfaf3;
   --surface-translucent: rgba(251, 247, 239, 0.95);
   --surface-hover: #efe8da;
   --bg-canvas: #e4ddcf;
@@ -228,6 +239,10 @@
   --surface-subtle: #1d2824;
   --surface-muted: #23302b;
   --surface-elevated: #202c28;
+  /* Opaque paper kept for reading and canvas views over a background. */
+  --surface-solid: #18211e;
+  --surface-subtle-solid: #1d2824;
+  --surface-elevated-solid: #202c28;
   --surface-translucent: rgba(24, 33, 30, 0.94);
   --surface-hover: #25342e;
   --bg-canvas: #0b100e;
@@ -348,6 +363,15 @@
   50% {
     stroke-opacity: 0.96;
   }
+}
+
+/* Declarative card surface roles consumed by built-in and plugin multi-view layouts. */
+[data-card-surface='panel'] {
+  backdrop-filter: var(--card-backdrop-filter, none);
+}
+
+[data-card-surface='list'] {
+  --card-backdrop-filter: none;
 }
 
 /* The same characters are drawn differently in Japanese: ask for Japanese fonts first. */

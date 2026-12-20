@@ -54,6 +54,41 @@
   color: var(--accent);
 }
 
+/* 寻之's cart: one line under the head's controls, never more. */
+.pi-agent-cart {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--accent);
+}
+
+.pi-agent-cart-line {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-aux);
+  color: var(--ink-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pi-agent-cart-link {
+  flex: none;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font-size: var(--text-ui);
+  color: var(--accent-ink);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pi-agent-cart-link:hover {
+  background: var(--accent-soft);
+}
+
 .pi-agent-head-main strong {
   font-size: var(--text-body);
   font-weight: 650;

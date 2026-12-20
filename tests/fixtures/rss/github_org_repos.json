@@ -1,0 +1,35 @@
+[
+  {
+    "name": "chat-demo",
+    "full_name": "deepseek-ai/chat-demo",
+    "html_url": "https://github.com/deepseek-ai/chat-demo",
+    "description": "Chat Demo",
+    "fork": false,
+    "language": "TypeScript",
+    "topics": [
+      "llm",
+      "demo"
+    ],
+    "stargazers_count": 5843,
+    "forks_count": 1440,
+    "archived": false,
+    "created_at": "2026-11-12T08:08:19Z",
+    "pushed_at": "2026-11-24T11:20:28Z",
+    "updated_at": "2026-12-18T07:30:57Z"
+  },
+  {
+    "name": "dsh-superagent-prototype",
+    "full_name": "deepseek-ai/dsh-superagent-prototype",
+    "html_url": "https://github.com/deepseek-ai/dsh-superagent-prototype",
+    "description": "Towards a More Autonomous Agent System",
+    "fork": false,
+    "language": "TypeScript",
+    "topics": [],
+    "stargazers_count": 25604,
+    "forks_count": 3259,
+    "archived": false,
+    "created_at": "2026-10-31T09:32:46Z",
+    "pushed_at": "2026-11-03T09:29:14Z",
+    "updated_at": "2026-12-18T17:40:09Z"
+  }
+]

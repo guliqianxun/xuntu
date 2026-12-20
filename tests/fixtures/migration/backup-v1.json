@@ -1,0 +1,762 @@
+{
+ "manifest": {
+  "schema": "xuntu-backup@1",
+  "scope": "metadata",
+  "created_at": 1797728085.379025,
+  "created_at_iso": "2026-12-20T00:54:45.379025+00:00",
+  "app_version": "0.2.0b4",
+  "platform": "windows",
+  "includes": {
+   "metadata": true,
+   "files": false,
+   "parse_artifacts": true,
+   "agent": true,
+   "settings": false
+  },
+  "stats": {
+   "papers": 3,
+   "collections": 3,
+   "highlights": 2,
+   "guides": 1,
+   "agent_sessions": 1,
+   "pdfs": 0,
+   "web_assets": 0,
+   "paper_artifacts": 5
+  },
+  "files": [
+   {
+    "path": "db/tables.json",
+    "kind": "db_tables"
+   },
+   {
+    "path": "papers/41ab74bf1ffa4b414dfad368/data/pdf_annotations.json",
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "kind": "annotations"
+   },
+   {
+    "path": "papers/41ab74bf1ffa4b414dfad368/document.json",
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "kind": "parse_document"
+   },
+   {
+    "path": "papers/41ab74bf1ffa4b414dfad368/data/revisions/rev-0001.json",
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "kind": "annotation_revision"
+   },
+   {
+    "path": "papers/41ab74bf1ffa4b414dfad368/structure-bd5f294548136c8a69e93af4972d25417f844de236e57fd8a4e14aefb9bca08a.json",
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "kind": "parse_artifact"
+   },
+   {
+    "path": "papers/46acdbb1ae795bdb01b541c2/web_snapshot.json",
+    "paper_id": "46acdbb1ae795bdb01b541c2",
+    "kind": "web_snapshot"
+   }
+  ],
+  "warnings": []
+ },
+ "tables": {
+  "papers": [
+   {
+    "id": "068f894a3464c33865fafb26",
+    "payload": {
+     "id": "068f894a3464c33865fafb26",
+     "sha256": "068f894a3464c33865fafb2666e37db144c84d8c780a2910720381b525018c18",
+     "created_at": 1765000000.0,
+     "title": "Fixture paper two",
+     "filename": "two.pdf",
+     "bytes": 2345,
+     "page_count": 1,
+     "media_kind": "pdf",
+     "state": "imported",
+     "updated_at": 1765000001.0
+    }
+   },
+   {
+    "id": "41ab74bf1ffa4b414dfad368",
+    "payload": {
+     "id": "41ab74bf1ffa4b414dfad368",
+     "sha256": "41ab74bf1ffa4b414dfad3686f46fc0ccabb2616200f7397444a873379689625",
+     "created_at": 1765000000.0,
+     "title": "Fixture paper one",
+     "filename": "one.pdf",
+     "bytes": 1234,
+     "page_count": 2,
+     "media_kind": "pdf",
+     "state": "ready",
+     "venue": "Journal of Fixtures",
+     "issn": "1234-5679",
+     "authors": [
+      "Ada Lovelace"
+     ],
+     "updated_at": 1765000001.0,
+     "tags": [
+      "fixture",
+      "migration"
+     ]
+    }
+   },
+   {
+    "id": "46acdbb1ae795bdb01b541c2",
+    "payload": {
+     "id": "46acdbb1ae795bdb01b541c2",
+     "sha256": "46acdbb1ae795bdb01b541c25b950735151844a931cebba311637675640e4cf1",
+     "created_at": 1765000000.0,
+     "title": "Fixture web article",
+     "media_kind": "web",
+     "state": "ready",
+     "origin_url": "https://example.org/a",
+     "updated_at": 1765000001.0
+    }
+   }
+  ],
+  "collections": [
+   {
+    "id": "c_reading",
+    "name": "Reading",
+    "parent_id": null,
+    "source": "local",
+    "source_id": null
+   },
+   {
+    "id": "c_deep",
+    "name": "Deep",
+    "parent_id": "c_reading",
+    "source": "local",
+    "source_id": null
+   },
+   {
+    "id": "zotero:ZK1",
+    "name": "Zotero inbox",
+    "parent_id": null,
+    "source": "zotero",
+    "source_id": "ZK1"
+   }
+  ],
+  "local_memberships": [
+   {
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "collection_id": "c_deep"
+   },
+   {
+    "paper_id": "46acdbb1ae795bdb01b541c2",
+    "collection_id": "c_reading"
+   }
+  ],
+  "paper_zotero_sources": [
+   {
+    "paper_id": "068f894a3464c33865fafb26",
+    "source_id": "zs",
+    "attachment_id": "AT1"
+   }
+  ],
+  "zotero_memberships": [
+   {
+    "source_id": "zs",
+    "attachment_id": "AT1",
+    "collection_id": "zotero:ZK1"
+   }
+  ],
+  "materials": [
+   {
+    "id": "41ab74bf1ffa4b414dfad368",
+    "media_kind": "pdf",
+    "active_snapshot_id": "snap-1",
+    "title": "Fixture paper one",
+    "origin_url": null,
+    "visibility_policy": "default",
+    "created_at": 1765000000.0,
+    "updated_at": 1765000002.0
+   },
+   {
+    "id": "46acdbb1ae795bdb01b541c2",
+    "media_kind": "web",
+    "active_snapshot_id": "snap-w",
+    "title": "Fixture web article",
+    "origin_url": "https://example.org/a",
+    "visibility_policy": "default",
+    "created_at": 1765000000.0,
+    "updated_at": 1765000002.0
+   }
+  ],
+  "material_snapshots": [
+   {
+    "id": "snap-1",
+    "material_id": "41ab74bf1ffa4b414dfad368",
+    "source_sha256": "41ab74bf1ffa4b414dfad3686f46fc0ccabb2616200f7397444a873379689625",
+    "byte_size": 1234,
+    "metadata_json": "{}",
+    "supersedes_id": null,
+    "captured_at": 1765000000.0
+   },
+   {
+    "id": "snap-w",
+    "material_id": "46acdbb1ae795bdb01b541c2",
+    "source_sha256": "46acdbb1ae795bdb01b541c25b950735151844a931cebba311637675640e4cf1",
+    "byte_size": 999,
+    "metadata_json": "{}",
+    "supersedes_id": null,
+    "captured_at": 1765000000.0
+   }
+  ],
+  "highlights": [
+   {
+    "id": "h1",
+    "snapshot_id": "snap-1",
+    "mark_type": "highlight",
+    "color": "#ffd400",
+    "quote": "quote one",
+    "comment": "comment one",
+    "locator_json": "{\"page\": 0}",
+    "sort_index": "00000|00001|0",
+    "updated_at": 1765000003.0
+   },
+   {
+    "id": "h2",
+    "snapshot_id": "snap-1",
+    "mark_type": "underline",
+    "color": "#2ea8e5",
+    "quote": "quote two",
+    "comment": "",
+    "locator_json": "{\"page\": 1}",
+    "sort_index": "00001|00001|0",
+    "updated_at": 1765000004.0
+   }
+  ],
+  "anchors": [
+   {
+    "id": "a1",
+    "snapshot_id": "snap-1",
+    "source_sha256": "41ab74bf1ffa4b414dfad3686f46fc0ccabb2616200f7397444a873379689625",
+    "anchor_kind": "text",
+    "quote": "quote one",
+    "locator_json": "{\"page\": 0}",
+    "pinned_at": 1765000005.0
+   }
+  ],
+  "evidence_links": [
+   {
+    "id": "e1",
+    "material_id": "41ab74bf1ffa4b414dfad368",
+    "owner_type": "claim",
+    "owner_id": "c1",
+    "field_key": "summary",
+    "state": "confirmed",
+    "highlight_id": "h1",
+    "anchor_id": "a1",
+    "locator_json": "{\"page\": 0}"
+   },
+   {
+    "id": "e2",
+    "material_id": "41ab74bf1ffa4b414dfad368",
+    "owner_type": "atomic_unit",
+    "owner_id": "u1",
+    "field_key": "",
+    "state": "draft",
+    "highlight_id": "h2",
+    "anchor_id": null,
+    "locator_json": "{\"page\": 1}"
+   }
+  ],
+  "atomic_units": [
+   {
+    "id": "u1",
+    "material_id": "41ab74bf1ffa4b414dfad368",
+    "unit_kind": "note",
+    "epistemic_status": "reported",
+    "review_state": "draft",
+    "title": "A note",
+    "body_json": "{\"text\": \"note body\"}",
+    "revision_id": "rev-u1",
+    "updated_at": 1765000006.0
+   }
+  ],
+  "material_overviews": [
+   {
+    "material_id": "41ab74bf1ffa4b414dfad368",
+    "snapshot_id": "snap-1",
+    "source_sha256": "41ab74bf1ffa4b414dfad3686f46fc0ccabb2616200f7397444a873379689625",
+    "version": 2,
+    "example": 0,
+    "framework_json": "{\"problem\": \"p\"}",
+    "recall": "recall text",
+    "guide_json": "{\"claims\": []}",
+    "updated_at": 1765000007.0
+   }
+  ],
+  "claims": [
+   {
+    "id": "c1",
+    "material_id": "41ab74bf1ffa4b414dfad368",
+    "sort_order": 0,
+    "title": "Claim one",
+    "summary": "summary",
+    "detail_markdown": "detail",
+    "revision_id": "rev-c1"
+   }
+  ],
+  "argument_items": [
+   {
+    "id": "ai1",
+    "material_id": "41ab74bf1ffa4b414dfad368",
+    "claim_id": "c1",
+    "parent_item_id": null,
+    "role": "evidence",
+    "epistemic_status": "reported",
+    "review_state": "draft",
+    "summary": "supports",
+    "detail_body": "body",
+    "revision_id": "rev-ai1"
+   }
+  ],
+  "comparisons": [
+   {
+    "id": "cmp1",
+    "material_id": "41ab74bf1ffa4b414dfad368",
+    "claim_id": "c1",
+    "sort_order": 0,
+    "dimension": "speed",
+    "baseline": "baseline",
+    "proposal": "proposal",
+    "conditions": "conditions",
+    "judgement": "better",
+    "epistemic_status": "reported",
+    "revision_id": "rev-cmp1"
+   }
+  ],
+  "relations": [
+   {
+    "id": "r1",
+    "material_id": "41ab74bf1ffa4b414dfad368",
+    "scope_kind": "claim",
+    "scope_id": "c1",
+    "source_ref_json": "{\"id\": \"c1\"}",
+    "target_ref_json": "{\"id\": \"h1\"}",
+    "relation_type": "supports",
+    "review_state": "draft",
+    "explanation": "because",
+    "revision_id": "rev-r1"
+   }
+  ],
+  "canvas_layouts": [
+   {
+    "scope_key": "guide:41ab74bf1ffa4b414dfad368",
+    "material_id": "41ab74bf1ffa4b414dfad368",
+    "version": 3,
+    "viewport_json": "{\"x\": 0}",
+    "collapsed_ids_json": "[]",
+    "node_positions_json": "{\"c1\": [1, 2]}",
+    "updated_at": 1765000008.0
+   }
+  ],
+  "formula_overrides": [
+   {
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "target_key": "eq-1",
+    "tex": "E=mc^2",
+    "source": "manual",
+    "updated_at": 1765000009.0
+   }
+  ],
+  "verdict_grades": [
+   {
+    "key": "good",
+    "seal": "佳",
+    "label": "好评",
+    "negative": 0,
+    "position": 0,
+    "reference_only": 0
+   },
+   {
+    "key": "tool",
+    "seal": "器",
+    "label": "工具",
+    "negative": 0,
+    "position": 1,
+    "reference_only": 1
+   },
+   {
+    "key": "trash",
+    "seal": "废",
+    "label": "垃圾堆",
+    "negative": 1,
+    "position": 2,
+    "reference_only": 0
+   },
+   {
+    "key": "must",
+    "seal": "必",
+    "label": "必读",
+    "negative": 0,
+    "position": 3,
+    "reference_only": 0
+   }
+  ],
+  "paper_verdicts": [
+   {
+    "paper_id": "068f894a3464c33865fafb26",
+    "verdict": "must",
+    "reason": "",
+    "updated_at": 1765000016.0
+   },
+   {
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "verdict": "good",
+    "reason": "solid",
+    "updated_at": 1765000015.0
+   }
+  ],
+  "paper_problems": [
+   {
+    "id": "pp1",
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "highlight_id": "h1",
+    "kind": "overclaim",
+    "severity": "doubtful",
+    "note": "too strong",
+    "quote": "quote one",
+    "location": "p.1",
+    "created_at": 1765000017.0,
+    "updated_at": 1765000017.0
+   }
+  ],
+  "paper_conversations": [
+   {
+    "id": "conv1",
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "message_id": "m2",
+    "question": "What is it?",
+    "answer": "An answer.",
+    "model_label": "model-x",
+    "pages_here": 1,
+    "asked_at": 1765000018.0,
+    "created_at": 1765000018.0
+   }
+  ],
+  "paper_conversation_links": [
+   {
+    "conversation_id": "conv1",
+    "highlight_id": "h1",
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "quote": "quote one",
+    "location": "p.1",
+    "created_at": 1765000019.0
+   }
+  ],
+  "latex_macros": [
+   {
+    "paper_id": "",
+    "name": "\\R",
+    "definition": "\\mathbb{R}",
+    "source": "manual",
+    "evidence": "",
+    "updated_at": 1765000013.0
+   },
+   {
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "name": "\\eps",
+    "definition": "\\varepsilon",
+    "source": "manual",
+    "evidence": "",
+    "updated_at": 1765000014.0
+   }
+  ],
+  "image_annotations": [
+   {
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "target_key": "fig-1",
+    "payload_json": "{\"boxes\": []}",
+    "updated_at": 1765000010.0
+   }
+  ],
+  "material_curation": [
+   {
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "item_id": "item-1",
+    "op": "hide",
+    "payload_json": "{}",
+    "updated_at": 1765000011.0
+   }
+  ],
+  "pdf_ink_strokes": [
+   {
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "payload_json": "{\"strokes\": []}",
+    "updated_at": 1765000012.0
+   }
+  ],
+  "reading_positions": [
+   {
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "source_sha256": "41ab74bf1ffa4b414dfad3686f46fc0ccabb2616200f7397444a873379689625",
+    "page_index": 1,
+    "fraction": 0.5,
+    "zoom": 1.25,
+    "updated_at": 1765000020.0
+   }
+  ],
+  "field_groups": [
+   {
+    "key": "g_fixture",
+    "name": "Fixture group",
+    "description": "desc",
+    "position": 0,
+    "collapsed_default": 0,
+    "created_at": 1765000023.0,
+    "updated_at": 1765000023.0
+   }
+  ],
+  "field_definitions": [
+   {
+    "key": "tags",
+    "label": "标签",
+    "group_key": null,
+    "value_type": "multi_select",
+    "allow_custom_values": 1,
+    "options_json": "[]",
+    "display_mode": "row_badge",
+    "sortable": 0,
+    "filterable": 1,
+    "rule_mode": "manual",
+    "source_field": "venue",
+    "is_system": 1,
+    "position": 0,
+    "archived": 0,
+    "created_at": 1797728085.33792,
+    "updated_at": 1797728085.33792
+   },
+   {
+    "key": "f_tier",
+    "label": "Tier",
+    "group_key": "g_fixture",
+    "value_type": "single_select",
+    "allow_custom_values": 0,
+    "options_json": "[{\"key\": \"q1\", \"label\": \"Q1\", \"order\": 0, \"tone\": \"accent\"}, {\"key\": \"q2\", \"label\": \"Q2\", \"order\": 1, \"tone\": \"neutral\"}]",
+    "display_mode": "detail_only",
+    "sortable": 1,
+    "filterable": 1,
+    "rule_mode": "lookup_with_override",
+    "source_field": "venue",
+    "is_system": 0,
+    "position": 1,
+    "archived": 0,
+    "created_at": 1765000024.0,
+    "updated_at": 1765000024.0
+   },
+   {
+    "key": "f_note",
+    "label": "Short note",
+    "group_key": null,
+    "value_type": "text",
+    "allow_custom_values": 0,
+    "options_json": "[]",
+    "display_mode": "detail_only",
+    "sortable": 0,
+    "filterable": 1,
+    "rule_mode": "manual",
+    "source_field": "venue",
+    "is_system": 0,
+    "position": 2,
+    "archived": 0,
+    "created_at": 1765000025.0,
+    "updated_at": 1765000025.0
+   }
+  ],
+  "venue_aliases": [
+   {
+    "alias_norm": "j fixtures",
+    "canonical_venue": "Journal of Fixtures",
+    "issn": "",
+    "source": "manual",
+    "updated_at": 1765000026.0
+   }
+  ],
+  "field_lookup_rules": [
+   {
+    "field_key": "f_tier",
+    "match_kind": "issn",
+    "match_key_norm": "12345679",
+    "raw_pattern": "1234-5679",
+    "target_value_json": "\"q1\"",
+    "updated_at": 1765000027.0
+   }
+  ],
+  "paper_field_values": [
+   {
+    "paper_id": "068f894a3464c33865fafb26",
+    "field_key": "f_tier",
+    "value_json": "\"q2\"",
+    "updated_at": 1765000030.0
+   },
+   {
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "field_key": "f_note",
+    "value_json": "\"Read twice\"",
+    "updated_at": 1765000029.0
+   },
+   {
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "field_key": "tags",
+    "value_json": "[\"fixture\", \"migration\"]",
+    "updated_at": 1765000028.0
+   },
+   {
+    "paper_id": "46acdbb1ae795bdb01b541c2",
+    "field_key": "f_note",
+    "value_json": "{\"reset\": true}",
+    "updated_at": 1765000031.0
+   },
+   {
+    "paper_id": "46acdbb1ae795bdb01b541c2",
+    "field_key": "f_tier",
+    "value_json": "null",
+    "updated_at": 1765000032.0
+   }
+  ],
+  "reading_events": [
+   {
+    "kind": "highlight",
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "object_id": "h1",
+    "created_at": 1765000022.0
+   },
+   {
+    "kind": "open",
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "object_id": "2025-12-06",
+    "created_at": 1765000021.0
+   }
+  ],
+  "reading_time": [
+   {
+    "paper_id": "41ab74bf1ffa4b414dfad368",
+    "day": "2025-12-06",
+    "origin": "origin-a",
+    "seconds": 600
+   }
+  ],
+  "rss_feeds": [
+   {
+    "id": "feed1",
+    "title": "Fixture feed",
+    "feed_url": "https://example.org/feed.xml",
+    "site_url": "https://example.org",
+    "category": "cat",
+    "source_kind": "rss",
+    "refresh_interval_minutes": 0,
+    "next_refresh_at": null,
+    "config_updated_at": 1765000033.0,
+    "etag": "",
+    "last_modified": "",
+    "last_checked_at": null,
+    "last_error": null,
+    "created_at": 1765000033.0,
+    "updated_at": 1765000034.0,
+    "map_json": null,
+    "include_keywords": "llm,agents",
+    "exclude_keywords": "spam"
+   }
+  ],
+  "rss_scheduler_state": [
+   {
+    "id": 1,
+    "enabled": 1,
+    "default_interval_minutes": 360,
+    "last_run_at": null,
+    "last_run_added": 0,
+    "last_run_errors": 0,
+    "configured_at": 0.0
+   }
+  ],
+  "rss_entries": [
+   {
+    "id": "rsse_fixture1",
+    "feed_id": "feed1",
+    "entry_uid": "uid-1",
+    "title": "Entry one",
+    "link": "https://example.org/1",
+    "summary": "summary",
+    "authors_json": "[]",
+    "published_at": "2025-12-06",
+    "published_ts": 1765000000.0,
+    "arxiv_id": null,
+    "doi": null,
+    "html_url": null,
+    "pdf_url": null,
+    "is_read": 1,
+    "is_starred": 1,
+    "saved_paper_id": "41ab74bf1ffa4b414dfad368",
+    "saved_web_job_id": null,
+    "last_seen_at": 1765000035.0,
+    "curated_at": 1765000035.0,
+    "follow_up_at": null,
+    "follow_up_note": "",
+    "metrics_json": "{}",
+    "created_at": 1765000035.0,
+    "detail_md": "card",
+    "detail_fetched_at": 1765000036.0
+   }
+  ],
+  "agent_sessions": [
+   {
+    "id": "s1",
+    "title": "Fixture chat",
+    "created_at": 1765000037.0,
+    "updated_at": 1765000038.0
+   }
+  ],
+  "agent_messages": [
+   {
+    "id": "m1",
+    "session_id": "s1",
+    "role": "user",
+    "content": "question",
+    "trace_json": "[]",
+    "cited_papers_json": "[]",
+    "external_papers_json": "[]",
+    "proposal_ids_json": "[]",
+    "model_label": "",
+    "created_at": 1765000037.0
+   },
+   {
+    "id": "m2",
+    "session_id": "s1",
+    "role": "assistant",
+    "content": "answer",
+    "trace_json": "[]",
+    "cited_papers_json": "[{\"id\": \"41ab74bf1ffa4b414dfad368\"}]",
+    "external_papers_json": "[]",
+    "proposal_ids_json": "[\"prop1\"]",
+    "model_label": "model-x",
+    "created_at": 1765000038.0
+   }
+  ],
+  "agent_proposals": [
+   {
+    "id": "prop1",
+    "session_id": "s1",
+    "action_type": "tag_papers",
+    "title": "Tag it",
+    "summary": "summary",
+    "payload_json": "{}",
+    "status": "dismissed",
+    "result_json": null,
+    "error": null,
+    "created_at": 1765000038.0,
+    "resolved_at": 1765000039.0
+   }
+  ],
+  "sync_held": [
+   "46acdbb1ae795bdb01b541c2"
+  ],
+  "sync_base": []
+ },
+ "files": {
+  "papers/41ab74bf1ffa4b414dfad368/data/pdf_annotations.json": "{\"schema_version\": \"pdf-1.1\", \"configuration\": {\"annotators\": [{\"id\": \"local\", \"name\": \"本地标注\", \"kind\": \"human\"}], \"current_annotator\": \"local\", \"system\": \"entity\"}, \"source_sha256\": \"41ab74bf1ffa4b414dfad3686f46fc0ccabb2616200f7397444a873379689625\", \"annotations\": [{\"id\": \"h1\", \"type\": \"highlight\", \"color\": \"#ffd400\", \"text\": \"quote one\", \"comment\": \"comment one\", \"sortIndex\": \"00000|00001|0\", \"position\": {\"pageIndex\": 0, \"rects\": [[10, 10, 80, 30]]}}], \"entities\": [{\"annotation_id\": \"h1\", \"annotator_id\": \"local\", \"decision\": \"active\"}]}",
+  "papers/41ab74bf1ffa4b414dfad368/document.json": "{\"blocks\": []}",
+  "papers/41ab74bf1ffa4b414dfad368/data/revisions/rev-0001.json": "{\"revision\": 1}",
+  "papers/41ab74bf1ffa4b414dfad368/structure-bd5f294548136c8a69e93af4972d25417f844de236e57fd8a4e14aefb9bca08a.json": "{}",
+  "papers/46acdbb1ae795bdb01b541c2/web_snapshot.json": "{\"schema\": \"web-snapshot@1\", \"title\": \"Fixture web article\"}"
+ }
+}

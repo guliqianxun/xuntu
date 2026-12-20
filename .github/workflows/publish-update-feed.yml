@@ -40,11 +40,13 @@ jobs:
           gh release download "${TAG_NAME}" \
             -D release-assets \
             --pattern '*.exe' \
+            --pattern '*-setup.exe.blockmap' \
             --pattern '*.zip' \
             --pattern '*.dmg' \
             --pattern '*.deb' \
             --pattern '*.AppImage' \
             --pattern '*.tar.gz'
+          # releaseNotes come from the tag's section of CHANGELOG.md; without one this stops.
           python3 scripts/publish_update_feed.py "${TAG_NAME#v}" release-assets --output-dir feed-out
           ls -lh feed-out
           gh release upload "${TAG_NAME}" --clobber feed-out/latest*.yml

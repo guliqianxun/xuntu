@@ -6,14 +6,23 @@ import { currentLocale, resolveLocale } from './app/i18n';
 import { track } from './app/usage';
 import { CRITIQUE_CHANGED, type CritiqueChangedDetail } from './critique/critique';
 import { LatexMacrosProvider } from './ui/latex-macros';
+// Ahead of the toolbar, so custom-fields.css keeps its place in the bundle (before app-toolbar.css).
+import { RuleConflicts } from './library/custom-fields/RuleDiff';
 import { AppToolbar } from './app/AppToolbar';
+import { RuleConflictsView } from './app/rule-conflicts';
+import { useXunzhiGrowth } from './app/useXunzhiGrowth';
+import { useReadingTime } from './reader/useReadingTime';
+import { NoticeBanner } from './ui';
 import {
   OPEN_ZOTERO_IMPORT_EVENT,
   applyThemeToDocument,
   loadPreferences,
+  nextQuickThemeMode,
+  resolveThemeMode,
   savePreferences,
   type AppPreferences,
 } from './app/app-preferences';
+import { runViewTransition } from './ui/view-transition';
 import {
   OPEN_LIBRARY_ACTION_EVENT,
   OPEN_ONBOARDING_EVENT,
@@ -27,10 +36,12 @@ import { MissingPdfRecoveryPane } from './app/DataMigrationPanel';
 import { PaperParsing } from './library/PaperParsing';
 import { PaperLibrary } from './library/PaperLibrary';
 import { ReaderOrganizationControl } from './library/ReaderOrganizationControl';
+import { PaperFieldsButton } from './library/PaperFieldsDialog';
 import type { AnalyticsTab, LibraryHealthFilter } from './library/AnalyticsCenterDialog';
 import type { WebImportJob } from './library/WebImportDialog';
 import { useWebImportJobs } from './library/useWebImportJobs';
-import { DATA_MIGRATION_EVENT, type LibraryPaper as Paper } from './library/library-state';
+import { usePapers } from './library/useLibraryData';
+import { DATA_MIGRATION_EVENT } from './library/library-state';
 import {
   goTo,
   paperInUrl,
@@ -38,7 +49,16 @@ import {
   settleHere,
   type ReadingPlace,
 } from './reader/reading-place';
+import { ReaderIcon } from './reader/ReaderIcon';
+import { useMobileScrollChrome, useReadingFullscreen } from './reader/useReadingChrome';
 import './style.css';
+import './app/app-backdrop.css';
+
+/** The user's global and the paper's own formula macros, as the server merges them. */
+const loadLatexMacros = (paperId: string | null) =>
+  api<{ macros: Record<string, string> }>(
+    `/latex-macros/effective?paper_id=${encodeURIComponent(paperId ?? '')}`,
+  ).then((res) => res.macros);
 
 /** Which side of a PDF with an HTML companion shows a place: pages are the PDF's, blocks the HTML's. */
 const companionViewOf = (place?: ReadingPlace) => (place && 'block' in place ? 'html' : 'pdf');
@@ -68,17 +88,15 @@ function App() {
     setPreferences(saved);
     if (resolveLocale(saved.locale) !== currentLocale()) location.reload();
   }
-  const { themeMode, pdfPageTone } = preferences;
+  const { themeMode, pdfPageTone, theme } = preferences;
   useEffect(() => {
-    applyThemeToDocument({ themeMode, pdfPageTone });
+    applyThemeToDocument({ themeMode, pdfPageTone, theme });
     if (themeMode !== 'system' || typeof window.matchMedia !== 'function') return;
     const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const syncSystemTheme = () => applyThemeToDocument({ themeMode, pdfPageTone });
+    const syncSystemTheme = () => applyThemeToDocument({ themeMode, pdfPageTone, theme });
     media.addEventListener('change', syncSystemTheme);
     return () => media.removeEventListener('change', syncSystemTheme);
-  }, [themeMode, pdfPageTone]);
-  const [papers, setPapers] = useState<Paper[]>([]);
-  const [papersLoaded, setPapersLoaded] = useState(false);
+  }, [themeMode, pdfPageTone, theme]);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const autoOnboardingCheckedRef = useRef(false);
   const [paperId, setPaperId] = useState(new URLSearchParams(location.search).get('paper'));
@@ -97,22 +115,18 @@ function App() {
     tab: AnalyticsTab;
     comparisonIds: string[];
   }>({ open: false, tab: 'overview', comparisonIds: [] });
+  // Shown on the library home only: the reader and dialogs never show 寻之 growing.
+  const growth = useXunzhiGrowth(!paperId && !analyticsState.open, preferences.showXunzhiGrowth);
+  /** 足迹, from the home notice and from the assistant's cart alike. */
+  function openFootprints() {
+    growth.acknowledge();
+    track('analytics.open');
+    setAnalyticsState({ open: true, tab: 'footprints', comparisonIds: [] });
+  }
   const [healthFilter, setHealthFilter] = useState<LibraryHealthFilter | null>(null);
   const [externalQuery, setExternalQuery] = useState<string | null>(null);
   const [organizationRefreshKey, setOrganizationRefreshKey] = useState(0);
-  const refresh = useCallback(
-    () =>
-      api<Paper[]>('/papers')
-        .then((items) => {
-          setPapers(items);
-          setPapersLoaded(true);
-        })
-        .catch((failure) => setError((failure as Error).message)),
-    [],
-  );
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  const { papers, setPapers, papersLoaded, refresh } = usePapers(setError);
   useEffect(() => {
     if (autoOnboardingCheckedRef.current || !papersLoaded) return;
     autoOnboardingCheckedRef.current = true;
@@ -216,14 +230,21 @@ function App() {
     },
     [navigationBlocked],
   );
-  const recordPaperOpened = useCallback((id: string) => {
-    const nowSec = Date.now() / 1000;
-    setReturnFocusPaperId(id);
-    setPapers((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, last_opened_at: nowSec } : item)),
-    );
-    void api(`/papers/${encodeURIComponent(id)}/touch`, { method: 'POST' }).catch(() => undefined);
-  }, []);
+  const recordPaperOpened = useCallback(
+    (id: string) => {
+      const nowSec = Date.now() / 1000;
+      setReturnFocusPaperId(id);
+      setPapers((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, last_opened_at: nowSec } : item)),
+      );
+      // The time zone decides which day of the reader's this opening counts for (寻之's cart).
+      const tzOffset = new Date().getTimezoneOffset();
+      void api(`/papers/${encodeURIComponent(id)}/touch?tz_offset=${tzOffset}`, {
+        method: 'POST',
+      }).catch(() => undefined);
+    },
+    [setPapers],
+  );
   useEffect(() => {
     const initialId = new URLSearchParams(location.search).get('paper');
     if (initialId) {
@@ -302,6 +323,12 @@ function App() {
     return () => window.clearTimeout(timer);
   }, []);
   const activePaper = papers.find((paper) => paper.id === paperId);
+  const isReading = Boolean(paperId && activePaper);
+  const readerWorkspaceRef = useRef<HTMLElement>(null);
+  const [mobileHeadMenuOpen, setMobileHeadMenuOpen] = useState(false);
+  const fullscreen = useReadingFullscreen(isReading);
+  // Reading time counts only while a reader shows the document, not its missing-PDF notice.
+  useReadingTime(activePaper && activePaper.readable !== false ? activePaper.id : null);
   const canSyncCompanion = Boolean(
     activePaper &&
     activePaper.media_kind !== 'web' &&
@@ -314,274 +341,461 @@ function App() {
     activePaper.companion_html?.sha256,
   );
   const effectiveCompanionView = hasReadyCompanionHtml ? companionViewMode : 'pdf';
+  const { chromeHidden, showChrome } = useMobileScrollChrome({
+    active: isReading && !fullscreen.immersive,
+    blocked: mobileHeadMenuOpen || showAgent || analyticsState.open || showOnboarding,
+    workspaceRef: readerWorkspaceRef,
+    resetKey: `${paperId || ''}:${effectiveCompanionView}`,
+  });
+  useEffect(() => {
+    setMobileHeadMenuOpen(false);
+  }, [paperId, fullscreen.immersive]);
+  useEffect(() => {
+    if (!mobileHeadMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      setMobileHeadMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileHeadMenuOpen]);
   const topLevelPapersForAnalytics = useMemo(() => {
     const byId = new Set(papers.map((item) => item.id));
     return papers.filter((item) => !item.parent_paper_id || !byId.has(item.parent_paper_id));
   }, [papers]);
+  function cycleReadingTheme() {
+    const prefersDark =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const resolved = resolveThemeMode(preferences.themeMode, prefersDark);
+    const nextPrefs = { ...preferences, themeMode: nextQuickThemeMode(resolved) };
+    runViewTransition(() => {
+      applyThemeToDocument(nextPrefs);
+      updatePreferences(nextPrefs);
+    });
+  }
   return (
-    <LatexMacrosProvider paperId={paperId}>
-      <div className={`app-shell${paperId && activePaper ? ' is-reading' : ''}`}>
-        <AppToolbar
-          preferences={preferences}
-          onSave={updatePreferences}
-          onHome={() => open(null)}
-          navigationBlocked={navigationBlocked}
-          runningTaskCount={runningTaskCount}
-          totalTaskCount={totalTaskCount}
-          onOpenAnalytics={() => {
-            track('analytics.open');
-            setAnalyticsState({
-              open: true,
-              tab: runningTaskCount > 0 ? 'tasks' : 'overview',
-              comparisonIds: [],
-            });
-          }}
-          onOpenOnboarding={() => setShowOnboarding(true)}
-          agentOpen={showAgent}
-          onToggleAgent={() => setShowAgent((prev) => !prev)}
-        />
-        {paperId && activePaper ? (
-          <>
-            <header className="reader-head">
-              <button
-                className="back-button"
-                disabled={navigationBlocked}
-                onClick={() => open(null)}
-              >
-                ← 文献库
-              </button>
-              <div className="reader-title">
-                <h1 title={activePaper.title}>{activePaper.title}</h1>
-                <small>
-                  {activePaper.media_kind === 'web'
-                    ? `网页文章 · ${activePaper.block_count || 1} 个语义块`
-                    : `${activePaper.year || '文档'} · ${activePaper.page_count} 页`}
-                </small>
-              </div>
-              <ReaderOrganizationControl
-                paper={activePaper}
-                organizationRefreshKey={organizationRefreshKey}
-                onOrganizationChanged={() => setOrganizationRefreshKey((k) => k + 1)}
-              />
-              {hasReadyCompanionHtml && (
-                <div
-                  className="reader-companion-switch"
-                  role="group"
-                  aria-label="原文与同目录 HTML 视图切换"
+    <LatexMacrosProvider paperId={paperId} load={loadLatexMacros}>
+      <RuleConflictsView.Provider value={RuleConflicts}>
+        <div
+          className={`app-shell${isReading ? ' is-reading' : ''}${fullscreen.immersive ? ' is-immersive' : ''}${chromeHidden && !fullscreen.immersive ? ' is-chrome-hidden' : ''}`}
+        >
+          <div className="app-backdrop" aria-hidden="true" />
+          <AppToolbar
+            preferences={preferences}
+            onSave={updatePreferences}
+            onHome={() => open(null)}
+            navigationBlocked={navigationBlocked}
+            runningTaskCount={runningTaskCount}
+            totalTaskCount={totalTaskCount}
+            onOpenAnalytics={() => {
+              track('analytics.open');
+              setAnalyticsState({
+                open: true,
+                tab: runningTaskCount > 0 ? 'tasks' : 'overview',
+                comparisonIds: [],
+              });
+            }}
+            onOpenOnboarding={() => setShowOnboarding(true)}
+            agentOpen={showAgent}
+            xunzhiShown={preferences.showXunzhiGrowth}
+            onToggleAgent={() => setShowAgent((prev) => !prev)}
+          />
+          {paperId && activePaper ? (
+            <>
+              <header className="reader-head">
+                <button
+                  type="button"
+                  className="back-button"
+                  disabled={navigationBlocked}
+                  aria-label="返回文献库"
+                  onClick={() => open(null)}
                 >
-                  <button
-                    type="button"
-                    disabled={navigationBlocked}
-                    aria-pressed={effectiveCompanionView === 'pdf'}
-                    onClick={() => switchCompanionView('pdf')}
-                  >
-                    PDF 原文
-                  </button>
-                  <button
-                    type="button"
-                    disabled={navigationBlocked}
-                    aria-pressed={effectiveCompanionView === 'html'}
-                    onClick={() => switchCompanionView('html')}
-                  >
-                    同目录 HTML
-                  </button>
+                  <span aria-hidden="true">←</span>
+                  <span className="back-button-label">文献库</span>
+                </button>
+                <div className="reader-title">
+                  <h1 title={activePaper.title}>{activePaper.title}</h1>
+                  <small>
+                    {activePaper.media_kind === 'web'
+                      ? `网页文章 · ${activePaper.block_count || 1} 个语义块`
+                      : `${activePaper.year || '文档'} · ${activePaper.page_count} 页`}
+                  </small>
                 </div>
-              )}
-              {activePaper.media_kind !== 'web' && activePaper.readable !== false && (
-                <PaperParsing paper={activePaper} onChanged={() => void refresh()} />
-              )}
-            </header>
-            <main className="reader-workspace">
-              <div className="workspace-pane">
-                <Suspense
-                  fallback={
-                    <div className="workspace-loading" role="status">
-                      正在加载视图…
-                    </div>
-                  }
+                <button
+                  type="button"
+                  className="reader-head-menu-btn"
+                  aria-label={mobileHeadMenuOpen ? '收起文献与全局菜单' : '展开文献与全局菜单'}
+                  aria-expanded={mobileHeadMenuOpen}
+                  onClick={() => setMobileHeadMenuOpen((prev) => !prev)}
                 >
-                  {activePaper.media_kind === 'web' ? (
-                    <WebArticleReader
-                      key={activePaper.id}
-                      paperId={activePaper.id}
-                      title={activePaper.title}
-                      sourceSha256={activePaper.sha256}
-                      renderMath={preferences.renderMath}
-                      onOpenPaper={open}
-                      onNavigationBlockedChange={setNavigationBlocked}
+                  <ReaderIcon name={mobileHeadMenuOpen ? 'close' : 'more'} />
+                </button>
+                {mobileHeadMenuOpen && (
+                  <div
+                    className="reader-head-menu-backdrop"
+                    aria-hidden="true"
+                    onClick={() => setMobileHeadMenuOpen(false)}
+                  />
+                )}
+                <div className={`reader-head-extras${mobileHeadMenuOpen ? ' is-open' : ''}`}>
+                  <div className="reader-head-doc-actions">
+                    <ReaderOrganizationControl
+                      paper={activePaper}
+                      organizationRefreshKey={organizationRefreshKey}
+                      onOrganizationChanged={() => setOrganizationRefreshKey((k) => k + 1)}
                     />
-                  ) : activePaper.readable === false ? (
-                    <MissingPdfRecoveryPane paper={activePaper} onRestored={() => void refresh()} />
-                  ) : effectiveCompanionView === 'html' ? (
-                    <WebArticleReader
-                      key={activePaper.id}
-                      paperId={activePaper.id}
-                      title={activePaper.title}
-                      sourceSha256={activePaper.companion_html!.sha256!}
-                      guideSourceSha256={activePaper.sha256}
-                      guidePageCount={activePaper.page_count}
-                      renderMath={preferences.renderMath}
-                      hasCompanionPdf
-                      onJumpToPdfPage={(page) => open(activePaper.id, { page, fraction: 0 })}
-                      onOpenPaper={open}
-                      onNavigationBlockedChange={setNavigationBlocked}
-                    />
-                  ) : (
-                    <PaperReader
-                      defaultTextLayerMode={preferences.textLayerMode}
-                      paperId={activePaper.id}
-                      title={activePaper.title}
-                      sourceSha256={activePaper.sha256}
-                      pageCount={activePaper.page_count}
-                      active
-                      machineTextVersion={`${activePaper.state}:${activePaper.parser_provider || ''}:${activePaper.parse_provenance?.structure_sha256 || activePaper.parse_provenance?.artifact_sha256 || activePaper.parse_provenance?.archive_sha256 || ''}:${activePaper.companion_html?.status || ''}:${activePaper.companion_html?.sha256 || ''}`}
-                      companionHtml={activePaper.companion_html}
-                      canSyncCompanionHtml={canSyncCompanion}
-                      syncingCompanionHtml={syncingCompanionId === activePaper.id}
-                      onSyncCompanionHtml={() => void handleSyncCompanionHtml(activePaper.id)}
-                      onJumpToCompanionBlock={
-                        hasReadyCompanionHtml
-                          ? (block) => open(activePaper.id, { block })
-                          : undefined
+                    <PaperFieldsButton paper={activePaper} onSaved={() => void refresh()} />
+                    {hasReadyCompanionHtml && (
+                      <div
+                        className="reader-companion-switch"
+                        role="group"
+                        aria-label="原文与同目录 HTML 视图切换"
+                      >
+                        <button
+                          type="button"
+                          disabled={navigationBlocked}
+                          aria-pressed={effectiveCompanionView === 'pdf'}
+                          onClick={() => {
+                            setMobileHeadMenuOpen(false);
+                            switchCompanionView('pdf');
+                          }}
+                        >
+                          PDF 原文
+                        </button>
+                        <button
+                          type="button"
+                          disabled={navigationBlocked}
+                          aria-pressed={effectiveCompanionView === 'html'}
+                          onClick={() => {
+                            setMobileHeadMenuOpen(false);
+                            switchCompanionView('html');
+                          }}
+                        >
+                          同目录 HTML
+                        </button>
+                      </div>
+                    )}
+                    {activePaper.media_kind !== 'web' && activePaper.readable !== false && (
+                      <PaperParsing paper={activePaper} onChanged={() => void refresh()} />
+                    )}
+                  </div>
+                  <div className="reader-head-mobile-nav" role="group" aria-label="快捷入口">
+                    <button
+                      type="button"
+                      className={`button small${showAgent ? ' is-active' : ''}`}
+                      onClick={() => {
+                        setMobileHeadMenuOpen(false);
+                        setShowAgent((prev) => !prev);
+                      }}
+                    >
+                      寻之助手
+                    </button>
+                    <button
+                      type="button"
+                      className="button small"
+                      onClick={() => {
+                        setMobileHeadMenuOpen(false);
+                        track('analytics.open');
+                        setAnalyticsState({
+                          open: true,
+                          tab: runningTaskCount > 0 ? 'tasks' : 'overview',
+                          comparisonIds: [],
+                        });
+                      }}
+                    >
+                      馆藏中心
+                    </button>
+                    <button
+                      type="button"
+                      className="button small"
+                      onClick={() => {
+                        setMobileHeadMenuOpen(false);
+                        window.dispatchEvent(
+                          new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { section: 'reading' } }),
+                        );
+                      }}
+                    >
+                      设置
+                    </button>
+                    <button
+                      type="button"
+                      className="button small"
+                      onClick={() => {
+                        setMobileHeadMenuOpen(false);
+                        cycleReadingTheme();
+                      }}
+                    >
+                      切换主题
+                    </button>
+                  </div>
+                </div>
+              </header>
+              <main
+                className="reader-workspace"
+                data-view-surface="reading"
+                ref={readerWorkspaceRef}
+              >
+                <div className="workspace-pane">
+                  <Suspense
+                    fallback={
+                      <div className="workspace-loading" role="status">
+                        正在加载视图…
+                      </div>
+                    }
+                  >
+                    {activePaper.media_kind === 'web' ? (
+                      <WebArticleReader
+                        key={activePaper.id}
+                        paperId={activePaper.id}
+                        title={activePaper.title}
+                        sourceSha256={activePaper.sha256}
+                        renderMath={preferences.renderMath}
+                        onOpenPaper={open}
+                        onNavigationBlockedChange={setNavigationBlocked}
+                        immersive={fullscreen.immersive}
+                        onToggleImmersive={fullscreen.toggle}
+                      />
+                    ) : activePaper.readable === false ? (
+                      <MissingPdfRecoveryPane
+                        paper={activePaper}
+                        onRestored={() => void refresh()}
+                      />
+                    ) : effectiveCompanionView === 'html' ? (
+                      <WebArticleReader
+                        key={activePaper.id}
+                        paperId={activePaper.id}
+                        title={activePaper.title}
+                        sourceSha256={activePaper.companion_html!.sha256!}
+                        guideSourceSha256={activePaper.sha256}
+                        guidePageCount={activePaper.page_count}
+                        renderMath={preferences.renderMath}
+                        hasCompanionPdf
+                        onJumpToPdfPage={(page) => open(activePaper.id, { page, fraction: 0 })}
+                        onOpenPaper={open}
+                        onNavigationBlockedChange={setNavigationBlocked}
+                        immersive={fullscreen.immersive}
+                        onToggleImmersive={fullscreen.toggle}
+                      />
+                    ) : (
+                      <PaperReader
+                        defaultTextLayerMode={preferences.textLayerMode}
+                        paperId={activePaper.id}
+                        title={activePaper.title}
+                        sourceSha256={activePaper.sha256}
+                        pageCount={activePaper.page_count}
+                        active
+                        machineTextVersion={`${activePaper.state}:${activePaper.parser_provider || ''}:${activePaper.parse_provenance?.structure_sha256 || activePaper.parse_provenance?.artifact_sha256 || activePaper.parse_provenance?.archive_sha256 || ''}:${activePaper.companion_html?.status || ''}:${activePaper.companion_html?.sha256 || ''}`}
+                        companionHtml={activePaper.companion_html}
+                        canSyncCompanionHtml={canSyncCompanion}
+                        syncingCompanionHtml={syncingCompanionId === activePaper.id}
+                        onSyncCompanionHtml={() => void handleSyncCompanionHtml(activePaper.id)}
+                        onJumpToCompanionBlock={
+                          hasReadyCompanionHtml
+                            ? (block) => open(activePaper.id, { block })
+                            : undefined
+                        }
+                        onOpenPaper={open}
+                        onNavigationBlockedChange={setNavigationBlocked}
+                        immersive={fullscreen.immersive}
+                        onToggleImmersive={fullscreen.toggle}
+                      />
+                    )}
+                  </Suspense>
+                </div>
+                {fullscreen.immersive ? (
+                  <div
+                    className="reader-immersive-controls"
+                    role="region"
+                    aria-label="全屏阅读控制"
+                  >
+                    <button
+                      type="button"
+                      className="reader-immersive-exit"
+                      aria-label="退出全屏阅读"
+                      title="退出全屏阅读（Esc / Shift + F）"
+                      onClick={fullscreen.exit}
+                    >
+                      <ReaderIcon name="collapse" />
+                      <span>退出全屏</span>
+                    </button>
+                  </div>
+                ) : chromeHidden ? (
+                  <button
+                    type="button"
+                    className="reader-chrome-restore"
+                    aria-label="显示阅读工具栏"
+                    title="显示阅读工具栏"
+                    onClick={showChrome}
+                  >
+                    <ReaderIcon name="more" />
+                  </button>
+                ) : null}
+              </main>
+            </>
+          ) : (
+            <>
+              {error && (
+                <p className="error" role="alert">
+                  {error}
+                </p>
+              )}
+              <PaperLibrary
+                topNotice={
+                  growth.notice && (
+                    <NoticeBanner
+                      className="xunzhi-growth-notice"
+                      action={
+                        <>
+                          <button type="button" className="button small" onClick={openFootprints}>
+                            看足迹
+                          </button>
+                          <button
+                            type="button"
+                            className="button small"
+                            onClick={growth.acknowledge}
+                          >
+                            关闭
+                          </button>
+                        </>
                       }
-                      onOpenPaper={open}
-                      onNavigationBlockedChange={setNavigationBlocked}
-                    />
-                  )}
-                </Suspense>
-              </div>
-            </main>
-          </>
-        ) : (
-          <>
-            {error && (
-              <p className="error" role="alert">
-                {error}
-              </p>
-            )}
-            <PaperLibrary
-              defaultImportMode={preferences.importMode}
-              showZoteroSidebar={preferences.showZoteroSidebar}
-              papers={papers}
-              onPapersChanged={() => void refresh()}
-              organizationRefreshKey={organizationRefreshKey}
-              onOpen={open}
-              onImported={(paper) => {
-                void refresh();
-                open(paper.id);
-              }}
-              visibleWebJobs={webJobState.visibleWebJobs}
-              fadingJobs={webJobState.fadingJobs}
-              cancellingJobIds={webJobState.cancellingJobIds}
-              onCancelWebJob={(id) => void webJobState.cancelWebJob(id)}
-              onAcknowledgeWebJob={webJobState.acknowledgeJob}
-              onWebJobQueued={webJobState.prependWebJob}
-              onOpenTaskCenter={() =>
-                setAnalyticsState({ open: true, tab: 'tasks', comparisonIds: [] })
-              }
-              healthFilter={healthFilter}
-              onClearHealthFilter={() => setHealthFilter(null)}
-              externalQuery={externalQuery}
-              onClearExternalQuery={() => setExternalQuery(null)}
-              onOpenComparison={(paperIds) =>
-                setAnalyticsState({ open: true, tab: 'comparison', comparisonIds: paperIds })
-              }
-              lastReadPaperId={returnFocusPaperId}
-              initialScrollY={savedScrollYRef.current}
-              onConsumeScrollRestore={consumeScrollRestore}
-            />
-          </>
-        )}
-        {analyticsState.open && (
-          <Suspense fallback={null}>
-            <AnalyticsCenterDialog
-              papers={topLevelPapersForAnalytics}
-              initialTab={analyticsState.tab}
-              initialComparisonIds={analyticsState.comparisonIds}
-              webJobs={webJobState.webJobs}
-              parsePapers={activeParsePapers}
-              cancellingJobIds={webJobState.cancellingJobIds}
-              onCancelWebJob={(id) => void webJobState.cancelWebJob(id)}
-              onRemoveWebJob={(id) => void webJobState.removeWebJob(id)}
-              onClearFinishedWebJobs={() => void webJobState.clearFinishedWebJobs()}
-              onOpenPaper={(id) => open(id)}
-              onSelectHealthFilter={(filter) => {
-                if (!navigationBlocked && paperId) open(null);
-                setExternalQuery(null);
-                setHealthFilter(filter);
-              }}
-              onSearchLibrary={(q) => {
-                if (!navigationBlocked && paperId) open(null);
-                setHealthFilter(null);
-                setExternalQuery(q);
-              }}
-              onClose={() => setAnalyticsState((prev) => ({ ...prev, open: false }))}
-            />
-          </Suspense>
-        )}
-        {showAgent && (
-          <Suspense fallback={null}>
-            <PiAgentDrawer
-              currentPaperId={paperId}
-              currentPaperTitle={papers.find((item) => item.id === paperId)?.title ?? null}
-              onOpenPaper={(id) => open(id)}
-              onJumpToCitation={(targetId, cite) => {
-                const target = papers.find((item) => item.id === targetId);
-                const place =
-                  cite.page !== undefined && target?.media_kind !== 'web'
-                    ? { page: cite.page, fraction: 0 }
-                    : undefined;
-                if (place || targetId !== paperId) open(targetId, place);
-              }}
-              onOrganizationChanged={() => setOrganizationRefreshKey((k) => k + 1)}
-              onPapersChanged={() => void refresh()}
-              onWebJobQueued={webJobState.prependWebJob}
-              onClose={() => setShowAgent(false)}
-            />
-          </Suspense>
-        )}
-        {showOnboarding && (
-          <Suspense fallback={null}>
-            <OnboardingGuideDialog
-              onClose={() => {
-                markOnboardingSeen(localStorage);
-                setShowOnboarding(false);
-              }}
-              onAction={(action: OnboardingAction) => {
-                if (action === 'open_models') {
-                  window.dispatchEvent(
-                    new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { section: 'models' } }),
-                  );
-                  return;
+                    >
+                      {growth.notice}
+                    </NoticeBanner>
+                  )
                 }
-                if (action === 'open_usage') {
-                  track('analytics.open');
-                  setAnalyticsState({ open: true, tab: 'usage', comparisonIds: [] });
-                  return;
+                defaultImportMode={preferences.importMode}
+                showZoteroSidebar={preferences.showZoteroSidebar}
+                papers={papers}
+                onPapersChanged={() => void refresh()}
+                organizationRefreshKey={organizationRefreshKey}
+                onOpen={open}
+                onImported={(paper) => {
+                  void refresh();
+                  open(paper.id);
+                }}
+                visibleWebJobs={webJobState.visibleWebJobs}
+                fadingJobs={webJobState.fadingJobs}
+                cancellingJobIds={webJobState.cancellingJobIds}
+                onCancelWebJob={(id) => void webJobState.cancelWebJob(id)}
+                onAcknowledgeWebJob={webJobState.acknowledgeJob}
+                onWebJobQueued={webJobState.prependWebJob}
+                onOpenTaskCenter={() =>
+                  setAnalyticsState({ open: true, tab: 'tasks', comparisonIds: [] })
                 }
-                if (!navigationBlocked && paperId) {
-                  open(null);
+                healthFilter={healthFilter}
+                onClearHealthFilter={() => setHealthFilter(null)}
+                externalQuery={externalQuery}
+                onClearExternalQuery={() => setExternalQuery(null)}
+                onOpenComparison={(paperIds) =>
+                  setAnalyticsState({ open: true, tab: 'comparison', comparisonIds: paperIds })
                 }
-                window.requestAnimationFrame(() => {
-                  if (action === 'open_zotero') {
-                    window.dispatchEvent(new CustomEvent(OPEN_ZOTERO_IMPORT_EVENT, { detail: {} }));
-                  } else if (action === 'open_rss') {
+                lastReadPaperId={returnFocusPaperId}
+                initialScrollY={savedScrollYRef.current}
+                onConsumeScrollRestore={consumeScrollRestore}
+              />
+            </>
+          )}
+          {analyticsState.open && (
+            <Suspense fallback={null}>
+              <AnalyticsCenterDialog
+                papers={topLevelPapersForAnalytics}
+                initialTab={analyticsState.tab}
+                initialComparisonIds={analyticsState.comparisonIds}
+                webJobs={webJobState.webJobs}
+                parsePapers={activeParsePapers}
+                cancellingJobIds={webJobState.cancellingJobIds}
+                onCancelWebJob={(id) => void webJobState.cancelWebJob(id)}
+                onRemoveWebJob={(id) => void webJobState.removeWebJob(id)}
+                onClearFinishedWebJobs={() => void webJobState.clearFinishedWebJobs()}
+                footprintPreferences={preferences}
+                onFootprintPreferencesChange={(patch) =>
+                  updatePreferences({ ...preferences, ...patch })
+                }
+                onOpenPaper={(id, place) => open(id, place)}
+                onSelectHealthFilter={(filter) => {
+                  if (!navigationBlocked && paperId) open(null);
+                  setExternalQuery(null);
+                  setHealthFilter(filter);
+                }}
+                onSearchLibrary={(q) => {
+                  if (!navigationBlocked && paperId) open(null);
+                  setHealthFilter(null);
+                  setExternalQuery(q);
+                }}
+                onClose={() => setAnalyticsState((prev) => ({ ...prev, open: false }))}
+              />
+            </Suspense>
+          )}
+          {showAgent && (
+            <Suspense fallback={null}>
+              <PiAgentDrawer
+                currentPaperId={paperId}
+                currentPaperTitle={papers.find((item) => item.id === paperId)?.title ?? null}
+                onOpenPaper={(id) => open(id)}
+                onJumpToCitation={(targetId, cite) => {
+                  const target = papers.find((item) => item.id === targetId);
+                  const place =
+                    cite.page !== undefined && target?.media_kind !== 'web'
+                      ? { page: cite.page, fraction: 0 }
+                      : undefined;
+                  if (place || targetId !== paperId) open(targetId, place);
+                }}
+                onOrganizationChanged={() => setOrganizationRefreshKey((k) => k + 1)}
+                onPapersChanged={() => void refresh()}
+                onWebJobQueued={webJobState.prependWebJob}
+                onClose={() => setShowAgent(false)}
+                xunzhiShown={preferences.showXunzhiGrowth}
+                onOpenFootprints={openFootprints}
+              />
+            </Suspense>
+          )}
+          {showOnboarding && (
+            <Suspense fallback={null}>
+              <OnboardingGuideDialog
+                onClose={() => {
+                  markOnboardingSeen(localStorage);
+                  setShowOnboarding(false);
+                }}
+                onAction={(action: OnboardingAction) => {
+                  if (action === 'open_models') {
                     window.dispatchEvent(
-                      new CustomEvent(OPEN_LIBRARY_ACTION_EVENT, { detail: { action: 'rss' } }),
+                      new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { section: 'models' } }),
                     );
-                  } else if (action === 'open_batch_import') {
-                    window.dispatchEvent(
-                      new CustomEvent(OPEN_LIBRARY_ACTION_EVENT, {
-                        detail: { action: 'batch_import' },
-                      }),
-                    );
+                    return;
                   }
-                });
-              }}
-            />
-          </Suspense>
-        )}
-      </div>
+                  if (action === 'open_usage') {
+                    track('analytics.open');
+                    setAnalyticsState({ open: true, tab: 'usage', comparisonIds: [] });
+                    return;
+                  }
+                  if (!navigationBlocked && paperId) {
+                    open(null);
+                  }
+                  window.requestAnimationFrame(() => {
+                    if (action === 'open_zotero') {
+                      window.dispatchEvent(
+                        new CustomEvent(OPEN_ZOTERO_IMPORT_EVENT, { detail: {} }),
+                      );
+                    } else if (action === 'open_rss') {
+                      window.dispatchEvent(
+                        new CustomEvent(OPEN_LIBRARY_ACTION_EVENT, { detail: { action: 'rss' } }),
+                      );
+                    } else if (action === 'open_batch_import') {
+                      window.dispatchEvent(
+                        new CustomEvent(OPEN_LIBRARY_ACTION_EVENT, {
+                          detail: { action: 'batch_import' },
+                        }),
+                      );
+                    }
+                  });
+                }}
+              />
+            </Suspense>
+          )}
+        </div>
+      </RuleConflictsView.Provider>
     </LatexMacrosProvider>
   );
 }

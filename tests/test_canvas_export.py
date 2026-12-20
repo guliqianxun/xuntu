@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
 
+from xuntu.core.schema_migrations import run_schema_migrations
 from xuntu.knowledge.canvas_export import (
     CanvasExportError,
     build_canvas_export_bundle,
@@ -105,6 +106,7 @@ def pdf_env(tmp_path: Path):
         )
         WorkbenchStore.initialize(db)
         db.executescript(IMAGE_ANNOTATIONS_SCHEMA)
+        run_schema_migrations(db)  # As the app does on start: reading_events lives there.
 
     workbench = WorkbenchStore(connect=connect, data_root=lambda: tmp_path)
 

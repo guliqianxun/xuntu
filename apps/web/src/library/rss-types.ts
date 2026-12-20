@@ -1,6 +1,7 @@
-export const RSS_CHANGED_EVENT = 'xuntu:rss-changed';
+export { RSS_CHANGED_EVENT, emitRssChanged } from '../app/library-contract.ts';
 
-export type RssSourceKind = 'rss' | 'hf_papers' | 'hf_models' | 'github_trending' | 'openalex';
+export type RssSourceKind =
+  'rss' | 'hf_papers' | 'hf_models' | 'github_trending' | 'github_org' | 'openalex';
 
 export type RssSchedulerStatus = {
   enabled: boolean;
@@ -26,6 +27,10 @@ export type RssFeed = {
   last_modified: string;
   last_checked_at: number | null;
   last_error: string | null;
+  /** Comma separated, lower-cased: only new entries containing one of these are kept. */
+  include_keywords?: string;
+  /** Comma separated, lower-cased: new entries containing any of these are dropped. */
+  exclude_keywords?: string;
   unread_count: number;
   total_count: number;
   /** Starred / follow-up entries that an unsubscribe would delete. */
@@ -147,13 +152,37 @@ export type RssEntry = {
   metrics?: RssEntryMetrics;
 };
 
+export type RssDiscoverCandidate = {
+  feed_url: string;
+  title: string;
+  source_kind: RssSourceKind;
+  reason:
+    | 'feed'
+    | 'link'
+    | 'probe'
+    | 'adapter'
+    | 'github_org'
+    | 'github_releases'
+    | 'github_commits'
+    | 'hf_org'
+    | 'rsshub';
+};
+
+export type RssDiscoverResponse = {
+  input_url: string;
+  candidates: RssDiscoverCandidate[];
+  hint: string | null;
+};
+
+export type RssFilterPreview = {
+  total: number;
+  matched: number;
+  excluded: number;
+  sample_matched: { id: string; title: string }[];
+  sample_excluded: { id: string; title: string }[];
+};
+
 export type RssEntriesResponse = {
   total: number;
   items: RssEntry[];
 };
-
-export function emitRssChanged(): void {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent(RSS_CHANGED_EVENT));
-  }
-}

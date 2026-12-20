@@ -6,6 +6,8 @@ export type UpdateState = {
   phase:
     'idle' | 'checking' | 'latest' | 'available' | 'downloading' | 'ready' | 'installing' | 'error';
   version: string | null;
+  /** Markdown from CHANGELOG.md for the offered version; null for an older feed without it. */
+  releaseNotes?: string | null;
   percent: number;
   /** The step that failed; the panel has the words. */
   error: 'check' | 'download' | null;

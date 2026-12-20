@@ -16,6 +16,7 @@ from pathlib import Path
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from test_custom_fields import _tier_field, _version
 from test_migration_sync import (
     HOME,
     LAPTOP,
@@ -30,6 +31,7 @@ from test_migration_sync import (
 )
 
 from xuntu import main, peer_sync
+from xuntu.core import xunzhi_memory
 from xuntu.library.paper_store import SourceIntegrityError
 
 TOKEN = "s3cret-sync-token"
@@ -195,6 +197,74 @@ def test_both_ways_reaches_parity_and_a_second_run_moves_nothing(
     assert [_moved(s) for s in _both_ways(machines, trip)] == [(0, 0, 0), (0, 0, 0)]
 
 
+def _reading_events(machines: Machines, name: str) -> list[tuple]:
+    with machines.on(name), closing(main.connect()) as db:
+        return db.execute(
+            "SELECT kind, paper_id, object_id, created_at FROM reading_events"
+            " ORDER BY kind, paper_id, object_id"
+        ).fetchall()
+
+
+def test_reading_events_come_along_and_syncing_records_nothing(
+    machines: Machines, peer: Peer
+) -> None:
+    trip, pdfs, _ = _seed(machines)
+    recorded = _reading_events(machines, HOME)
+    assert {row[0] for row in recorded} == {"highlight", "synthesis"}, "home's own saves"
+    _both_ways(machines, trip)
+    assert _reading_events(machines, LAPTOP) == recorded, "as recorded, with home's times"
+
+    # Both sides recorded the same thing at different moments: each keeps its own time and
+    # the two still agree, so nothing moves.
+    for name, at in ((HOME, 1.0), (LAPTOP, 2.0)):
+        with machines.on(name), closing(main.connect()) as db, db:
+            db.execute(
+                "INSERT INTO reading_events VALUES ('grade', ?, ?, ?)", (pdfs[0], pdfs[0], at)
+            )
+    assert _manifest(machines, HOME, trip) == _manifest(machines, LAPTOP, trip)
+    assert [_moved(s) for s in _both_ways(machines, trip)] == [(0, 0, 0), (0, 0, 0)]
+
+
+def _seconds(machines: Machines, name: str) -> dict[str, int]:
+    with machines.on(name) as client:
+        body = client.get("/api/analytics/footprints").json()
+        return {book["id"]: book["seconds"] for book in body["books"]}
+
+
+def test_reading_time_read_on_two_machines_adds_up_once(machines: Machines, peer: Peer) -> None:
+    trip, pdfs, _ = _seed(machines)
+    _both_ways(machines, trip)
+    for name, seconds in ((HOME, 600), (LAPTOP, 120)):
+        with machines.on(name) as client:
+            done = client.post(f"/api/papers/{pdfs[0]}/reading-time", json={"seconds": seconds})
+            assert done.status_code == 200, done.text
+    _both_ways(machines, trip)
+    assert _seconds(machines, HOME)[pdfs[0]] == _seconds(machines, LAPTOP)[pdfs[0]] == 720
+    # Syncing again, either way, counts nothing twice and moves nothing.
+    assert [_moved(s) for s in _both_ways(machines, trip)] == [(0, 0, 0), (0, 0, 0)]
+    assert _seconds(machines, HOME)[pdfs[0]] == _seconds(machines, LAPTOP)[pdfs[0]] == 720
+    # More reading at home since: only that comes over.
+    with machines.on(HOME) as client:
+        client.post(f"/api/papers/{pdfs[0]}/reading-time", json={"seconds": 60})
+    _both_ways(machines, trip)
+    assert _seconds(machines, LAPTOP)[pdfs[0]] == 780
+
+
+def test_xunzhi_memory_stays_on_each_machine(machines: Machines, peer: Peer) -> None:
+    trip, pdfs, _ = _seed(machines)
+    with machines.on(HOME), closing(main.connect()) as db, db:
+        xunzhi_memory.mute(db, "quote", f"synthesis:{pdfs[0]}", pdfs[0])
+        xunzhi_memory.mention(db, "quote", f"verdict:{pdfs[0]}", pdfs[0])
+    _both_ways(machines, trip)
+    with machines.on(LAPTOP), closing(main.connect()) as db:
+        assert db.execute("SELECT COUNT(*) FROM xunzhi_memory").fetchone()[0] == 0
+    # Memory on one side only, or different on both: the two still agree; nothing moves.
+    with machines.on(LAPTOP), closing(main.connect()) as db, db:
+        xunzhi_memory.mute(db, "quote", f"note:{pdfs[1]}:x", pdfs[1])
+    assert _manifest(machines, HOME, trip) == _manifest(machines, LAPTOP, trip)
+    assert [_moved(s) for s in _both_ways(machines, trip)] == [(0, 0, 0), (0, 0, 0)]
+
+
 # --- S4 ------------------------------------------------------------------------------------
 
 
@@ -209,7 +279,137 @@ def test_one_highlight_edit_sends_only_that_paper(machines: Machines, peer: Peer
         assert _comments(laptop, pdfs[1]) == {"b": "new on home"}
 
 
-# --- S5 S6 ---------------------------------------------------------------------------------
+def _fields_of(client: TestClient, paper_id: str) -> dict:
+    return client.get(f"/api/papers/{paper_id}").json()["custom_fields"]
+
+
+def test_one_field_value_edit_sends_only_that_paper_and_both_sides_converge(
+    machines: Machines, peer: Peer
+) -> None:
+    trip, pdfs, _ = _seed(machines)
+    with machines.on(HOME) as home:
+        schema = home.get("/api/custom-fields/schema").json()
+        made = home.post(
+            "/api/fields",
+            json={
+                "base_version": schema["version"],
+                "key": "notes",
+                "label": "备注",
+                "value_type": "text",
+            },
+        )
+        assert made.status_code == 201, made.text
+    _both_ways(machines, trip)
+
+    with machines.on(HOME) as home:
+        saved = home.put(f"/api/papers/{pdfs[1]}/fields", json={"values": {"notes": "读第三节"}})
+        assert saved.status_code == 200, saved.text
+    summary = _pull(machines, LAPTOP, trip)
+    assert (summary["records_merged"], summary["files_fetched"]) == (1, 0)
+    with machines.on(LAPTOP) as laptop:
+        assert _fields_of(laptop, pdfs[1])["notes"] == {"value": "读第三节", "source": "manual"}
+        laptop.put(f"/api/papers/{pdfs[1]}/fields", json={"values": {"notes": None}})
+    assert _pull(machines, HOME, trip)["records_merged"] == 1
+    with machines.on(HOME) as home:
+        assert _fields_of(home, pdfs[1])["notes"] == {"value": None, "source": "manual_clear"}
+    assert _manifest(machines, HOME, trip) == _manifest(machines, LAPTOP, trip)
+    assert [_moved(s) for s in _both_ways(machines, trip)] == [(0, 0, 0), (0, 0, 0)]
+
+
+def test_a_reset_to_the_rule_and_cleared_tags_reach_the_other_side(
+    machines: Machines, peer: Peer
+) -> None:
+    trip, pdfs, _ = _seed(machines)
+    paper = pdfs[0]
+    with machines.on(HOME) as home:
+        _tier_field(home)
+        rules = [{"match_kind": "venue_norm", "pattern": "Nature", "value": "q1"}]
+        saved = home.put(
+            "/api/fields/tier/lookup-rules",
+            json={"base_version": _version(home), "mode": "replace", "rules": rules},
+        )
+        assert saved.status_code == 200, saved.text
+        home.patch(f"/api/papers/{paper}/metadata", json={"venue": "Nature"})
+        home.put(f"/api/papers/{paper}/fields", json={"values": {"tier": "q2", "tags": ["雷达"]}})
+    _both_ways(machines, trip)
+    with machines.on(LAPTOP) as laptop:
+        assert _fields_of(laptop, paper)["tier"] == {"value": "q2", "source": "manual"}
+        assert laptop.get(f"/api/papers/{paper}").json()["tags"] == ["雷达"]
+
+    with machines.on(HOME) as home:
+        reset = home.put(f"/api/papers/{paper}/fields", json={"reset": ["tier"]})
+        assert reset.json()["custom_fields"]["tier"]["source"] == "rule"
+        assert home.patch(f"/api/papers/{paper}/metadata", json={"tags": []}).status_code == 200
+    assert _pull(machines, LAPTOP, trip)["records_merged"] == 1
+    with machines.on(LAPTOP) as laptop:
+        rule = {"value": "q1", "source": "rule", "matched_by": "venue_exact"}
+        assert _fields_of(laptop, paper)["tier"] == rule
+        assert laptop.get(f"/api/papers/{paper}").json()["tags"] == []
+    assert _manifest(machines, HOME, trip) == _manifest(machines, LAPTOP, trip)
+    assert [_moved(s) for s in _both_ways(machines, trip)] == [(0, 0, 0), (0, 0, 0)]
+
+
+def _tier_rules(client: TestClient, *rules: tuple[str, str]) -> None:
+    saved = client.put(
+        "/api/fields/tier/lookup-rules",
+        json={
+            "base_version": _version(client),
+            "mode": "replace",
+            "rules": [
+                {"match_kind": "venue_norm", "pattern": venue, "value": value}
+                for venue, value in rules
+            ],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+
+
+def test_a_differing_rule_table_comes_back_to_choose_and_field_edits_are_counted(
+    machines: Machines, peer: Peer
+) -> None:
+    """#23: the pull lists both tables row by row; 采用对方 is their table through the rules API."""
+    trip, pdfs, _ = _seed(machines)
+    with machines.on(HOME) as home:
+        _tier_field(home)
+        _tier_rules(home, ("Nature", "q1"), ("Science", "q2"))
+    first = _pull(machines, LAPTOP, trip)
+    assert first["rule_conflicts"] == [] and first["custom_fields_updated"] > 0
+    with machines.on(LAPTOP) as laptop:
+        _tier_rules(laptop, ("Nature", "q3"), ("Cell", "q1"))
+        laptop_rules = laptop.get("/api/fields/tier/lookup-rules").json()["rules"]
+    with machines.on(HOME) as home:
+        saved = home.put(f"/api/papers/{pdfs[1]}/fields", json={"values": {"tier": "q4"}})
+        assert saved.status_code == 200, saved.text
+        home_rules = home.get("/api/fields/tier/lookup-rules").json()["rules"]
+
+    summary = _pull(machines, LAPTOP, trip)
+    assert (summary["records_merged"], summary["custom_fields_updated"]) == (1, 1)
+    [conflict] = summary["rule_conflicts"]
+    assert (conflict["field_key"], conflict["field_label"]) == ("tier", "分区")
+    assert sorted((line["op"], line["pattern"]) for line in conflict["lines"]) == [
+        ("+", "Science"),
+        ("-", "Cell"),
+        ("~", "Nature"),
+    ]
+    nature = next(line for line in conflict["lines"] if line["op"] == "~")
+    assert (nature["value"], nature["local_value"]) == ("q1", "q3")
+    with machines.on(LAPTOP) as laptop:
+        assert laptop.get("/api/fields/tier/lookup-rules").json()["rules"] == laptop_rules
+        taken = laptop.put(
+            "/api/fields/tier/lookup-rules",
+            json={
+                "base_version": summary["rules_version"],
+                "mode": "replace",
+                "rules": conflict["rules"],
+            },
+        )
+        assert taken.status_code == 200, taken.text
+        assert laptop.get("/api/fields/tier/lookup-rules").json()["rules"] == home_rules
+        assert _fields_of(laptop, pdfs[1])["tier"] == {"value": "q4", "source": "manual"}
+    assert _pull(machines, LAPTOP, trip)["rule_conflicts"] == []
+
+
+# --- S5 S6---------------------------------------------------------------------------------
 
 
 def test_edits_on_both_sides_are_all_kept_and_a_clash_is_surfaced(
@@ -555,3 +755,36 @@ def test_a_pdf_that_arrived_another_way_clears_its_part_file(
         assert attached.status_code == 200, attached.text
     assert _pull(machines, LAPTOP, trip)["files_fetched"] == 0
     assert not part.exists()
+
+
+def test_a_value_typed_before_the_other_side_made_it_an_option_converges(
+    machines: Machines, peer: Peer
+) -> None:
+    trip, pdfs, _ = _seed(machines)
+    paper = pdfs[1]
+    with machines.on(HOME) as home:
+        topics = {"key": "topics", "label": "主题", "value_type": "multi_select"}
+        body = {"base_version": _version(home), **topics, "allow_custom_values": True}
+        assert home.post("/api/fields", json=body).status_code == 201
+    _both_ways(machines, trip)
+    with machines.on(LAPTOP) as laptop:
+        options = [{"key": "fog", "label": "Fog"}]
+        body = {"base_version": _version(laptop), "options": options}
+        assert laptop.put("/api/fields/topics", json=body).status_code == 200
+    with machines.on(HOME) as home:
+        saved = home.put(f"/api/papers/{paper}/fields", json={"values": {"topics": ["Fog"]}})
+        assert saved.status_code == 200, saved.text
+
+    _both_ways(machines, trip)
+    rows = {}
+    for name in (HOME, LAPTOP):
+        with machines.on(name), closing(main.connect()) as db:
+            rows[name] = db.execute(
+                "SELECT value_json, updated_at FROM paper_field_values "
+                "WHERE paper_id = ? AND field_key = 'topics'",
+                (paper,),
+            ).fetchall()
+    assert [tuple(row) for row in rows[HOME]] == [tuple(row) for row in rows[LAPTOP]]
+    assert rows[HOME][0][0] == '["fog"]'
+    assert [_moved(s) for s in _both_ways(machines, trip)] == [(0, 0, 0), (0, 0, 0)]
+    assert _manifest(machines, HOME, trip) == _manifest(machines, LAPTOP, trip)

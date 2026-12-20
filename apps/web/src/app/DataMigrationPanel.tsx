@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DATA_MIGRATION_EVENT, type LibraryPaper } from '../library/library-state';
-import { emitRssChanged } from '../library/rss-types';
 import { Badge, ChoiceCardGroup, SurfaceCard, type ChoiceCardOption } from '../ui';
 import { CarryPanel } from './CarryPanel';
 import { PeerSyncPanel } from './PeerSyncPanel';
 import { OPEN_SETTINGS_EVENT, type SettingsSection } from './ServerSettings';
 import { api, ApiError } from './api';
+import { DATA_MIGRATION_EVENT, emitRssChanged, type RuleConflict } from './library-contract';
+import { useRuleConflictsView } from './rule-conflicts';
 import {
   getCachedMigrationStatus,
   setCachedMigrationStatus,
@@ -27,6 +27,8 @@ export type MigrationImportResult = {
   highlights_merged: number;
   guides_merged: number;
   agent_sessions_added: number;
+  /** Rows the custom-field merge inserted, updated or deleted (groups, fields, values, rules). */
+  custom_fields_updated: number;
   pdfs_restored: number;
   pdfs_already_present: number;
   web_assets_restored: number;
@@ -34,6 +36,9 @@ export type MigrationImportResult = {
   settings_applied: boolean;
   missing_pdf_count: number;
   conflict_count: number;
+  /** Rule tables kept here because theirs differ: to keep or swap (RuleConflicts). */
+  rule_conflicts: RuleConflict[];
+  rules_version: number;
   warnings: string[];
 };
 
@@ -46,9 +51,18 @@ export type LibraryRelinkResult = {
   warnings: string[];
 };
 
+/** What a missing-PDF pane shows of a library paper (a LibraryPaper fits). */
+type MissingPdfPaper = {
+  id: string;
+  title: string;
+  filename: string;
+  sha256: string;
+  page_count: number;
+};
+
 export type AttachPdfResult = {
   status: 'restored' | 'already_present' | 'unmatched';
-  paper?: LibraryPaper;
+  paper?: MissingPdfPaper;
   sha256?: string;
   paper_id?: string;
 };
@@ -97,6 +111,7 @@ export function DataMigrationPanel({
   onNavigateSection?: (section: SettingsSection) => void;
   onClose?: () => void;
 }) {
+  const RuleConflicts = useRuleConflictsView();
   const [status, setStatus] = useState<MigrationStatus | null>(() => getCachedMigrationStatus());
   const [loadingStatus, setLoadingStatus] = useState(() => !getCachedMigrationStatus());
   const [busyAction, setBusyAction] = useState<
@@ -227,6 +242,8 @@ export function DataMigrationPanel({
       if (result.collections_added) parts.push(`合并分类 ${result.collections_added} 个`);
       if (result.highlights_merged) parts.push(`合并标注 ${result.highlights_merged} 条`);
       if (result.guides_merged) parts.push(`合并研读指南 ${result.guides_merged} 份`);
+      if (result.custom_fields_updated)
+        parts.push(`合并字段数据 ${result.custom_fields_updated} 条`);
       if (result.pdfs_restored) parts.push(`恢复 PDF ${result.pdfs_restored} 份`);
       if (result.web_assets_restored) parts.push(`恢复网页图片 ${result.web_assets_restored} 张`);
       if (result.artifacts_restored)
@@ -539,8 +556,8 @@ export function DataMigrationPanel({
               <p>
                 新增 {importResult.papers_added} · 更新 {importResult.papers_updated} · 分类{' '}
                 {importResult.collections_added} · 标注 {importResult.highlights_merged} · 指南{' '}
-                {importResult.guides_merged} · 恢复 PDF {importResult.pdfs_restored} · 网页图片{' '}
-                {importResult.web_assets_restored}
+                {importResult.guides_merged} · 字段 {importResult.custom_fields_updated} · 恢复 PDF{' '}
+                {importResult.pdfs_restored} · 网页图片 {importResult.web_assets_restored}
                 {importResult.missing_pdf_count > 0
                   ? ` · 待补齐 ${importResult.missing_pdf_count} 篇`
                   : ''}
@@ -553,6 +570,13 @@ export function DataMigrationPanel({
                 </ul>
               )}
             </div>
+          )}
+          {importResult && (
+            <RuleConflicts
+              conflicts={importResult.rule_conflicts}
+              version={importResult.rules_version}
+              onTaken={notifyLibraryMigrated}
+            />
           )}
 
           {!!status?.conflicts?.length && (
@@ -735,7 +759,7 @@ export function MissingPdfRecoveryPane({
   paper,
   onRestored,
 }: {
-  paper: LibraryPaper;
+  paper: MissingPdfPaper;
   onRestored: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);

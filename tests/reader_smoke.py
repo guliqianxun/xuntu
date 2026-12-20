@@ -28,6 +28,7 @@ import urllib.request
 from pathlib import Path
 
 from playwright.sync_api import Locator, Page, sync_playwright
+from process_tree import running
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -580,23 +581,10 @@ def main() -> int:
         "XUNTU_DISABLE_RSS_SCHEDULER": "1",
         "XUNTU_WEB_DIST": str(args.dist.resolve()),
     }
-    server = subprocess.Popen(
-        [
-            *uv,
-            "uvicorn",
-            "xuntu.main:app",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--log-level",
-            "warning",
-        ],
-        cwd=ROOT,
-        env=env,
-    )
     errors: list[str] = []
-    try:
+    server = [*uv, "uvicorn", "xuntu.main:app", "--host", "127.0.0.1", "--port", str(port)]
+    server += ["--log-level", "warning"]
+    with running(server, cwd=ROOT, env=env):
         for _ in range(120):
             try:
                 call(base, "/api/papers")
@@ -636,12 +624,6 @@ def main() -> int:
             drive_pdf(page, rec, base, pdf_id)
             drive_web(page, rec, base, web_id)
             browser.close()
-    finally:
-        if sys.platform == "win32":  # venv launchers re-spawn the interpreter; kill the tree
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(server.pid)], capture_output=True)
-        else:
-            server.terminate()
-        server.wait(timeout=20)
 
     # errors.txt is part of the before/after comparison: the fixture has no machine-text
     # layer, so one 404 is expected, and it must stay exactly one.

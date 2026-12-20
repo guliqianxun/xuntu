@@ -30,6 +30,7 @@ import { pdfAnnotationCommands } from './pdf-annotation-commands';
 import { useAltKeyHeld, useTouchSelectionCapture } from './usePdfReaderInput';
 import {
   ReaderBackButton,
+  ReaderFullscreenButton,
   ReaderPageControls,
   ReaderSidebarButton,
   ReaderToolsPopover,
@@ -132,6 +133,8 @@ type Props = {
   onJumpToCompanionBlock?: (blockId: string) => void;
   onOpenPaper?: (paperId: string, place?: ReadingPlace) => void;
   onNavigationBlockedChange?: (blocked: boolean) => void;
+  immersive?: boolean;
+  onToggleImmersive?: () => void;
 };
 
 export function PaperReader(props: Props) {
@@ -153,6 +156,8 @@ function PaperReaderDocument({
   onJumpToCompanionBlock,
   onOpenPaper,
   onNavigationBlockedChange,
+  immersive = false,
+  onToggleImmersive,
 }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [excerpt, setExcerpt] = useState<SelectionExcerpt[] | null>(null);
@@ -218,6 +223,12 @@ function PaperReaderDocument({
   const [areaMode, setAreaMode] = useState(false);
   const altAreaHeld = useAltKeyHeld(active);
   const [message, setMessage] = useState('');
+  const [machineNoticeDismissed, setMachineNoticeDismissed] = useState(false);
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(''), 3500);
+    return () => window.clearTimeout(timer);
+  }, [message]);
   const [historical, setHistorical] = useState<FixedAnchor | null>(null);
   const {
     figureEditor,
@@ -762,6 +773,7 @@ function PaperReaderDocument({
         now,
       );
       store.replaceWorkspace({ ...current, document });
+      ids.forEach((id) => store.glossIds.current.add(id));
       track('reader.gloss.keep');
       setSelectedId(ids[0]);
       setGloss(null);
@@ -956,6 +968,7 @@ function PaperReaderDocument({
   return (
     <section
       className="paper-reader"
+      data-view-surface="reading"
       aria-label="原文阅读"
       onKeyDown={(event) => {
         const target = event.target instanceof HTMLElement ? event.target : null;
@@ -1051,7 +1064,7 @@ function PaperReaderDocument({
         </div>
         <div className="paper-reader-actions">
           <span
-            className={`paper-reader-sync ${dirty || annotationError ? 'needs-attention' : ''}`}
+            className={`paper-reader-sync${dirty || annotationError ? ' needs-attention' : !busy && workspace ? ' is-synced' : ''}`}
             role="status"
             title={syncMessage}
           >
@@ -1122,6 +1135,9 @@ function PaperReaderDocument({
             machineError={machineError}
             onNavigate={changePage}
           />
+          {onToggleImmersive && (
+            <ReaderFullscreenButton immersive={immersive} onToggle={onToggleImmersive} />
+          )}
           <ReaderToolsPopover
             paperId={paperId}
             page={page}
@@ -1137,10 +1153,19 @@ function PaperReaderDocument({
           />
         </div>
       </div>
-      {machineNotice && (
-        <p className="machine-text-notice" role="status">
-          {machineNotice}
-        </p>
+      {machineNotice && !machineNoticeDismissed && !immersive && (
+        <div className="machine-text-notice" role="status">
+          <span>{machineNotice}</span>
+          <button
+            type="button"
+            className="machine-text-notice-close"
+            aria-label="隐藏识别文字提示"
+            title="隐藏提示"
+            onClick={() => setMachineNoticeDismissed(true)}
+          >
+            <ReaderIcon name="close" />
+          </button>
+        </div>
       )}
       {annotationError && (
         <p className="error" role="alert">

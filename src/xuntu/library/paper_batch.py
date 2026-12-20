@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import time
 from collections.abc import Callable
@@ -10,18 +11,26 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from xuntu.core import reading_events, reading_time
 from xuntu.library.metadata_extractor import format_paper_bibtex
 from xuntu.library.organization import bump_version, organization
 from xuntu.library.paper_hierarchy import delete_paper_cascade
 from xuntu.library.paper_store import PaperStore
 
+logger = logging.getLogger(__name__)
+
 
 class BatchPaperIdsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     paper_ids: list[str] = Field(min_length=1, max_length=200)
+
+
+class ReadingTimeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    seconds: int = Field(ge=1, le=reading_time.MAX_REPORT_SECONDS, strict=True)
 
 
 class BatchDeleteBody(BatchPaperIdsBody):
@@ -47,7 +56,9 @@ def create_paper_batch_router(
     router = APIRouter(prefix="/api")
 
     @router.post("/papers/{ident}/touch")
-    def touch_paper_opened(ident: str) -> dict[str, Any]:
+    def touch_paper_opened(
+        ident: str, tz_offset: int | None = Query(None, ge=-840, le=720)
+    ) -> dict[str, Any]:
         now = time.time()
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -57,7 +68,37 @@ def create_paper_batch_router(
             paper = json.loads(row["payload"])
             paper["last_opened_at"] = now
             PaperStore._save(db, paper)
+        # Opening is reading (寻之's cart), once a day in the reader's own date. The document is
+        # open by now, so any failure here (a locked or older library, or else) is only logged.
+        try:
+            with closing(connect()) as db, db:
+                reading_events.record(
+                    db, "open", ident, [reading_events.local_date(now, tz_offset)], at=now
+                )
+        except Exception:
+            logger.warning("opening %s was not recorded", ident, exc_info=True)
         return {"id": ident, "last_opened_at": now}
+
+    @router.post("/papers/{ident}/reading-time")
+    def add_reading_time(
+        ident: str,
+        body: ReadingTimeBody,
+        tz_offset: int | None = Query(None, ge=-840, le=720),
+        day: str | None = Query(None),
+    ) -> dict[str, Any]:
+        """The reader's seconds of real reading since its last report, and the reader's date of
+        the action they belong to (`reading-time.ts`)."""
+        now = time.time()
+        try:
+            day_read, opened_at = reading_time.reading_day(day, now=now, tz_offset=tz_offset)
+        except reading_time.TooOld:
+            raise HTTPException(422, "上报的日期太早，没有记下") from None
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM papers WHERE id = ?", (ident,)).fetchone() is None:
+                raise HTTPException(404, "论文不存在")
+            total = reading_time.add(db, ident, body.seconds, day=day_read, opened_at=opened_at)
+        return {"id": ident, "day": day_read, "seconds": total}
 
     @router.post("/papers/batch/bibtex")
     def batch_bibtex(body: BatchPaperIdsBody) -> dict[str, Any]:

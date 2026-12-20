@@ -80,6 +80,7 @@ const BRACKET_MATERIAL_ZH_RE =
 const AT_CITATION_RE =
   /^@((?:Table|Tab\.?|Figure|Fig\.?|Equation|Eq\.?|Algorithm|Alg\.?|表|图|図|公式|数式|算法)[_.\s]?[A-Za-z]?\d+[A-Za-z0-9]*)/i;
 const AT_PAGE_RE = /^@(?:p\.?|P\.?|page_?)(\d+)\b/;
+const AUTOLINK_RE = /^<(https?:\/\/[^\s<>]+)>/i;
 
 export function sanitizeMarkdownHref(rawHref: string): string | null {
   const trimmed = rawHref.trim();
@@ -338,6 +339,13 @@ function findClosingDelimiter(text: string, from: number, delimiter: '**' | '*' 
         continue;
       }
     }
+    if (ch === '<') {
+      const auto = AUTOLINK_RE.exec(text.slice(i));
+      if (auto && sanitizeMarkdownHref(auto[1])) {
+        i += auto[0].length;
+        continue;
+      }
+    }
     if (delimiter === '*') {
       if (text.startsWith('**', i)) {
         const innerBoldClose = findClosingDelimiter(text, i + 2, '**');
@@ -389,7 +397,7 @@ export function parseRichInlineTokens(
       text[i + 1] !== '[' &&
       text[i + 1] !== ')' &&
       text[i + 1] !== ']' &&
-      /[\\`*_{}[\]()#+\-.!~|$@]/.test(text[i + 1])
+      /[\\`*_{}[\]()#+\-.!~|$@<>]/.test(text[i + 1])
     ) {
       pushPlainText(tokens, text[i + 1]);
       i += 2;
@@ -439,6 +447,22 @@ export function parseRichInlineTokens(
           pushPlainText(tokens, bracketToken.label || bracketToken.raw);
         }
         i = bracketToken.nextIndex;
+        continue;
+      }
+    }
+
+    // 3b. Autolinks <https://…>; other schemes stay literal text
+    if (ch === '<' && allowLinksAndCitations) {
+      const auto = AUTOLINK_RE.exec(text.slice(i));
+      const href = auto && sanitizeMarkdownHref(auto[1]);
+      if (auto && href) {
+        tokens.push({
+          type: 'link',
+          label: auto[1],
+          href,
+          children: [{ type: 'text', value: auto[1] }],
+        });
+        i += auto[0].length;
         continue;
       }
     }

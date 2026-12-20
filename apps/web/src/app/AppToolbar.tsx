@@ -9,7 +9,9 @@ import {
   type ChoiceCardOption,
 } from '../ui';
 import { HIGHLIGHT_COLORS } from '../reader/highlight-editor-state';
+import { AppearanceSettings } from './AppearanceSettings';
 import { XuntuBrandMark, XunzhiMark } from './BrandMarks';
+import { XunzhiHead } from './XunzhiFigure';
 import { DataMigrationPanel } from './DataMigrationPanel';
 import { LicensePanel } from './LicensePanel';
 import { UpdatePanel } from './UpdatePanel';
@@ -28,7 +30,7 @@ import {
   type TranslationTarget,
 } from './app-preferences';
 import { LOCALE_NAMES, type LocaleSetting } from './i18n';
-import { runViewTransition } from './view-transition';
+import { runViewTransition } from '../ui/view-transition';
 import './app-toolbar.css';
 
 type Panel = 'account' | 'settings';
@@ -262,6 +264,8 @@ function ToolbarPanel({
     setSaved(false);
     if (value.themeMode !== undefined || value.pdfPageTone !== undefined) {
       runViewTransition(() => applyThemeToDocument(nextDraft));
+    } else if (value.theme !== undefined) {
+      applyThemeToDocument(nextDraft);
     }
   }
   function save() {
@@ -404,6 +408,11 @@ function ToolbarPanel({
                         onChange={(themeMode) => update({ themeMode })}
                       />
                     </SectionBlock>
+
+                    <AppearanceSettings
+                      theme={draft.theme}
+                      onChange={(theme) => update({ theme })}
+                    />
 
                     <SectionBlock title="PDF 原文纸面色调">
                       <ChoiceCardGroup
@@ -621,6 +630,7 @@ export function AppToolbar({
   onOpenAnalytics,
   onOpenOnboarding,
   agentOpen = false,
+  xunzhiShown = true,
   onToggleAgent,
 }: {
   preferences: AppPreferences;
@@ -632,6 +642,8 @@ export function AppToolbar({
   onOpenAnalytics?: () => void;
   onOpenOnboarding?: () => void;
   agentOpen?: boolean;
+  /** 寻之 as the horse of its cart (the app preference), or the plain compass. */
+  xunzhiShown?: boolean;
   onToggleAgent?: () => void;
 }) {
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -663,7 +675,7 @@ export function AppToolbar({
   }, []);
   return (
     <>
-      <header className="app-toolbar">
+      <header className="app-toolbar" data-card-surface="panel">
         <button
           className="app-brand"
           onClick={onHome}
@@ -722,7 +734,7 @@ export function AppToolbar({
               aria-label="寻之科研助手"
               title="寻之科研助手（Ctrl/⌘ + J）"
             >
-              <XunzhiMark size={18} />
+              {xunzhiShown ? <XunzhiHead size={18} /> : <XunzhiMark size={18} />}
               <span>寻之</span>
             </button>
           )}

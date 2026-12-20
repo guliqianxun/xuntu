@@ -1,4 +1,4 @@
-import type { CollectionOption } from '../library/library-state';
+import type { CollectionOption } from './library-contract';
 
 /** The categories to take along. Each is named on its own, so a branch can be left behind. */
 export type CarrySelection = { ids: ReadonlySet<string>; unfiled: boolean };

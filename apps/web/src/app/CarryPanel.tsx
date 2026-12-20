@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
+import { SurfaceCard } from '../ui';
+import { api } from './api';
 import {
   collectionOptions,
   collectionPaperIds,
   DATA_MIGRATION_EVENT,
   type CollectionOption,
   type Organization,
-} from '../library/library-state';
-import { SurfaceCard } from '../ui';
-import { api } from './api';
+} from './library-contract';
 import {
   branchState,
   readCarrySelection,

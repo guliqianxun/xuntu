@@ -26,6 +26,8 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from xuntu.core import reading_events
+
 CRITIQUE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS paper_verdicts (
     paper_id TEXT PRIMARY KEY,
@@ -409,6 +411,7 @@ def create_critique_router(
                     """,
                     (ident, body.verdict, reason, time.time(), reason),
                 )
+                reading_events.record(db, "grade", ident, [ident])
             elif "verdict" in body.model_fields_set:
                 db.execute("DELETE FROM paper_verdicts WHERE paper_id = ?", (ident,))
             elif reason is not None:
@@ -423,6 +426,10 @@ def create_critique_router(
     def add_problem(ident: str, body: ProblemBody):
         get_paper(ident)
         with closing(connect()) as db, db:
+            marked = db.execute(
+                "SELECT 1 FROM paper_problems WHERE paper_id = ? AND highlight_id = ?",
+                (ident, body.highlight_id),
+            ).fetchone()
             mark_problem(
                 db,
                 ident,
@@ -431,6 +438,8 @@ def create_critique_router(
                 kind=body.kind,
                 note=body.note,
             )
+            if marked is None:  # A 朱批 is a highlight the reader made; marking again is not.
+                reading_events.record(db, "highlight", ident, [f"problem:{body.highlight_id}"])
             return paper_critique(db, ident)
 
     @router.patch("/problems/{problem_id}")

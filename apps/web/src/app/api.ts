@@ -20,7 +20,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, options?: RequestInit): Promise<T> {
+async function request<T>(path: string, options: RequestInit | undefined, localize: boolean) {
   const response = await fetch('/api' + path, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...options?.headers },
@@ -29,5 +29,16 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
     const body = await response.json().catch(() => ({ detail: `请求失败 (${response.status})` }));
     throw new ApiError(response.status, body.detail);
   }
-  return response.status === 204 ? (undefined as T) : localizeResponse(await response.json());
+  if (response.status === 204) return undefined as T;
+  const body: T = await response.json();
+  return localize ? localizeResponse(body) : body;
+}
+
+export function api<T>(path: string, options?: RequestInit): Promise<T> {
+  return request<T>(path, options, true);
+}
+
+/** `api` for user data (field labels, share packs): the response is never translated. */
+export function apiRaw<T>(path: string, options?: RequestInit): Promise<T> {
+  return request<T>(path, options, false);
 }

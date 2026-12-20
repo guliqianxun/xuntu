@@ -42,6 +42,10 @@ OPTIONAL_PAPER_TABLES = (
     "paper_conversation_links",
     "sync_received",
     "reading_positions",
+    "reading_events",
+    "reading_time",
+    "xunzhi_memory",
+    "paper_field_values",
 )
 
 

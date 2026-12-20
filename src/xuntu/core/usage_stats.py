@@ -69,7 +69,16 @@ COUNTED_GET_ROUTES = frozenset(
     }
 )
 # Sent by the reader while scrolling, not by something the user did.
-UNCOUNTED_ROUTES = frozenset({"/api/papers/{ident}/reading-position"})
+UNCOUNTED_ROUTES = frozenset(
+    {
+        "/api/papers/{ident}/reading-position",
+        "/api/papers/{ident}/reading-time",
+        # 寻之's memory of what it brought back stays out of usage stats altogether.
+        "/api/analytics/recall",
+        "/api/analytics/recall/mention",
+        "/api/analytics/recall/mute",
+    }
+)
 FEATURE_RE = re.compile(
     r"ui:[a-z0-9_.-]{1,64}|api:(?:GET|POST|PUT|PATCH|DELETE) /api/[A-Za-z0-9_{}/.-]{1,160}"
 )

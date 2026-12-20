@@ -1,0 +1,178 @@
+/* 寻之 and its cart (XunzhiFigure.tsx): where each part turns, and the walk. */
+.xz-cart {
+  overflow: visible;
+}
+.xz-cart .xz-leg,
+.xz-cart .xz-nod,
+.xz-cart .xz-tail,
+.xz-cart .xz-spokes,
+.xz-cart .xz-lantern,
+.xz-cart .xz-dust {
+  transform-box: view-box;
+}
+.xz-cart .xz-nf {
+  transform-origin: 274px 152px;
+}
+.xz-cart .xz-fh {
+  transform-origin: 226px 148px;
+}
+.xz-cart .xz-ff {
+  transform-origin: 262px 152px;
+}
+.xz-cart .xz-nh {
+  transform-origin: 213px 148px;
+}
+.xz-cart .xz-nod {
+  transform-origin: 268px 122px;
+}
+/* Resting: the head down, dozing. */
+.xz-cart .xz-nod.is-lowered {
+  transform: rotate(46deg);
+}
+.xz-cart .xz-tail {
+  transform-origin: 197px 124px;
+}
+.xz-cart .xz-spokes {
+  transform-origin: 112px 178px;
+}
+.xz-cart .xz-dust {
+  transform-origin: 74px 202px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .xz-cart.is-walking {
+    --xz-stride: 0.84s;
+  }
+  .xz-cart.is-walking .xz-nf,
+  .xz-cart.is-walking .xz-fh {
+    animation: xz-a var(--xz-stride) ease-in-out infinite;
+  }
+  .xz-cart.is-walking .xz-ff,
+  .xz-cart.is-walking .xz-nh {
+    animation: xz-b var(--xz-stride) ease-in-out infinite;
+  }
+  .xz-cart.is-walking .xz-bob {
+    animation: xz-bob calc(var(--xz-stride) / 2) ease-in-out infinite;
+  }
+  .xz-cart.is-walking .xz-cartbob {
+    animation: xz-bob-cart calc(var(--xz-stride) / 2) ease-in-out infinite;
+  }
+  .xz-cart.is-walking .xz-nod {
+    animation: xz-nod var(--xz-stride) ease-in-out infinite;
+  }
+  .xz-cart.is-walking .xz-tail {
+    animation: xz-swish calc(var(--xz-stride) * 2) ease-in-out infinite;
+  }
+  .xz-cart.is-walking .xz-spokes {
+    animation: xz-roll calc(var(--xz-stride) * 2) linear infinite;
+  }
+  .xz-cart.is-walking .xz-lantern {
+    animation: xz-sway var(--xz-stride) ease-in-out infinite;
+  }
+  .xz-cart.is-walking .xz-flecks {
+    animation: xz-drift calc(var(--xz-stride) * 2) linear infinite;
+  }
+  .xz-cart.is-walking .xz-dust {
+    animation: xz-puff calc(var(--xz-stride) * 2) ease-out infinite;
+  }
+  .xz-cart.is-walking .xz-dust.xz-late {
+    animation-name: xz-puff-late;
+  }
+}
+@keyframes xz-a {
+  0%,
+  100% {
+    transform: rotate(15deg);
+  }
+  50% {
+    transform: rotate(-15deg);
+  }
+}
+@keyframes xz-b {
+  0%,
+  100% {
+    transform: rotate(-15deg);
+  }
+  50% {
+    transform: rotate(15deg);
+  }
+}
+@keyframes xz-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+@keyframes xz-bob-cart {
+  0%,
+  100% {
+    transform: translateY(-1.4px);
+  }
+  50% {
+    transform: translateY(0);
+  }
+}
+@keyframes xz-nod {
+  0%,
+  100% {
+    transform: rotate(-2.4deg);
+  }
+  50% {
+    transform: rotate(2.4deg);
+  }
+}
+@keyframes xz-swish {
+  0%,
+  100% {
+    transform: rotate(-5deg);
+  }
+  50% {
+    transform: rotate(8deg);
+  }
+}
+@keyframes xz-roll {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes xz-sway {
+  0%,
+  100% {
+    transform: rotate(-7deg);
+  }
+  50% {
+    transform: rotate(7deg);
+  }
+}
+@keyframes xz-drift {
+  to {
+    transform: translateX(-188px);
+  }
+}
+@keyframes xz-puff {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) scale(0.6);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-30px, -9px) scale(1.5);
+  }
+}
+@keyframes xz-puff-late {
+  0% {
+    opacity: 0;
+    transform: translate(-14px, -4px) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(0, 0) scale(0.6);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-14px, -4px) scale(1);
+  }
+}

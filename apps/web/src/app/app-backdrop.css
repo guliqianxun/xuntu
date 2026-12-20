@@ -1,0 +1,91 @@
+/*
+ * One fixed background layer behind the whole app. applyThemeToDocument sets
+ * data-app-background / data-background-scope / data-background-preset and the --app-bg-*
+ * custom properties on the root; without them the layer is not rendered at all.
+ */
+.app-backdrop {
+  display: none;
+}
+
+:root[data-app-background] body {
+  background: transparent;
+}
+
+:root[data-app-background] .app-backdrop {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background-color: var(--app-bg-color, var(--bg-app));
+}
+
+.app-backdrop::before,
+.app-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+/* The picture or pattern, blurred on its own so the overlay above it stays even. */
+.app-backdrop::before {
+  inset: calc(var(--app-bg-blur, 0px) * -2);
+  background: var(--app-bg-image, none) center / cover no-repeat;
+  filter: blur(var(--app-bg-blur, 0px));
+}
+
+/* The overlay is always the current theme's --bg-app, so switching themes never glares. */
+.app-backdrop::after {
+  background: var(--bg-app);
+  opacity: var(--app-bg-overlay, 0.78);
+}
+
+/* Built-in presets: no image bytes, drawn from theme and accent tokens (also the settings tiles). */
+:root[data-background-preset='dots'] .app-backdrop::before,
+.appearance-preset-tile.is-dots {
+  background: radial-gradient(circle, var(--ink-muted) 1.2px, transparent 1.7px) 0 0 / 18px 18px;
+}
+
+:root[data-background-preset='grid'] .app-backdrop::before,
+.appearance-preset-tile.is-grid {
+  background:
+    linear-gradient(var(--accent-border) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(90deg, var(--accent-border) 1px, transparent 1px) 0 0 / 28px 28px;
+}
+
+:root[data-background-preset='glow'] .app-backdrop::before,
+.appearance-preset-tile.is-glow {
+  background:
+    radial-gradient(60% 55% at 6% 0%, var(--accent-solid), transparent 72%),
+    radial-gradient(55% 50% at 100% 100%, var(--brand-seal-node), transparent 72%);
+}
+
+:root[data-background-preset='mist'] .app-backdrop::before,
+.appearance-preset-tile.is-mist {
+  background:
+    radial-gradient(130% 60% at 50% 118%, var(--accent-solid), transparent 66%),
+    linear-gradient(180deg, transparent 30%, var(--accent-soft) 100%);
+}
+
+/* Workbench scope: a reading view keeps the plain theme background around it. */
+:root[data-background-scope='workbench']
+  .app-shell:has(> [data-view-surface='reading'])
+  > .app-backdrop {
+  display: none;
+}
+
+/* Global scope: the reader's outer canvas lets the background through; pages stay opaque. */
+:root[data-background-scope='global']
+  :is(.paper-reader-columns, .paper-reader-canvas, .web-reader, .web-reader-scroll) {
+  background: transparent;
+}
+
+/* Reading and canvas views always keep opaque paper, whatever the card effect. */
+:root[data-background-scope='workbench'] .app-shell:has(> [data-view-surface='reading']),
+:root[data-app-background] :is([data-view-surface='reading'], [data-view-surface='canvas']) {
+  --surface: var(--surface-solid);
+  --surface-subtle: var(--surface-subtle-solid);
+  --surface-elevated: var(--surface-elevated-solid);
+  --card-backdrop-filter: none;
+}

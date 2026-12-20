@@ -1023,13 +1023,17 @@ export function ReadingGuide({
 
   function applySuggestedAsInbox() {
     if (!selectionSuggestion || !pendingSources.length || loaded.error) return;
-    const item = createInboxItem({
-      kind: selectionSuggestion.inbox_kind,
-      title: selectionSuggestion.title,
-      body: selectionSuggestion.statement,
-      attribution: selectionSuggestion.attribution,
-      source: pendingSources[0],
-    });
+    const item = {
+      ...createInboxItem({
+        kind: selectionSuggestion.inbox_kind,
+        title: selectionSuggestion.title,
+        body: selectionSuggestion.statement,
+        attribution: selectionSuggestion.attribution,
+        source: pendingSources[0],
+      }),
+      // 寻之 drafted it: the server tells such notes by this prefix and does not count them.
+      id: `ai-inbox-${crypto.randomUUID()}`,
+    };
     update(addInboxItem(guideRef.current, item));
     setNotice(`已按 AI 建议记为笔记「${item.title}」。`);
   }

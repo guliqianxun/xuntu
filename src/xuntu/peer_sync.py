@@ -39,22 +39,23 @@ from pypdf.errors import PdfReadError
 from starlette.background import BackgroundTask
 
 from xuntu.core.settings import SettingsStore
-from xuntu.data_migration import (
+from xuntu.library.paper_store import MAX_PDF_BYTES, SourceIntegrityError, source_pdf_path
+from xuntu.migration.bundle import build_export_archive, import_archive
+from xuntu.migration.common import (
     MAX_IMPORT_ARCHIVE_BYTES,
     PAPER_ID_RE,
     SHA256_RE,
     MigrationError,
-    _backup_sqlite_bytes,
-    _collect_sqlite_tables,
-    _iter_lightweight_paper_files,
-    _knowledge_graph_state,
-    _safe_regular_file,
-    _sha256_file,
-    _unlink_quietly,
-    build_export_archive,
-    import_archive,
+    safe_regular_file,
+    sha256_file,
+    unlink_quietly,
 )
-from xuntu.library.paper_store import MAX_PDF_BYTES, SourceIntegrityError, source_pdf_path
+from xuntu.migration.paper_files import (
+    backup_sqlite_bytes,
+    iter_lightweight_paper_files,
+    knowledge_graph_state,
+)
+from xuntu.migration.registry import collect_tables
 from xuntu.migration_sync import select_papers
 from xuntu.parsing.document import inspect_pdf
 
@@ -150,15 +151,15 @@ def _annotations_state(raw: bytes) -> Any:
 
 def _files_state(paper_dir: Path, paper_id: str) -> dict[str, Any]:
     state: dict[str, Any] = {}
-    for path, rel, kind in _iter_lightweight_paper_files(
+    for path, rel, kind in iter_lightweight_paper_files(
         paper_dir, paper_id, include_parse_artifacts=True
     ):
         if kind == "annotations":
             state[rel] = _annotations_state(path.read_bytes())
         elif kind == "legacy_knowledge":
-            state[rel] = _knowledge_graph_state(_backup_sqlite_bytes(path))[1]
+            state[rel] = knowledge_graph_state(backup_sqlite_bytes(path))[1]
         else:
-            state[rel] = _sha256_file(path)
+            state[rel] = sha256_file(path)
     return state
 
 
@@ -166,7 +167,7 @@ def manifest(db: sqlite3.Connection, root: Path, collection_id: str) -> list[dic
     paper_ids = select_papers(db, {collection_id}, unfiled=False)
     if not paper_ids:
         return []
-    tables = _collect_sqlite_tables(
+    tables = collect_tables(
         db, include_agent=False, paper_ids=paper_ids, collection_ids={collection_id}
     )
     owned = _rows_by_paper(tables, paper_ids)
@@ -178,7 +179,7 @@ def manifest(db: sqlite3.Connection, root: Path, collection_id: str) -> list[dic
             {
                 "paper_id": pid,
                 "has_pdf": paper.get("media_kind", "pdf") != "web"
-                and _safe_regular_file(root / pid / "source.pdf"),
+                and safe_regular_file(root / pid / "source.pdf"),
                 "sha256": paper.get("sha256") or "",
                 "records_digest": hashlib.sha256(_canonical(content)).hexdigest(),
                 "updated_at": paper.get("updated_at"),
@@ -246,12 +247,12 @@ def _fetch_pdf(client: httpx2.Client, root: Path, paper_id: str, sha256: str) ->
     part = root / f".sync-{paper_id}.part"
     if part.is_symlink():
         part.unlink()
-    have = part.stat().st_size if _safe_regular_file(part) else 0
+    have = part.stat().st_size if safe_regular_file(part) else 0
     moved = 0
     headers = {"Range": f"bytes={have}-"} if have else {}
     with client.stream("GET", f"/api/sync/files/{paper_id}", headers=headers) as response:
         if response.status_code == 416:
-            _unlink_quietly(part)
+            unlink_quietly(part)
             raise SyncError("续传位置不对，下次重新下载")
         _check(response)
         if response.status_code == 200:
@@ -262,20 +263,20 @@ def _fetch_pdf(client: httpx2.Client, root: Path, paper_id: str, sha256: str) ->
                 moved += len(chunk)
                 if have > MAX_PDF_BYTES:
                     out.close()
-                    _unlink_quietly(part)
+                    unlink_quietly(part)
                     raise SyncError("PDF 超过大小限制")
                 out.write(chunk)
     try:
-        digest = _sha256_file(part)
+        digest = sha256_file(part)
         named = not PDF_ID_RE.fullmatch(paper_id) or digest[:24] == paper_id
         if not named or digest != sha256:
             raise SyncError("PDF 与它的编号对不上，已丢弃")
         inspect_pdf(part)
     except (SyncError, ValueError, PdfReadError) as error:
-        _unlink_quietly(part)
+        unlink_quietly(part)
         raise SyncError(str(error)) from error
     if dest.exists() or dest.is_symlink():
-        _unlink_quietly(part)
+        unlink_quietly(part)
         raise SyncError("本地已有一份原文，未覆盖")
     dest.parent.mkdir(parents=True, exist_ok=True)
     part.replace(dest)
@@ -316,7 +317,7 @@ def _fetch_records(
                     out.write(chunk)
         return path, total
     except BaseException:
-        _unlink_quietly(path)
+        unlink_quietly(path)
         raise
 
 
@@ -336,6 +337,8 @@ def pull(
     failed: list[str] = []
     moved = 0
     conflicts = 0
+    # What the record merge did to the custom fields; see import_archive.
+    fields: dict[str, Any] = {"custom_fields_updated": 0, "rule_conflicts": [], "rules_version": 0}
     with _client(peer) as client:
         theirs = {
             str(entry["paper_id"]): entry
@@ -369,9 +372,10 @@ def pull(
                     include_settings=False,
                 )
             finally:
-                _unlink_quietly(archive)
+                unlink_quietly(archive)
             moved += size
             conflicts = int(result["conflict_count"])
+            fields = {key: result[key] for key in fields}
             warnings.extend(result["warnings"])
 
         with closing(connect()) as db:
@@ -381,8 +385,8 @@ def pull(
                 if row["id"] in theirs
             }
         for pid in sorted(theirs):
-            if _safe_regular_file(root / pid / "source.pdf"):
-                _unlink_quietly(root / f".sync-{pid}.part")  # it came some other way meanwhile
+            if safe_regular_file(root / pid / "source.pdf"):
+                unlink_quietly(root / f".sync-{pid}.part")  # it came some other way meanwhile
                 continue
             if not theirs[pid].get("has_pdf"):
                 continue
@@ -406,6 +410,7 @@ def pull(
         "files_failed": failed,
         "bytes": moved,
         "conflict_count": conflicts,
+        **fields,
         "seconds": round(time.monotonic() - started, 3),
         "warnings": warnings,
     }
@@ -466,7 +471,7 @@ def create_peer_sync_router(
             path,
             media_type="application/zip",
             headers={"Cache-Control": "no-store"},
-            background=BackgroundTask(_unlink_quietly, path),
+            background=BackgroundTask(unlink_quietly, path),
         )
 
     @router.get("/files/{paper_id}", dependencies=peer_only)
@@ -477,7 +482,7 @@ def create_peer_sync_router(
             )
         except SourceIntegrityError:
             path = None
-        if path is None or not _safe_regular_file(path, max_bytes=MAX_PDF_BYTES):
+        if path is None or not safe_regular_file(path, max_bytes=MAX_PDF_BYTES):
             raise HTTPException(404, "没有这份 PDF")
         return FileResponse(path, media_type="application/pdf")
 

@@ -50,6 +50,13 @@ assert.equal(
 );
 assert.ok(serverSettings.includes('triggerLazyModelsFetch'));
 assert.ok(dataMigration.includes('getCachedMigrationStatus'));
+// E1: a backup whose only news is custom-field rows is a change, and the counts line says so.
+assert.match(dataMigration, /custom_fields_updated: number;/);
+assert.match(
+  dataMigration,
+  /if \(result\.custom_fields_updated\)\s*parts\.push\(`合并字段数据 \$\{result\.custom_fields_updated\} 条`\);/,
+);
+assert.match(dataMigration, /· 字段 \{importResult\.custom_fields_updated\}/);
 
 // 3. TaskCenterDialog lives in its own lazy module and uses EntityRowCard & ModalDialog without redundant close footer
 assert.ok(taskCenterDialog.includes('<EntityRowCard'));

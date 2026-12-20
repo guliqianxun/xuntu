@@ -1,5 +1,6 @@
 /* The PDF and mounted note editor share the remaining viewport, not document height. */
 .paper-reader {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -595,14 +596,25 @@
   color: var(--ink-on-accent);
 }
 .paper-reader-hint {
-  flex-shrink: 0;
+  position: absolute;
+  bottom: calc(14px + var(--safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 24;
+  max-width: min(460px, calc(100% - 24px));
   margin: 0;
-  padding: 4px 12px;
+  padding: 6px 14px;
   font-size: var(--text-ui);
-  line-height: 1.5;
-  color: var(--ink-muted);
-  background: var(--surface-subtle);
-  border-top: 1px solid var(--line-subtle);
+  line-height: 1.45;
+  color: var(--ink);
+  background: var(--surface-translucent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+  text-align: center;
 }
 .paper-reader-notes {
   padding: 16px;
@@ -768,6 +780,9 @@
 @media (max-width: 540px) {
   .paper-reader-toolbar {
     padding-inline: calc(8px + var(--safe-left)) calc(8px + var(--safe-right));
+  }
+  .paper-reader-sync.is-synced {
+    display: none;
   }
   .paper-reader-canvas {
     padding: 6px;

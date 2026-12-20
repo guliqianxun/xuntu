@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ModalDialog, type ModalDialogSize } from '../ui';
+import { ModalDialog, type ModalDialogSize, type ViewSurfaceRole } from '../ui';
 
 export function LibraryDialog({
   title,
@@ -8,6 +8,7 @@ export function LibraryDialog({
   children,
   className = '',
   size = 'md',
+  viewSurface,
 }: {
   title: string;
   busy?: boolean;
@@ -15,6 +16,7 @@ export function LibraryDialog({
   children: ReactNode;
   className?: string;
   size?: ModalDialogSize;
+  viewSurface?: ViewSurfaceRole;
 }) {
   return (
     <ModalDialog
@@ -22,6 +24,7 @@ export function LibraryDialog({
       size={size}
       busy={busy}
       onClose={onClose}
+      viewSurface={viewSurface}
       className={`library-dialog ${className}`.trim()}
     >
       {children}

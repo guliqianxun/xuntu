@@ -1,0 +1,422 @@
+/* 馆藏中心 · 足迹: the road behind 寻之's cart, and the books on it. */
+.footprints-hero {
+  container-type: inline-size;
+  display: grid;
+  gap: 4px;
+  padding: 18px 16px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+/* The road: the last twelve weeks behind the cart, the star ahead of it. */
+.footprints-road {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: end;
+  gap: 0 6px;
+  padding-bottom: 20px;
+  color: var(--ink);
+}
+.footprints-road.is-empty {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.footprints-road.is-empty .footprints-cart {
+  order: -1;
+}
+.footprints-track {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-self: stretch;
+  gap: 16px;
+  min-width: 0;
+}
+.footprints-caption {
+  display: grid;
+  gap: 4px;
+}
+/* The road, and under it the months, or the day picked on it. */
+.footprints-way {
+  position: relative;
+  display: grid;
+}
+/* A tap anywhere along it picks the nearest read day (FootprintsPane). */
+.footprints-way:has(.footprints-hoof) {
+  cursor: pointer;
+}
+.footprints-hoofs {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(84, minmax(0, 1fr));
+  align-items: end;
+  margin: 0 0 6px;
+  padding: 0;
+  border-bottom: 2px dotted var(--line-strong);
+  list-style: none;
+}
+.footprints-hoofs li {
+  position: relative;
+  display: grid;
+  place-items: end center;
+  height: 30px;
+  overflow: visible;
+  /* A day's column is narrower than its hoofprint: only the hoofprint itself takes a tap. */
+  pointer-events: none;
+}
+/* A hoofprint to tap or reach by keyboard; like the drawing, it may spill over its column. */
+.footprints-hoof {
+  display: block;
+  width: 15px;
+  height: 15px;
+  margin-bottom: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.footprints-hoof:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.footprints-hoof[aria-pressed='true'] svg {
+  fill: var(--accent);
+}
+/* A hoofprint in ink, wide enough to see at a glance; it may spill over its day's column. */
+.footprints-hoofs svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: var(--ink);
+}
+/* How long the day was read, in the ink's depth only: under 10 minutes, to 45, beyond. */
+.footprints-hoofs [data-tier='light'] svg {
+  fill-opacity: 0.5;
+}
+.footprints-hoofs [data-tier='middle'] svg {
+  fill-opacity: 0.68;
+}
+.footprints-hoofs [data-step='1'] .footprints-hoof {
+  margin-bottom: 12px;
+}
+.footprints-hoofs [data-state='unread']::before {
+  content: '';
+  width: 2px;
+  height: 2px;
+  margin-bottom: 7px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+.footprints-hoofs.is-picked .footprints-month {
+  visibility: hidden;
+}
+.footprints-day {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-aux);
+  line-height: 1;
+  white-space: nowrap;
+}
+.footprints-month {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+  line-height: 1;
+  white-space: nowrap;
+}
+.footprints-cart {
+  width: 300px;
+  line-height: 0;
+}
+.footprints-cart svg {
+  width: 100%;
+  height: auto;
+}
+.footprints-star {
+  align-self: start;
+  width: 18px;
+  height: 18px;
+  fill: var(--brand-spark);
+}
+@container (max-width: 640px) {
+  /* Narrow: the cart and the star above, the road below at full width. */
+  .footprints-road,
+  .footprints-road.is-empty {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .footprints-cart,
+  .footprints-road.is-empty .footprints-cart {
+    grid-row: 1;
+    grid-column: 1;
+    justify-self: end;
+    order: 0;
+    width: 180px;
+  }
+  .footprints-star {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .footprints-track {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .footprints-hoofs [data-state='unread']::before {
+    display: none;
+  }
+  .footprints-hoof {
+    width: 10px;
+    height: 10px;
+  }
+}
+
+.footprints-summary,
+.footprints-status {
+  margin: 0;
+  font-size: var(--text-ui);
+}
+.footprints-summary {
+  color: var(--ink);
+}
+.footprints-status {
+  color: var(--ink-secondary);
+}
+
+/* The books on the cart. */
+.footprints-books {
+  container-type: inline-size;
+}
+.footprints-books-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.footprints-books-head h3 {
+  margin: 0;
+}
+.footprints-shelves,
+.footprints-weeks,
+.footprints-books ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.footprints-shelves,
+.footprints-weeks {
+  gap: 14px;
+}
+/* A subcategory sits indented under its parent, as in the sidebar. */
+.footprints-shelves > li {
+  padding-left: calc(var(--depth, 0) * 18px);
+}
+.footprints-shelves > li.is-nested {
+  margin-top: -6px;
+}
+.footprints-shelves h4 {
+  margin: 0 0 4px;
+  color: var(--ink);
+  font-size: var(--text-ui);
+}
+.footprints-books li {
+  min-width: 0;
+}
+.footprints-books li li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 3px 0 3px 12px;
+}
+.footprints-books li li small {
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+}
+.footprints-when {
+  margin-left: auto;
+}
+.footprints-spine {
+  flex: none;
+  align-self: center;
+  width: 6px;
+  height: 15px;
+  border: 1.5px solid var(--ink);
+  border-radius: 1px;
+  background: var(--surface);
+}
+.footprints-spine[data-depth='noted'] {
+  background: var(--ink);
+}
+.footprints-spine[data-depth='synthesized'] {
+  border-color: var(--zhu);
+  background: var(--zhu);
+}
+.footprints-paper {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--text-ui);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.footprints-paper:hover {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.footprints-week-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 4px;
+  font-size: var(--text-ui);
+}
+.footprints-week-head small {
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+}
+.footprints-unread {
+  margin-top: 14px;
+  color: var(--ink-secondary);
+  font-size: var(--text-ui);
+}
+.footprints-unread summary {
+  cursor: pointer;
+}
+.footprints-unread ul {
+  margin-top: 6px;
+}
+
+.footprints-rules summary {
+  cursor: pointer;
+  color: var(--ink);
+  font-size: var(--text-ui);
+}
+.footprints-rules ul {
+  margin: 12px 0;
+  padding-left: 1.2em;
+  color: var(--ink-secondary);
+  font-size: var(--text-ui);
+  line-height: 1.8;
+}
+.footprints-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-ui);
+}
+
+@container (max-width: 560px) {
+  /* Narrow: spine and title on one line, what was done and when on the next. */
+  .footprints-books li li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .footprints-books li li > small:not(.footprints-when) {
+    grid-row: 2;
+    grid-column: 2;
+  }
+  .footprints-books li li > .footprints-when {
+    grid-row: 2;
+    grid-column: 3;
+  }
+}
+
+/* 寻之记得你写过: the reader's own words, as written. */
+.xunzhi-recall h3 {
+  margin: 0 0 8px;
+  color: var(--ink-secondary);
+  font-size: var(--text-ui);
+  font-weight: 500;
+}
+.xunzhi-recall blockquote {
+  margin: 0;
+  padding: 2px 0 2px 14px;
+  border-left: 3px solid var(--line-strong);
+}
+.xunzhi-recall blockquote p:first-child {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-family: var(--font-serif);
+  font-size: var(--text-body);
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.xunzhi-recall blockquote p.is-expanded:first-child {
+  display: block;
+}
+.xunzhi-recall-fold {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-ink);
+  font-size: var(--text-aux);
+  cursor: pointer;
+}
+.xunzhi-recall .xunzhi-recall-source {
+  display: block;
+  margin: 6px 0 0;
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+}
+.xunzhi-recall-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* 它记得什么 */
+.xunzhi-memory {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-ui);
+}
+.xunzhi-memory h4,
+.xunzhi-memory p {
+  margin: 0;
+}
+.xunzhi-memory h4 {
+  color: var(--ink);
+  font-size: var(--text-ui);
+}
+.xunzhi-memory p {
+  color: var(--ink-secondary);
+}
+.xunzhi-memory-clear {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.xunzhi-memory-clear small {
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+}

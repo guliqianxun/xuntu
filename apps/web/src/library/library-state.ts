@@ -1,4 +1,25 @@
+import {
+  collectionOptions,
+  type Collection,
+  type FormatPluginInfo,
+  type Organization,
+} from '../app/library-contract.ts';
 import type { CritiqueSummary } from '../critique/critique.ts';
+import type { FieldDefinition, FieldValueState } from './custom-fields.ts';
+
+// The shared shapes live with the app shell, which may not import the library.
+export {
+  DATA_MIGRATION_EVENT,
+  FORMAT_PLUGINS_EVENT,
+  collectionOptions,
+  collectionPaperIds,
+} from '../app/library-contract.ts';
+export type {
+  Collection,
+  CollectionOption,
+  FormatPluginInfo,
+  Organization,
+} from '../app/library-contract.ts';
 
 export type ParseProgress = {
   phase?: string;
@@ -13,23 +34,6 @@ export type ParseProgress = {
   elapsed_s?: number;
   timeout_s?: number | null;
 };
-
-export type FormatPluginInfo = {
-  id: string;
-  name: string;
-  badge: string;
-  description: string;
-  extensions: string[];
-  mime_types?: string[];
-  default_enabled?: boolean;
-  is_binary?: boolean;
-  supports_paste?: boolean;
-  paste_placeholder?: string;
-  enabled: boolean;
-};
-
-export const FORMAT_PLUGINS_EVENT = 'xuntu:format-plugins-changed';
-export const DATA_MIGRATION_EVENT = 'xuntu:data-migrated';
 
 export type CompanionHtmlInfo = {
   status: 'queued' | 'fetching' | 'ready' | 'unavailable' | 'failed';
@@ -64,11 +68,21 @@ export type LibraryPaper = {
   author?: string | null;
   authors?: string[];
   venue?: string | null;
+  /** Group-by-journal key from the server: spellings and aliases folded ('' = no venue). */
+  venue_key?: string;
+  /** The journal's display name: its alias's canonical name, else the venue as written. */
+  venue_label?: string;
+  /** The venue as written, HTML entities decoded and spaces collapsed (no alias): for rows. */
+  venue_text?: string;
   doi?: string | null;
   arxiv_id?: string | null;
   citation_key?: string | null;
   abstract?: string | null;
+  /** Compat copy of the system 「文献标签」 field; `custom_fields.tags` is the source. */
   tags?: string[];
+  /** Field key → value and where it came from (manual / rule); unset fields are absent. */
+  custom_fields?: Record<string, FieldValueState>;
+  issn?: string[];
   state: string;
   page_count: number;
   sha256: string;
@@ -180,45 +194,6 @@ export function formatBadgeInfo(
   return { label: 'WEB', className: 'is-web' };
 }
 
-export type Collection = {
-  id: string;
-  name: string;
-  parent_id: string | null;
-  source: 'local' | 'zotero';
-  source_id: string | null;
-};
-export type Organization = {
-  version: number;
-  collections: Collection[];
-  memberships: { paper_id: string; collection_id: string }[];
-};
-export type CollectionOption = Collection & { depth: number; path: string; ancestors: string[] };
-
-export function collectionOptions(collections: Collection[]): CollectionOption[] {
-  const children = new Map<string | null, Collection[]>();
-  for (const collection of collections) {
-    const siblings = children.get(collection.parent_id) || [];
-    siblings.push(collection);
-    children.set(collection.parent_id, siblings);
-  }
-  for (const siblings of children.values()) {
-    siblings.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-  }
-  const result: CollectionOption[] = [];
-  const seen = new Set<string>();
-  const visit = (parent: string | null, ancestors: string[], path: string) => {
-    for (const collection of children.get(parent) || []) {
-      if (seen.has(collection.id)) continue;
-      seen.add(collection.id);
-      const fullPath = path ? `${path} / ${collection.name}` : collection.name;
-      result.push({ ...collection, depth: ancestors.length, path: fullPath, ancestors });
-      visit(collection.id, [...ancestors, collection.id], fullPath);
-    }
-  };
-  visit(null, [], '');
-  return result;
-}
-
 export function descendantIds(collections: Collection[], id: string): Set<string> {
   return new Set(
     collectionOptions(collections)
@@ -234,21 +209,6 @@ export function papersInCollection(organization: Organization, id: string): Set<
       .filter((item) => ids.has(item.collection_id))
       .map((item) => item.paper_id),
   );
-}
-
-export function collectionPaperIds(organization: Organization): Map<string, Set<string>> {
-  const options = new Map(
-    collectionOptions(organization.collections).map((item) => [item.id, item]),
-  );
-  const result = new Map(organization.collections.map((item) => [item.id, new Set<string>()]));
-  for (const membership of organization.memberships) {
-    const collection = options.get(membership.collection_id);
-    if (!collection) continue;
-    for (const id of [...collection.ancestors, collection.id]) {
-      result.get(id)?.add(membership.paper_id);
-    }
-  }
-  return result;
 }
 
 export function isIncompleteMetadata(paper: {
@@ -271,7 +231,7 @@ export function isIncompleteMetadata(paper: {
 }
 
 export type LibrarySortMode =
-  'recent_read' | 'created_desc' | 'year_desc' | 'year_asc' | 'title_asc';
+  'recent_read' | 'created_desc' | 'year_desc' | 'year_asc' | 'title_asc' | `field:${string}`;
 
 let cachedOrganization: Organization | null = null;
 
@@ -297,7 +257,7 @@ export function familyLastOpenedAt(
   return Number.isFinite(latest) ? latest : 0;
 }
 
-function numericYear(year: string | number | null | undefined): number | null {
+export function numericYear(year: string | number | null | undefined): number | null {
   if (typeof year === 'number' && Number.isFinite(year)) return year;
   if (typeof year === 'string') {
     const match = /\b(1\d{3}|2\d{3})\b/.exec(year.trim());
@@ -306,14 +266,44 @@ function numericYear(year: string | number | null | undefined): number | null {
   return null;
 }
 
+/** Ascending sort rank for `field:<key>`: single_select by option order, number descending. */
+function fieldRank(field: FieldDefinition | undefined) {
+  if (field?.value_type === 'number') {
+    return (paper: LibraryPaper) => {
+      const value = paper.custom_fields?.[field.key]?.value;
+      return typeof value === 'number' && Number.isFinite(value) ? -value : null;
+    };
+  }
+  if (field?.value_type === 'single_select') {
+    const options = [...field.options].sort((a, b) => a.order - b.order);
+    const rank = new Map(options.map((option, index) => [option.key, index]));
+    return (paper: LibraryPaper) => {
+      const value = paper.custom_fields?.[field.key]?.value;
+      // A value whose option was removed sorts after the known ones.
+      return typeof value === 'string' && value ? (rank.get(value) ?? rank.size) : null;
+    };
+  }
+  return null;
+}
+
 export function sortLibraryPapers(
   papers: LibraryPaper[],
   sortBy: LibrarySortMode,
   childrenByParent?: Map<string, LibraryPaper[]>,
+  fields: readonly FieldDefinition[] = [],
 ): LibraryPaper[] {
+  const rankOf = sortBy.startsWith('field:')
+    ? fieldRank(fields.find((field) => `field:${field.key}` === sortBy))
+    : null;
+  const ranks = rankOf && new Map(papers.map((paper) => [paper.id, rankOf(paper)]));
   const items = [...papers];
   items.sort((a, b) => {
-    if (sortBy === 'recent_read') {
+    if (ranks) {
+      const ar = ranks.get(a.id) ?? null;
+      const br = ranks.get(b.id) ?? null;
+      if ((ar === null) !== (br === null)) return ar === null ? 1 : -1;
+      if (ar !== null && br !== null && ar !== br) return ar - br;
+    } else if (sortBy === 'recent_read') {
       const aOpened = familyLastOpenedAt(a, childrenByParent);
       const bOpened = familyLastOpenedAt(b, childrenByParent);
       if (aOpened > 0 !== bOpened > 0) return aOpened > 0 ? -1 : 1;
@@ -421,4 +411,20 @@ export function applySelectionToggle(
   if (next.has(targetId)) next.delete(targetId);
   else next.add(targetId);
   return next;
+}
+
+/**
+ * A row's checkbox click. The anchor is read here, not in the updater: React may run the updater
+ * only after `anchorRef` has moved on to the clicked row, which made every Shift range one row.
+ */
+export function toggleRowSelection(
+  anchorRef: { current: string | null },
+  setSelected: (update: (current: Set<string>) => Set<string>) => void,
+  orderedIds: readonly string[],
+  targetId: string,
+  shiftKey: boolean,
+): void {
+  const anchorId = anchorRef.current;
+  setSelected((current) => applySelectionToggle(orderedIds, current, anchorId, targetId, shiftKey));
+  anchorRef.current = targetId;
 }

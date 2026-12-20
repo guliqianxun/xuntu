@@ -106,6 +106,29 @@ export function buildGithubTrendingTitle(language: string, since: 'daily' | 'wee
   return `GitHub Trending · ${langLabel}（${since === 'weekly' ? '周榜' : '日榜'}）`;
 }
 
+/** An account name as GitHub / the Hub spell it, from a bare name or a pasted profile URL. */
+export function normalizeOrgName(raw: string): string {
+  const text = raw
+    .trim()
+    .replace(/^https?:\/\/(www\.)?(github\.com|huggingface\.co)\//i, '')
+    .replace(/^(orgs|organizations)\//i, '');
+  const name = text.split(/[/?#]/)[0] ?? '';
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(name) ? name : '';
+}
+
+export function buildHfOrgUrl(org: string, kind: 'models' | 'spaces' = 'models'): string {
+  const name = normalizeOrgName(org);
+  if (!name) return '';
+  return `https://huggingface.co/api/${kind}?author=${encodeURIComponent(name)}&sort=lastModified&direction=-1`;
+}
+
+export function buildGithubOrgUrl(org: string): string {
+  const name = normalizeOrgName(org);
+  // GitHub logins are letters, digits and single hyphens; the Hub also allows `.` and `_`.
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(name)) return '';
+  return `https://api.github.com/users/${encodeURIComponent(name)}/repos?sort=created&direction=desc&per_page=30`;
+}
+
 export function formatIntervalShort(
   minutes: number | null | undefined,
   globalMinutes = 360,
@@ -183,7 +206,8 @@ export function entryBadgeInfo(entry: Pick<RssEntry, 'source_kind' | 'arxiv_id' 
   className: string;
 } {
   const kind = entry.source_kind || 'rss';
-  if (kind === 'github_trending') return { label: 'GH', className: 'is-gh' };
+  if (kind === 'github_trending' || kind === 'github_org')
+    return { label: 'GH', className: 'is-gh' };
   if (kind === 'hf_models') {
     return {
       label: entry.metrics?.kind === 'space' ? 'SPACE' : 'MODEL',
@@ -478,4 +502,23 @@ export function groupEntriesByFeed(
   }
 
   return Array.from(groups.values());
+}
+
+export type RssCollectRunResult = {
+  ran_feeds: number;
+  added_entries: number;
+  errors?: { title: string; error: string }[];
+};
+
+export function formatRssCollectNotice(res: RssCollectRunResult, forceAll: boolean): string {
+  const errNote =
+    res.errors && res.errors.length > 0
+      ? `（${res.errors.length} 个源异常：${res.errors[0].title}）`
+      : '';
+  if (forceAll) {
+    return `全量搜集完成：共拉取 ${res.ran_feeds} 个订阅源，新增 ${res.added_entries} 条动态${errNote}。`;
+  }
+  return res.ran_feeds > 0
+    ? `到期搜集完成：同步 ${res.ran_feeds} 个源，新增 ${res.added_entries} 条动态${errNote}。`
+    : '当前没有到期需要搜集的订阅源。';
 }

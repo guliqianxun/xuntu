@@ -26,10 +26,15 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from xuntu.core import reading_events
 from xuntu.core.limits import MAX_PDF_BYTES
 from xuntu.core.paper_types import PublicPaper
 from xuntu.knowledge.workbench_store import WorkbenchStore, snapshot_id_for
-from xuntu.library.metadata_extractor import extract_local_identifiers
+from xuntu.library.metadata_extractor import (
+    crossref_issns,
+    extract_local_identifiers,
+    openalex_issns,
+)
 from xuntu.library.paper_hierarchy import (
     all_papers_in_tx,
     bump_org_version,
@@ -248,6 +253,8 @@ class SaveWebHighlightsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     base_version: int = Field(ge=0)
     highlights: list[WebHighlightItem] = Field(max_length=2000)
+    # Highlights kept from 译 (留): their comment is a translation, not the reader's words.
+    gloss_ids: list[str] = Field(default_factory=list, max_length=2000)
 
 
 def _display_filename(origin_url: str, title: str, fmt: str, original_name: str = "") -> str:
@@ -371,6 +378,13 @@ def _store_web_snapshot(
                         "INSERT OR IGNORE INTO local_memberships (paper_id, collection_id) VALUES (?, ?)",
                         (ident, c_row["collection_id"]),
                     )
+            if table_exists(db, "paper_field_values"):
+                db.execute(
+                    "INSERT OR IGNORE INTO paper_field_values "
+                    "SELECT ?, field_key, value_json, updated_at FROM paper_field_values "
+                    "WHERE paper_id = ?",
+                    (ident, superseded_id),
+                )
             all_items = all_papers_in_tx(db)
             for item in all_items.values():
                 if item.get("parent_paper_id") == superseded_id and item["id"] != ident:
@@ -679,7 +693,7 @@ def _patch_paper_metadata(
         if meta.get("title") and _is_generic_paper_title(str(current.get("title") or ""), filename):
             current["title"] = str(meta["title"]).strip()
             changed = True
-        for field in ("authors", "author", "year", "venue", "doi", "arxiv_id", "abstract"):
+        for field in ("authors", "author", "year", "venue", "issn", "doi", "arxiv_id", "abstract"):
             if meta.get(field) and not current.get(field):
                 current[field] = meta[field]
                 changed = True
@@ -727,7 +741,16 @@ def _import_pdf_bytes_with_meta(
             "origin_url": origin_url,
             "import_source": import_source,
         }
-        for field in ("authors", "author", "venue", "doi", "arxiv_id", "abstract", "citation_key"):
+        for field in (
+            "authors",
+            "author",
+            "venue",
+            "issn",
+            "doi",
+            "arxiv_id",
+            "abstract",
+            "citation_key",
+        ):
             val = (meta or {}).get(field) or local_meta.get(field)
             if val:
                 merged_meta[field] = val
@@ -771,7 +794,7 @@ def _store_doi_metadata_stub(
         "created_at": now,
         "updated_at": now,
     }
-    for field in ("authors", "author", "year", "venue", "arxiv_id", "abstract"):
+    for field in ("authors", "author", "year", "venue", "issn", "arxiv_id", "abstract"):
         if meta.get(field):
             paper[field] = meta[field]
     if citation_key:
@@ -874,6 +897,7 @@ def _resolve_doi_via_safe_fetch(doi: str, *, timeout_sec: int) -> dict[str, Any]
                     "author": "; ".join(authors) if authors else None,
                     "year": year,
                     "venue": venue,
+                    "issn": openalex_issns(item),
                     "doi": doi,
                     "arxiv_id": arxiv_id,
                     "abstract": abstract,
@@ -923,6 +947,7 @@ def _resolve_doi_via_safe_fetch(doi: str, *, timeout_sec: int) -> dict[str, Any]
                 "author": "; ".join(authors[:12]) if authors else None,
                 "year": year,
                 "venue": venue,
+                "issn": crossref_issns(msg),
                 "doi": doi,
                 "arxiv_id": None,
                 "abstract": abstract,
@@ -2503,6 +2528,22 @@ def create_web_reader_router(
                         saved_at if was == content else now,
                     ),
                 )
+            # Ids this save brought are the reader's: imports and syncs never come through here.
+            reading_events.record(
+                db,
+                "highlight",
+                paper["id"],
+                [item.id for item in body.highlights if item.id not in before],
+                at=now,
+            )
+            glossed = set(body.gloss_ids)
+            reading_events.record(
+                db,
+                "gloss",
+                paper["id"],
+                [item.id for item in body.highlights if item.id in glossed],
+                at=now,
+            )
         return {
             "version": next_version,
             "source_sha256": target_sha,

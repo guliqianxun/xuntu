@@ -13,6 +13,17 @@ import {
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const compiled = (source) => transform(source, 'a.tsx').code ?? source;
 
+// E2E-8 / R2-FE-3: the rule-mode and 'hidden' display-mode options fit their 220px selects
+// in the field editor (a wide character counts as two).
+for (const language of ['zh', 'en', 'ja']) {
+  const catalog = language === 'zh' ? {} : JSON.parse(read(`../src/locales/${language}.json`));
+  for (const key of ['期刊映射 + 可手动覆写', '隐藏']) {
+    const label = catalog[key] ?? key;
+    const width = [...label].reduce((sum, char) => sum + (char.charCodeAt(0) > 0x2e7f ? 2 : 1), 0);
+    assert.ok(width <= 28, `${language}: 「${key}」 is too wide for its select: ${label}`);
+  }
+}
+
 // Every Chinese text in the source has a translation, and nothing else is in the catalogs.
 const used = new Map();
 for (const file of readdirSync(new URL('../src', import.meta.url), { recursive: true })) {
@@ -66,9 +77,20 @@ assert.equal(serverText('论文不存在'), '论文不存在');
 
 installCatalogs(
   'en',
-  { '共 {0} 篇': '{0} {0:paper|papers}', '{0} 的 {1}': '{1} of {0}', '，': ', ', 图: 'Figure' },
+  {
+    '共 {0} 篇': '{0} {0:paper|papers}',
+    '{0} 的 {1}': '{1} of {0}',
+    '，': ', ',
+    图: 'Figure',
+    期刊: 'Venue',
+    文献标签: 'Tags',
+  },
   {
     论文不存在: 'The paper does not exist',
+    '字段「{0}」需要填写数字': 'The field “{0}” needs a number',
+    '字段「{0}」第 {1} 条规则：{2}': 'Field “{0}”, rule {1}: {2}',
+    '「{0}」不是字段「{1}」的选项': '“{0}” is not an option of the field “{1}”',
+    '图 {0}': 'Figure {0}',
     '第 {0} 页失败：{1}': 'Page {0} failed: {1}',
     '提交 {0} 个任务': 'Submit {0} tasks',
     '（其中 {0} 个重复）': ' ({0} duplicates)',
@@ -86,6 +108,23 @@ assert.equal(serverText('第 3 页失败：论文不存在'), 'Page 3 failed: Th
 assert.equal(serverText('提交 2 个任务（其中 1 个重复）'), 'Submit 2 tasks (1 duplicates)');
 assert.equal(serverText('论文不存在，论文不存在').split(', ').length, 2);
 assert.equal(serverText('从未见过的消息'), '从未见过的消息');
+// #23: a name in 「」 is the user's own, shown as written even when the interface has the word.
+assert.equal(serverText('字段「期刊」需要填写数字'), 'The field “期刊” needs a number');
+assert.equal(
+  serverText('字段「期刊」第 2 条规则：论文不存在'),
+  'Field “期刊”, rule 2: The paper does not exist',
+  'what the server wrote outside 「」 is still translated',
+);
+assert.equal(
+  serverText('字段「期刊」第 1 条规则：「综述，图 1」不是字段「期刊」的选项'),
+  'Field “期刊”, rule 1: “综述，图 1” is not an option of the field “期刊”',
+  'a name is not cut at the punctuation inside it',
+);
+assert.equal(
+  serverText('字段「文献标签」需要填写数字'),
+  'The field “Tags” needs a number',
+  'the system field is named by the interface',
+);
 assert.deepEqual(
   localizeResponse({
     title: '论文不存在',

@@ -19,9 +19,10 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Literal, get_args
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from fastapi import APIRouter
 from fastapi.responses import Response
@@ -125,6 +126,17 @@ FEED_USER_AGENT = "xuntu-rss-reader/0.2 (+local-research-workbench)"
 DEFAULT_INTERVAL_MINUTES = 360
 MAX_UNCURATED_ENTRIES_PER_FEED = 500
 UNCURATED_RETENTION_DAYS = 30
+MAX_KEYWORDS_CHARS = 500
+MAX_KEYWORD_TERMS = 20
+MAX_KEYWORD_LEN = 64
+# Discovery: one request for the page plus at most this many guessed feed paths.
+DISCOVERY_PROBE_PATHS = ("/feed.xml", "/rss.xml", "/atom.xml", "/feed")
+DISCOVERY_MAX_BYTES = 2 * 1024 * 1024
+DISCOVERY_TIMEOUT_SECONDS = 8
+RSSHUB_SCHEME = "rsshub://"
+# A route is a relative path plus query on the configured RSSHub host, nothing that could
+# climb out of it or name another host.
+_RSSHUB_ROUTE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._~\-/%+,=&?]*$")
 
 _FEED_LOCKS_GUARD = threading.Lock()
 _FEED_REFRESH_LOCKS: dict[str, threading.Lock] = {}
@@ -163,6 +175,118 @@ def _validate_feed_interval(value: int) -> int:
     raise Invalid("定时搜集间隔须为 15–10080 分钟，或设为 0（跟随全局）/ -1（仅手动）")
 
 
+def keyword_terms(raw: Any) -> list[str]:
+    """Split stored or incoming rules without judging them: lower-cased, de-duplicated."""
+    if not isinstance(raw, str):
+        return []
+    parts = (_collapse_ws(p).lower() for p in re.split(r"[,，\n]", raw))
+    return list(dict.fromkeys(t for t in parts if t))
+
+
+def parse_keywords(raw: str) -> list[str]:
+    """Comma / newline separated plain-text terms, lower-cased: substring match only, no regex."""
+    if len(raw) > MAX_KEYWORDS_CHARS:
+        raise Invalid("关键词总长度不能超过 500 个字符")
+    terms = keyword_terms(raw)
+    if len(terms) > MAX_KEYWORD_TERMS:
+        raise Invalid("关键词最多 20 个")
+    if any(len(t) > MAX_KEYWORD_LEN for t in terms):
+        raise Invalid("单个关键词不能超过 64 个字符")
+    return terms
+
+
+def store_keywords(raw: str) -> str:
+    """Validated rules as stored: joined by "," so the stored text is never longer than the input."""
+    return ",".join(parse_keywords(raw))
+
+
+def entry_passes_filter(entry: dict[str, Any], include: list[str], exclude: list[str]) -> bool:
+    """Exclude wins over include; an empty include list lets everything else through."""
+    text = f"{entry.get('title') or ''}\n{entry.get('summary') or ''}\n{' '.join(entry.get('authors') or [])}".lower()
+    if any(term in text for term in exclude):
+        return False
+    return not include or any(term in text for term in include)
+
+
+def rsshub_base_url(db: sqlite3.Connection) -> str:
+    """The RSSHub instance the user set on this machine; never taken from a feed, OPML or 寻之."""
+    if not table_exists(db, "application_settings"):
+        return ""
+    row = db.execute("SELECT value FROM application_settings WHERE id = 1").fetchone()
+    try:
+        values = json.loads(row[0]) if row is not None else {}
+    except ValueError:
+        return ""
+    return str(values.get("rsshub_base_url") or "").strip().rstrip("/")
+
+
+def normalize_rsshub_route(feed_url: str) -> str:
+    """`rsshub://<route>` with the route checked; raises Invalid for anything that could escape."""
+    raw = feed_url.strip()
+    route = raw[len(RSSHUB_SCHEME) :]
+    decoded = unquote(route)
+    if (
+        not raw.lower().startswith(RSSHUB_SCHEME)
+        or not _RSSHUB_ROUTE_RE.match(route)
+        # One decode is all anyone gets: no `%25` left to turn into `..` on the far side.
+        or any(bad in decoded for bad in ("..", "//", "\\", "@", ":", "%"))
+        or any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in decoded)
+    ):
+        raise Invalid("RSSHub 路由无效：只能是相对路径（如 rsshub://anthropic/news）")
+    return RSSHUB_SCHEME + route
+
+
+def resolve_rsshub_url(feed_url: str, base: str) -> str:
+    """The HTTP address of an `rsshub://` route on the configured instance, same host and port."""
+    route = normalize_rsshub_route(feed_url)[len(RSSHUB_SCHEME) :]
+    if not base:
+        raise Invalid("尚未设置 RSSHub 实例地址：请先在订阅源管理里填写，再订阅 rsshub:// 路由")
+    url = f"{base.rstrip('/')}/{route}"
+    if not _within_base(url, base):
+        raise Invalid("RSSHub 路由无效：不能切换到其他主机")
+    return url
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    if port is None:
+        port = {"http": 80, "https": 443}.get(scheme)
+    return scheme, (parts.hostname or "").lower(), port
+
+
+def _within_base(url: str, base: str) -> bool:
+    """Same origin, no userinfo, and under the base path when the instance is mounted on one."""
+    parts = urlsplit(url)
+    prefix = urlsplit(base).path.rstrip("/")
+    # Judge the path as a proxy in front of the instance would see it once decoded.
+    path = unquote(parts.path)
+    return (
+        _origin(url) == _origin(base)
+        and "@" not in parts.netloc
+        and ".." not in path
+        and "\\" not in path
+        and (not prefix or path == prefix or path.startswith(prefix + "/"))
+    )
+
+
+def validate_feed_url(connect: Callable[[], sqlite3.Connection], feed_url: str) -> str:
+    """A public http(s) URL, or an `rsshub://` route when this machine has an RSSHub instance."""
+    if feed_url.strip().lower().startswith(RSSHUB_SCHEME):
+        clean = normalize_rsshub_route(feed_url)
+        with closing(connect()) as db:
+            resolve_rsshub_url(clean, rsshub_base_url(db))
+        return clean
+    try:
+        return validate_public_url(feed_url)
+    except (SSRFBlockedError, WebSnapshotError, ValueError) as exc:
+        raise Invalid(str(exc)) from exc
+
+
 class SubscribeFeedBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     feed_url: str = Field(min_length=8, max_length=2048)
@@ -170,6 +294,8 @@ class SubscribeFeedBody(BaseModel):
     category: str = Field(default="", max_length=120)
     refresh_interval_minutes: int = Field(default=0, ge=-1, le=10080)
     fetch_now: bool = True
+    include_keywords: str = Field(default="", max_length=MAX_KEYWORDS_CHARS)
+    exclude_keywords: str = Field(default="", max_length=MAX_KEYWORDS_CHARS)
 
 
 class UpdateFeedBody(BaseModel):
@@ -177,6 +303,19 @@ class UpdateFeedBody(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     category: str | None = Field(default=None, max_length=120)
     refresh_interval_minutes: int | None = Field(default=None, ge=-1, le=10080)
+    include_keywords: str | None = Field(default=None, max_length=MAX_KEYWORDS_CHARS)
+    exclude_keywords: str | None = Field(default=None, max_length=MAX_KEYWORDS_CHARS)
+
+
+class DiscoverFeedBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=8, max_length=2048)
+
+
+class FilterPreviewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    include_keywords: str = Field(default="", max_length=MAX_KEYWORDS_CHARS)
+    exclude_keywords: str = Field(default="", max_length=MAX_KEYWORDS_CHARS)
 
 
 class UpdateSchedulerBody(BaseModel):
@@ -240,6 +379,8 @@ def ensure_rss_schema(db: sqlite3.Connection) -> None:
     _ensure_column(db, "rss_feeds", "config_updated_at", "REAL")
     # Who cites whom among a recommendation source's entries and its collection, as last fetched.
     _ensure_column(db, "rss_feeds", "map_json", "TEXT")
+    _ensure_column(db, "rss_feeds", "include_keywords", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(db, "rss_feeds", "exclude_keywords", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(db, "rss_entries", "last_seen_at", "REAL")
     _ensure_column(db, "rss_entries", "curated_at", "REAL")
     _ensure_column(db, "rss_entries", "follow_up_at", "REAL")
@@ -665,7 +806,8 @@ def export_opml_xml(feeds: list[dict[str, Any]]) -> str:
                 "title": str(item.get("title") or item["feed_url"]),
                 "xmlUrl": str(item["feed_url"]),
             }
-            if item.get("site_url"):
+            # An RSSHub feed's site address may be the (LAN) instance itself, so it stays home.
+            if item.get("site_url") and not str(item["feed_url"]).startswith(RSSHUB_SCHEME):
                 attrs["htmlUrl"] = str(item["site_url"])
             ET.SubElement(parent, "outline", attrs)
 
@@ -693,10 +835,23 @@ def fetch_rss_conditional(
     last_modified: str = "",
     max_bytes: int = MAX_FEED_BYTES,
     timeout: int = FEED_TIMEOUT_SECONDS,
+    trusted_base: str = "",
+    max_redirects: int = MAX_REDIRECTS,
+    hops: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Fetch a public RSS/Atom/JSON/Trending resource safely with SSRF checks, IP pinning, and conditional headers."""
-    current, hostname, validated_ips, used_fake_ip = validate_public_url_target(url)
-    for _ in range(MAX_REDIRECTS + 1):
+    """Fetch a public RSS/Atom/JSON/Trending resource safely with SSRF checks, IP pinning, and conditional headers.
+
+    `trusted_base` is the user's own RSSHub instance: hops on its exact origin skip the public-IP
+    check (it may sit on the LAN), every hop anywhere else is validated as usual.
+    """
+
+    def target(next_url: str) -> tuple[str, str, list[str], bool]:
+        if trusted_base and _within_base(next_url, trusted_base):
+            return next_url, urlsplit(next_url).hostname or "", [], False
+        return validate_public_url_target(next_url)
+
+    current, hostname, validated_ips, used_fake_ip = target(url)
+    for _ in range(max_redirects + 1):
         pinned_ip = None if used_fake_ip else (validated_ips[0] if validated_ips else None)
         opener = build_pinned_opener(hostname, pinned_ip)
         headers = {
@@ -712,6 +867,8 @@ def fetch_rss_conditional(
         if last_modified:
             headers["If-Modified-Since"] = last_modified
         req = urllib.request.Request(current, headers=headers)
+        if hops is not None:
+            hops.append(current)
         try:
             with opener.open(req, timeout=timeout) as resp:
                 content_type = resp.headers.get("Content-Type", "application/xml")
@@ -766,9 +923,7 @@ def fetch_rss_conditional(
                 location = exc.headers.get("Location")
                 if not location:
                     raise ValueError("订阅源重定向缺少 Location 头") from exc
-                current, hostname, validated_ips, used_fake_ip = validate_public_url_target(
-                    urljoin(current, location)
-                )
+                current, hostname, validated_ips, used_fake_ip = target(urljoin(current, location))
                 continue
             reason = "，请求过于频繁或当日免费额度已用完" if exc.code == 429 else ""
             raise FeedFetchError(
@@ -860,6 +1015,12 @@ def _row_to_feed(row: sqlite3.Row, sched_row: sqlite3.Row | None = None) -> dict
         if row["last_checked_at"] is not None
         else None,
         "last_error": str(row["last_error"]) if row["last_error"] else None,
+        "include_keywords": str(row["include_keywords"] or "")
+        if "include_keywords" in keys
+        else "",
+        "exclude_keywords": str(row["exclude_keywords"] or "")
+        if "exclude_keywords" in keys
+        else "",
         "unread_count": int(row["unread_count"] or 0) if "unread_count" in keys else 0,
         "total_count": int(row["total_count"] or 0) if "total_count" in keys else 0,
         "curated_count": int(row["curated_count"] or 0) if "curated_count" in keys else 0,
@@ -964,7 +1125,7 @@ def _is_link_only(link: str | None, source_kind: str, *, has_paper_source: bool)
     """Repo / model pages are living objects, not articles: bookmark the link, never HTML-snapshot."""
     if has_paper_source:
         return False
-    if source_kind in {"github_trending", "hf_models"}:
+    if source_kind in {"github_trending", "github_org", "hf_models"}:
         return True
     return (urlsplit(link or "").hostname or "").lower() in {"github.com", "www.github.com"}
 
@@ -1321,16 +1482,21 @@ def _refresh_feed_locked(connect: Callable[[], sqlite3.Connection], feed_id: str
         )
         etag = str(row["etag"] or "")
         last_modified = str(row["last_modified"] or "")
+        include = keyword_terms(row["include_keywords"])
+        exclude = keyword_terms(row["exclude_keywords"])
+        is_rsshub = feed_url.startswith(RSSHUB_SCHEME)
+        trusted_base = rsshub_base_url(db) if is_rsshub else ""
 
     now = time.time()
-    # A recommendation is asked for in several steps, not read from one address.
-    candidate_urls = (
-        []
-        if source_kind == "openalex"
-        else resolve_adapter_fetch_urls(feed_url, source_kind, now=now)
-    )
-    use_cond = len(candidate_urls) == 1
     try:
+        # A recommendation is asked for in several steps, not read from one address.
+        if source_kind == "openalex":
+            candidate_urls: list[str] = []
+        elif is_rsshub:
+            candidate_urls = [resolve_rsshub_url(feed_url, trusted_base)]
+        else:
+            candidate_urls = resolve_adapter_fetch_urls(feed_url, source_kind, now=now)
+        use_cond = len(candidate_urls) == 1
         fetched: dict[str, Any] | None = None
         parsed: dict[str, Any] | None = None
         map_json: str | None = None
@@ -1344,6 +1510,7 @@ def _refresh_feed_locked(connect: Callable[[], sqlite3.Connection], feed_id: str
                 target_url,
                 etag=etag if use_cond else "",
                 last_modified=last_modified if use_cond else "",
+                trusted_base=trusted_base,
             )
             if fetched["not_modified"]:
                 next_refresh = _compute_next_refresh(
@@ -1374,7 +1541,12 @@ def _refresh_feed_locked(connect: Callable[[], sqlite3.Connection], feed_id: str
                 feed_data = next(
                     (f for f in list_feeds(connect)["feeds"] if f["id"] == feed_id), None
                 )
-                return {"feed": feed_data, "not_modified": True, "added_entries": 0}
+                return {
+                    "feed": feed_data,
+                    "not_modified": True,
+                    "added_entries": 0,
+                    "filtered_out": 0,
+                }
 
             if source_kind == "rss":
                 parsed = parse_feed_payload(fetched["body"], fetched["content_type"])
@@ -1393,8 +1565,17 @@ def _refresh_feed_locked(connect: Callable[[], sqlite3.Connection], feed_id: str
             if parsed["entries"] or idx == len(candidate_urls) - 1:
                 break
         assert fetched is not None and parsed is not None
-    except (SSRFBlockedError, WebSnapshotError, ValueError) as exc:
+    except (SSRFBlockedError, WebSnapshotError, ValueError, Invalid) as exc:
         err_msg = str(exc)
+        if (
+            source_kind == "github_org"
+            and isinstance(exc, FeedFetchError)
+            and exc.status in (403, 429)
+        ):
+            err_msg = (
+                "GitHub 匿名 API 额度已用完（每个 IP 每小时 60 次，304 也计数），"
+                "请稍后再试，或把该源的搜集周期调到 6 小时以上"
+            )
         next_refresh = _compute_next_refresh(
             {
                 "refresh_interval_minutes": row["refresh_interval_minutes"],
@@ -1415,6 +1596,7 @@ def _refresh_feed_locked(connect: Callable[[], sqlite3.Connection], feed_id: str
         raise Invalid(err_msg) from exc
 
     added = 0
+    filtered_out = 0
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         sched_row = _scheduler_row(db)
@@ -1431,6 +1613,9 @@ def _refresh_feed_locked(connect: Callable[[], sqlite3.Connection], feed_id: str
         elif (not next_title or next_title == feed_url) and fallback_title:
             next_title = fallback_title
         next_site = str(parsed.get("site_url") or cur_row["site_url"] or "")
+        if is_rsshub and (urlsplit(next_site).hostname or "").lower() == _origin(trusted_base)[1]:
+            # The instance may be on the LAN; the site address ends up in exported OPML.
+            next_site = ""
         next_refresh = _compute_next_refresh(
             {
                 "refresh_interval_minutes": cur_row["refresh_interval_minutes"],
@@ -1471,7 +1656,10 @@ def _refresh_feed_locked(connect: Callable[[], sqlite3.Connection], feed_id: str
                 """,
                 (feed_id, entry["entry_uid"]),
             ).fetchone()
-            if existing is None:
+            if existing is None and not entry_passes_filter(entry, include, exclude):
+                # Filtered before it is written: never counts as unread, never needs pruning.
+                filtered_out += 1
+            elif existing is None:
                 eid = f"rsse_{uuid.uuid4().hex[:16]}"
                 db.execute(
                     """
@@ -1550,7 +1738,12 @@ def _refresh_feed_locked(connect: Callable[[], sqlite3.Connection], feed_id: str
         _prune_uncurated_entries_in_tx(db, feed_id, now)
 
     feed_data = next((f for f in list_feeds(connect)["feeds"] if f["id"] == feed_id), None)
-    return {"feed": feed_data, "not_modified": False, "added_entries": added}
+    return {
+        "feed": feed_data,
+        "not_modified": False,
+        "added_entries": added,
+        "filtered_out": filtered_out,
+    }
 
 
 def subscribe_feed(
@@ -1561,12 +1754,13 @@ def subscribe_feed(
     category: str = "",
     refresh_interval_minutes: int = 0,
     fetch_now: bool = True,
+    include_keywords: str = "",
+    exclude_keywords: str = "",
 ) -> dict[str, Any]:
     interval = _validate_feed_interval(refresh_interval_minutes)
-    try:
-        clean_url = validate_public_url(feed_url)
-    except (SSRFBlockedError, WebSnapshotError, ValueError) as exc:
-        raise Invalid(str(exc)) from exc
+    include = store_keywords(include_keywords)
+    exclude = store_keywords(exclude_keywords)
+    clean_url = validate_feed_url(connect, feed_url)
 
     now = time.time()
     source_kind = detect_source_kind(clean_url)
@@ -1578,6 +1772,8 @@ def subscribe_feed(
             clean_category = "Hugging Face"
         elif source_kind == "github_trending":
             clean_category = "GitHub Trending"
+        elif source_kind == "github_org":
+            clean_category = "GitHub"
         elif source_kind == "openalex":
             clean_category = "按分类推荐"
 
@@ -1620,7 +1816,13 @@ def subscribe_feed(
                 },
                 sched_row,
             )
-            if _collapse_ws(title) or refresh_interval_minutes != 0 or clean_category:
+            if (
+                _collapse_ws(title)
+                or refresh_interval_minutes != 0
+                or clean_category
+                or include
+                or exclude
+            ):
                 db.execute(
                     """
                     UPDATE rss_feeds
@@ -1630,6 +1832,8 @@ def subscribe_feed(
                         source_kind = ?,
                         refresh_interval_minutes = ?,
                         next_refresh_at = ?,
+                        include_keywords = COALESCE(NULLIF(?, ''), include_keywords),
+                        exclude_keywords = COALESCE(NULLIF(?, ''), exclude_keywords),
                         config_updated_at = ?,
                         updated_at = ?
                     WHERE id = ?
@@ -1641,6 +1845,8 @@ def subscribe_feed(
                         source_kind,
                         interval,
                         next_refresh,
+                        include,
+                        exclude,
                         now,
                         now,
                         feed_id,
@@ -1661,8 +1867,9 @@ def subscribe_feed(
                 INSERT INTO rss_feeds (
                     id, title, feed_url, site_url, category, source_kind,
                     refresh_interval_minutes, next_refresh_at, config_updated_at,
-                    etag, last_modified, last_checked_at, last_error, created_at, updated_at
-                ) VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, '', '', NULL, NULL, ?, ?)
+                    etag, last_modified, last_checked_at, last_error, created_at, updated_at,
+                    include_keywords, exclude_keywords
+                ) VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, '', '', NULL, NULL, ?, ?, ?, ?)
                 """,
                 (
                     feed_id,
@@ -1675,15 +1882,21 @@ def subscribe_feed(
                     now,
                     now,
                     now,
+                    include,
+                    exclude,
                 ),
             )
 
     if fetch_now:
         res = refresh_feed(connect, feed_id)
-        return {"feed": res["feed"], "added_entries": res["added_entries"]}
+        return {
+            "feed": res["feed"],
+            "added_entries": res["added_entries"],
+            "filtered_out": res.get("filtered_out", 0),
+        }
 
     feed_data = next((f for f in list_feeds(connect)["feeds"] if f["id"] == feed_id), None)
-    return {"feed": feed_data, "added_entries": 0}
+    return {"feed": feed_data, "added_entries": 0, "filtered_out": 0}
 
 
 def update_feed_config(
@@ -1693,9 +1906,13 @@ def update_feed_config(
     title: str | None = None,
     category: str | None = None,
     refresh_interval_minutes: int | None = None,
+    include_keywords: str | None = None,
+    exclude_keywords: str | None = None,
 ) -> dict[str, Any]:
     if refresh_interval_minutes is not None:
         _validate_feed_interval(refresh_interval_minutes)
+    include = None if include_keywords is None else store_keywords(include_keywords)
+    exclude = None if exclude_keywords is None else store_keywords(exclude_keywords)
     now = time.time()
     with closing(connect()) as db, db:
         ensure_rss_schema(db)
@@ -1729,10 +1946,22 @@ def update_feed_config(
             """
             UPDATE rss_feeds
             SET title = ?, category = ?, refresh_interval_minutes = ?,
-                next_refresh_at = ?, config_updated_at = ?, updated_at = ?
+                next_refresh_at = ?, config_updated_at = ?, updated_at = ?,
+                include_keywords = COALESCE(?, include_keywords),
+                exclude_keywords = COALESCE(?, exclude_keywords)
             WHERE id = ?
             """,
-            (next_title, next_category, next_interval, next_refresh, now, now, feed_id),
+            (
+                next_title,
+                next_category,
+                next_interval,
+                next_refresh,
+                now,
+                now,
+                include,
+                exclude,
+                feed_id,
+            ),
         )
     return list_feeds(connect)
 
@@ -2108,6 +2337,248 @@ def _card_sources(link: str) -> list[tuple[str, str]]:
     return []
 
 
+_FEED_MIME_TYPES = frozenset(
+    {"application/rss+xml", "application/atom+xml", "application/feed+json", "application/json"}
+)
+# First path segments on github.com that are site pages, not an account.
+_GITHUB_NON_ACCOUNT = frozenset(
+    "about apps collections contact copilot enterprise events explore features issues login"
+    " marketplace new notifications organizations orgs pricing pulls search security settings"
+    " site sponsors topics trending".split()
+)
+DISCOVERY_HINT = (
+    "没有在这个页面找到订阅源。没有 RSS 的站点可以交给 RSSHub 或 changedetection.io 转成订阅源："
+    "填好 RSSHub 实例地址后用 rsshub://<路由> 订阅，或直接粘贴它们生成的订阅地址。"
+)
+
+
+class _FeedLinkParser(HTMLParser):
+    """`<link rel="alternate" type="application/rss+xml" href=...>` declarations in a page head."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.links: list[tuple[str, str]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        a = {k.lower(): (v or "") for k, v in attrs}
+        rel = set(a.get("rel", "").lower().split())
+        mime = a.get("type", "").split(";")[0].strip().lower()
+        if tag == "link" and "alternate" in rel and mime in _FEED_MIME_TYPES and a.get("href"):
+            self.links.append((a["href"].strip(), _collapse_ws(a.get("title"))))
+
+
+_GITHUB_ACCOUNT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
+_GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+_HF_ACCOUNT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
+DISCOVERY_MAX_REQUESTS = 1 + len(DISCOVERY_PROBE_PATHS)
+
+
+def _known_candidates(url: str) -> list[dict[str, Any]] | None:
+    """Candidates that need no request at all: built-in adapters, GitHub and Hub accounts."""
+    kind = detect_source_kind(url)
+    if kind not in ("rss", "openalex"):
+        return [
+            {
+                "feed_url": url,
+                "title": adapter_default_title(url, kind) or url,
+                "source_kind": kind,
+                "reason": "adapter",
+            }
+        ]
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    parts = [p for p in parsed.path.split("/") if p]
+    if parsed.path.lower().endswith(".atom"):
+        return None  # Already a feed (GitHub tags.atom, a user's .atom, ...): fetch it as is.
+    if host in {"github.com", "www.github.com"} and parts:
+        if parts[0].lower() == "orgs" and len(parts) >= 2:
+            parts = parts[1:2]
+        elif parts[0].lower() in _GITHUB_NON_ACCOUNT:
+            return None
+        if not _GITHUB_ACCOUNT_RE.match(parts[0]):
+            return None
+        if len(parts) == 1:
+            # `/users/` also lists an organisation's public repositories; `/orgs/` 404s on a person.
+            api = f"https://api.github.com/users/{parts[0]}/repos?sort=created&direction=desc&per_page=30"
+            return [
+                {
+                    "feed_url": api,
+                    "title": adapter_default_title(api, "github_org") or api,
+                    "source_kind": "github_org",
+                    "reason": "github_org",
+                }
+            ]
+        name = parts[1].removesuffix(".git")
+        if not _GITHUB_REPO_RE.match(name) or name in {".", ".."}:
+            return None
+        repo = f"{parts[0]}/{name}"
+        return [
+            {
+                "feed_url": f"https://github.com/{repo}/{feed}.atom",
+                "title": f"{repo} · {label}",
+                "source_kind": "rss",
+                "reason": f"github_{feed}",
+            }
+            for feed, label in (("releases", "Releases"), ("commits", "Commits"))
+        ]
+    if (
+        host in {"huggingface.co", "www.huggingface.co"}
+        and len(parts) == 1
+        and parts[0].lower() not in _HF_NON_REPO_ROOTS
+        and _HF_ACCOUNT_RE.match(parts[0])
+    ):
+        api = f"https://huggingface.co/api/models?author={parts[0]}&sort=lastModified&direction=-1"
+        return [
+            {
+                "feed_url": api,
+                "title": adapter_default_title(api, "hf_models") or api,
+                "source_kind": "hf_models",
+                "reason": "hf_org",
+            }
+        ]
+    return None
+
+
+def discover_feeds(connect: Callable[[], sqlite3.Connection], url: str) -> dict[str, Any]:
+    """Read-only: what could be subscribed for a pasted page; at most 5 requests in all
+    (redirects included), each one SSRF-checked."""
+    raw = url.strip()
+    if raw.lower().startswith(RSSHUB_SCHEME):
+        route = validate_feed_url(connect, raw)
+        return {
+            "input_url": route,
+            "candidates": [
+                {"feed_url": route, "title": route, "source_kind": "rss", "reason": "rsshub"}
+            ],
+            "hint": None,
+        }
+    clean = validate_feed_url(connect, raw)
+    known = _known_candidates(clean)
+    if known is not None:
+        return {"input_url": clean, "candidates": known, "hint": None}
+
+    hops: list[str] = []
+
+    def fetch(target: str, max_redirects: int) -> dict[str, Any]:
+        return fetch_rss_conditional(
+            target,
+            max_bytes=DISCOVERY_MAX_BYTES,
+            timeout=DISCOVERY_TIMEOUT_SECONDS,
+            max_redirects=max_redirects,
+            hops=hops,
+        )
+
+    candidates: list[dict[str, Any]] = []
+    try:
+        page = fetch(clean, 2)
+    except WebSnapshotError as exc:
+        # The page itself, or a redirect from it, points somewhere private.
+        raise Invalid(str(exc)) from exc
+    except ValueError:
+        page = None
+    if page is not None:
+        try:
+            # Some servers label feeds text/html, so the body decides, not the header.
+            parsed = parse_feed_payload(page["body"], page["content_type"])
+            candidates.append(
+                {
+                    "feed_url": page["final_url"],
+                    "title": parsed.get("title") or page["final_url"],
+                    "source_kind": "rss",
+                    "reason": "feed",
+                }
+            )
+        except ValueError:
+            links = _FeedLinkParser()
+            links.feed(page["body"].decode("utf-8", errors="replace"))
+            seen: set[str] = set()
+            for href, title in links.links[:8]:
+                try:
+                    feed_url = validate_public_url(urljoin(page["final_url"], href))
+                except ValueError:
+                    continue
+                if feed_url not in seen:
+                    seen.add(feed_url)
+                    candidates.append(
+                        {
+                            "feed_url": feed_url,
+                            "title": title or feed_url,
+                            "source_kind": "rss",
+                            "reason": "link",
+                        }
+                    )
+    if not candidates:
+        # Probe where the page ended up, not where it started.
+        origin = "{0.scheme}://{0.netloc}".format(urlsplit(hops[-1] if hops else clean))
+        for path in DISCOVERY_PROBE_PATHS:
+            left = DISCOVERY_MAX_REQUESTS - len(hops)
+            if left <= 0:
+                break
+            try:
+                fetched = fetch(origin + path, min(1, left - 1))
+                parsed = parse_feed_payload(fetched["body"], fetched["content_type"])
+            except ValueError:
+                continue
+            candidates.append(
+                {
+                    "feed_url": fetched["final_url"],
+                    "title": parsed.get("title") or fetched["final_url"],
+                    "source_kind": "rss",
+                    "reason": "probe",
+                }
+            )
+            break
+    return {
+        "input_url": clean,
+        "candidates": candidates,
+        "hint": None if candidates else DISCOVERY_HINT,
+    }
+
+
+def preview_feed_filter(
+    connect: Callable[[], sqlite3.Connection],
+    feed_id: str,
+    *,
+    include_keywords: str,
+    exclude_keywords: str,
+) -> dict[str, Any]:
+    """Apply candidate rules to the entries this feed already holds, without changing anything."""
+    include = parse_keywords(include_keywords)
+    exclude = parse_keywords(exclude_keywords)
+    with closing(connect()) as db:
+        ensure_rss_schema(db)
+        if db.execute("SELECT 1 FROM rss_feeds WHERE id = ?", (feed_id,)).fetchone() is None:
+            raise NotFound("订阅源不存在")
+        rows = db.execute(
+            """
+            SELECT id, title, summary, authors_json FROM rss_entries
+            WHERE feed_id = ? ORDER BY published_ts DESC, created_at DESC LIMIT ?
+            """,
+            (feed_id, MAX_UNCURATED_ENTRIES_PER_FEED),
+        ).fetchall()
+    matched: list[dict[str, Any]] = []
+    excluded: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            authors = json.loads(row["authors_json"] or "[]")
+        except ValueError:
+            authors = []
+        entry = {
+            "title": row["title"],
+            "summary": row["summary"],
+            "authors": [str(a) for a in authors] if isinstance(authors, list) else [],
+        }
+        bucket = matched if entry_passes_filter(entry, include, exclude) else excluded
+        bucket.append({"id": str(row["id"]), "title": str(row["title"])})
+    return {
+        "total": len(rows),
+        "matched": len(matched),
+        "excluded": len(excluded),
+        "sample_matched": matched[:5],
+        "sample_excluded": excluded[:5],
+    }
+
+
 def load_entry_detail(
     connect: Callable[[], sqlite3.Connection], entry_id: str, *, refresh: bool = False
 ) -> dict[str, Any]:
@@ -2287,7 +2758,13 @@ def create_rss_router(
             category=body.category,
             refresh_interval_minutes=body.refresh_interval_minutes,
             fetch_now=body.fetch_now,
+            include_keywords=body.include_keywords,
+            exclude_keywords=body.exclude_keywords,
         )
+
+    @router.post("/discover")
+    def api_discover(body: DiscoverFeedBody) -> dict[str, Any]:
+        return discover_feeds(connect, body.url)
 
     @router.patch("/feeds/{feed_id}")
     def api_update_feed(feed_id: str, body: UpdateFeedBody) -> dict[str, Any]:
@@ -2297,6 +2774,17 @@ def create_rss_router(
             title=body.title,
             category=body.category,
             refresh_interval_minutes=body.refresh_interval_minutes,
+            include_keywords=body.include_keywords,
+            exclude_keywords=body.exclude_keywords,
+        )
+
+    @router.post("/feeds/{feed_id}/filter-preview")
+    def api_filter_preview(feed_id: str, body: FilterPreviewBody) -> dict[str, Any]:
+        return preview_feed_filter(
+            connect,
+            feed_id,
+            include_keywords=body.include_keywords,
+            exclude_keywords=body.exclude_keywords,
         )
 
     @router.post("/entries/{entry_id}/detail")
@@ -2446,11 +2934,7 @@ def create_rss_router(
         skipped = 0
         for item in parsed_feeds[:200]:
             try:
-                validate_public_url(item["feed_url"])
-            except (SSRFBlockedError, WebSnapshotError, ValueError):
-                skipped += 1
-                continue
-            try:
+                # subscribe_feed validates again; an OPML file can never set the RSSHub host.
                 subscribe_feed(
                     connect,
                     feed_url=item["feed_url"],

@@ -12,7 +12,7 @@ import {
 import { BrandLoadingBlock } from '../app/BrandMarks';
 import { api } from '../app/api';
 import { track } from '../app/usage';
-import { runViewTransition } from '../app/view-transition';
+import { runViewTransition } from '../ui/view-transition';
 import {
   Badge,
   EmptyState,
@@ -33,21 +33,21 @@ import {
 import { PaperLabelMenu, usePaperLabels } from './PaperLabelMenu';
 import { syncInboxPopoverPosition } from './popover-position';
 import {
-  SCHEDULER_INTERVAL_OPTIONS,
   computeFollowUpPreset,
   entryBadgeInfo,
   entryDownloadHint,
   entryMetricPills,
   extractEntrySummaryParts,
   formatCompactTimestamp,
-  formatCountdown,
   formatFullTimestamp,
   formatIntervalShort,
+  formatRssCollectNotice,
   formatSourceTimestamp,
   groupEntriesByFeed,
   groupFeedsByCategory,
   readmeForDisplay,
   shortFeedSidebarTitle,
+  type RssCollectRunResult,
   type RssEntryFeedGroup,
 } from './rss-inbox-state';
 import {
@@ -94,21 +94,6 @@ function isGithubRepoLink(url: string | null | undefined): boolean {
   return /^https:\/\/(www\.)?github\.com\/[^/?#]+\/[^/?#]+\/?$/.test(url ?? '');
 }
 
-function TimerClockIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="8" cy="8.5" r="5.5" stroke="currentColor" strokeWidth="1.4" />
-      <path
-        d="M8 5.5v3.2l2.1 1.3M6.2 1.8h3.6"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 function StarOutlineIcon({ filled }: { filled: boolean }) {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
@@ -125,6 +110,7 @@ function StarOutlineIcon({ filled }: { filled: boolean }) {
 
 export function RssFeedView({
   rssSummary,
+  refreshTick = 0,
   onFeedsChanged,
   onOpenPaper,
   onPapersChanged,
@@ -132,6 +118,7 @@ export function RssFeedView({
   onOpenManage,
 }: {
   rssSummary: RssFeedsResponse;
+  refreshTick?: number;
   onFeedsChanged: () => void;
   onOpenPaper: (paperId: string) => void;
   onPapersChanged: () => void;
@@ -139,7 +126,6 @@ export function RssFeedView({
   onOpenManage: () => void;
 }) {
   const feeds = rssSummary.feeds;
-  const scheduler = rssSummary.scheduler;
 
   const [place] = useState(recallInboxPlace);
   const [viewMode, setViewMode] = useState(place.view);
@@ -165,7 +151,6 @@ export function RssFeedView({
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [runningCollect, setRunningCollect] = useState(false);
-  const [schedulerBusy, setSchedulerBusy] = useState(false);
   const [savingEntryId, setSavingEntryId] = useState<string | null>(null);
   // Pro add-on: print the page to PDF in a sandboxed browser. Absent (404) on community builds.
   const [pagePdfAvailable, setPagePdfAvailable] = useState(false);
@@ -192,14 +177,14 @@ export function RssFeedView({
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const timerPopoverRef = useRef<HTMLDivElement | null>(null);
   const rowMenuRef = useRef<HTMLDivElement | null>(null);
   const skipNextSelfRefreshRef = useRef(false);
+  const lastRefreshTickRef = useRef(refreshTick);
 
   useEffect(() => {
     const id = window.setInterval(() => {
       setNowSec(Math.floor(Date.now() / 1000));
-    }, 1000);
+    }, 30_000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -308,6 +293,12 @@ export function RssFeedView({
   }, [loadEntries]);
 
   useEffect(() => {
+    if (refreshTick === lastRefreshTickRef.current) return;
+    lastRefreshTickRef.current = refreshTick;
+    void loadEntries();
+  }, [refreshTick, loadEntries]);
+
+  useEffect(() => {
     const handler = () => {
       if (skipNextSelfRefreshRef.current) {
         skipNextSelfRefreshRef.current = false;
@@ -374,29 +365,7 @@ export function RssFeedView({
   const starredCount = rssSummary.starred_count || 0;
   const savedCount = rssSummary.saved_count || 0;
   const totalEntriesCount = rssSummary.total_entries || 0;
-  const globalMinutes = scheduler?.default_interval_minutes ?? 360;
-
-  async function updateSchedulerConfig(patch: {
-    enabled?: boolean;
-    default_interval_minutes?: number;
-  }) {
-    if (schedulerBusy) return;
-    setSchedulerBusy(true);
-    setError('');
-    try {
-      await api<RssFeedsResponse>('/rss/scheduler', {
-        method: 'PUT',
-        body: JSON.stringify(patch),
-      });
-      setNotice('已更新后台定时搜集配置与时间戳。');
-      emitRssChanged();
-      onFeedsChanged();
-    } catch (failure) {
-      setError((failure as Error).message);
-    } finally {
-      setSchedulerBusy(false);
-    }
-  }
+  const globalMinutes = rssSummary.scheduler?.default_interval_minutes ?? 360;
 
   async function runCollectNow(forceAll: boolean) {
     if (runningCollect) return;
@@ -404,30 +373,11 @@ export function RssFeedView({
     setError('');
     setNotice('');
     try {
-      const res = await api<{
-        ran_feeds: number;
-        added_entries: number;
-        errors?: { title: string; error: string }[];
-      }>('/rss/scheduler/run', {
+      const res = await api<RssCollectRunResult>('/rss/scheduler/run', {
         method: 'POST',
         body: JSON.stringify({ force_all: forceAll }),
       });
-      const errNote =
-        res.errors && res.errors.length > 0
-          ? `（${res.errors.length} 个源异常：${res.errors[0].title}）`
-          : '';
-      if (forceAll) {
-        setNotice(
-          `全量搜集完成：共拉取 ${res.ran_feeds} 个订阅源，新增 ${res.added_entries} 条动态${errNote}。`,
-        );
-      } else {
-        setNotice(
-          res.ran_feeds > 0
-            ? `到期搜集完成：同步 ${res.ran_feeds} 个源，新增 ${res.added_entries} 条动态${errNote}。`
-            : '当前没有到期需要搜集的订阅源。',
-        );
-      }
-      timerPopoverRef.current?.hidePopover?.();
+      setNotice(formatRssCollectNotice(res, forceAll));
       emitRssChanged();
       onFeedsChanged();
       await loadEntries();
@@ -815,9 +765,6 @@ export function RssFeedView({
     setSelectedEntryIds(new Set(entries.map((entry) => entry.id)));
   }
 
-  const countdownLabel = scheduler?.enabled
-    ? formatCountdown(scheduler.next_due_at, nowSec)
-    : '已暂停';
   const viewModeLabel =
     viewMode === 'unread'
       ? '未读信件'
@@ -1184,126 +1131,9 @@ export function RssFeedView({
 
   return (
     <>
-      <div className="library-intro inbox-hero is-compact">
-        <div className="library-hero-lead">
-          <h2>订阅信箱</h2>
-          <Badge tone="accent" size="sm">
-            未读 {rssSummary.total_unread}
-          </Badge>
-          {dueCount > 0 && (
-            <Badge tone="warn" size="sm">
-              到期 {dueCount}
-            </Badge>
-          )}
-        </div>
-        <div className="library-actions inbox-actions">
-          <button
-            type="button"
-            className={`button inbox-timer-trigger${dueCount > 0 ? ' has-due' : ''}`}
-            style={{ anchorName: '--rss-timer-trigger' } as CSSProperties}
-            popoverTarget="rss-timer-popover"
-            onClick={(event) =>
-              syncInboxPopoverPosition(timerPopoverRef.current, event.currentTarget, 316, 300)
-            }
-          >
-            <TimerClockIcon />
-            <span>{scheduler?.enabled ? '定时搜集' : '定时已暂停'}</span>
-            <strong className="inbox-timer-countdown">{countdownLabel}</strong>
-            {dueCount > 0 && <span className="inbox-timer-due-pill">到期跟进 {dueCount}</span>}
-          </button>
-
-          <button type="button" className="button primary" onClick={onOpenManage}>
-            管理订阅与热榜
-          </button>
-        </div>
-      </div>
-
-      <div
-        id="rss-timer-popover"
-        ref={timerPopoverRef}
-        popover="auto"
-        className="anchored-popover inbox-timer-popover"
-        aria-label="订阅信箱内置定时器"
-      >
-        <div className="inbox-timer-popover-head">
-          <strong>内置搜集定时器（Scheduler）</strong>
-          <span>{scheduler?.enabled ? '自动运行中' : '已暂停'}</span>
-        </div>
-
-        <label className="inbox-timer-switch">
-          <input
-            type="checkbox"
-            checked={Boolean(scheduler?.enabled)}
-            disabled={schedulerBusy}
-            onChange={(event) => void updateSchedulerConfig({ enabled: event.target.checked })}
-          />
-          <span>启用后台自动定时搜集</span>
-        </label>
-
-        <label className="app-field">
-          <span>全局默认搜集周期</span>
-          <select
-            value={globalMinutes}
-            disabled={schedulerBusy}
-            onChange={(event) =>
-              void updateSchedulerConfig({ default_interval_minutes: Number(event.target.value) })
-            }
-          >
-            {SCHEDULER_INTERVAL_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <dl className="inbox-timer-facts">
-          <div>
-            <dt>上次搜集</dt>
-            <dd title={formatFullTimestamp(scheduler?.last_run_at)}>
-              {formatCompactTimestamp(scheduler?.last_run_at)} · 新增{' '}
-              {scheduler?.last_run_added ?? 0} 条
-            </dd>
-          </div>
-          <div>
-            <dt>下次触发</dt>
-            <dd title={formatFullTimestamp(scheduler?.next_due_at)}>
-              {scheduler?.enabled
-                ? `${formatCompactTimestamp(scheduler?.next_due_at)}（${countdownLabel}）`
-                : '已暂停'}
-            </dd>
-          </div>
-          <div>
-            <dt>整理配置</dt>
-            <dd title={formatFullTimestamp(scheduler?.configured_at)}>
-              {formatCompactTimestamp(scheduler?.configured_at)}
-            </dd>
-          </div>
-        </dl>
-
-        <div className="inbox-timer-popover-actions">
-          <button
-            type="button"
-            className="button small primary"
-            disabled={runningCollect}
-            onClick={() => void runCollectNow(false)}
-          >
-            {runningCollect ? '搜集中…' : '立即搜集到期源'}
-          </button>
-          <button
-            type="button"
-            className="button small"
-            disabled={runningCollect}
-            onClick={() => void runCollectNow(true)}
-          >
-            全量刷新全部源
-          </button>
-        </div>
-      </div>
-
       {feedback}
 
-      <div className="organized-library inbox-layout">
+      <div className="organized-library inbox-layout" data-view-surface="workbench">
         <button
           type="button"
           className="mobile-sidebar-toggle"
@@ -1322,6 +1152,7 @@ export function RssFeedView({
         </button>
         <aside
           className={`library-sidebar${mobileNavOpen ? ' is-mobile-open' : ''}`}
+          data-card-surface="panel"
           aria-label="信箱视图与订阅源"
         >
           <button
@@ -1728,6 +1559,7 @@ export function RssFeedView({
           ) : showFeedGroups ? (
             <div
               className={`inbox-feed-groups${selectedEntryIds.size > 0 ? ' has-selection' : ''}`}
+              data-card-surface="list"
             >
               {entryFeedGroups.map((group) => {
                 const isCollapsed = collapsedFeedIds.has(group.feedId);
@@ -1817,7 +1649,10 @@ export function RssFeedView({
               })}
             </div>
           ) : (
-            <ul className={`paper-list${selectedEntryIds.size > 0 ? ' has-selection' : ''}`}>
+            <ul
+              className={`paper-list${selectedEntryIds.size > 0 ? ' has-selection' : ''}`}
+              data-card-surface="list"
+            >
               {entries.map((entry) => renderEntryItem(entry, Boolean(selectedFeedId)))}
             </ul>
           )}

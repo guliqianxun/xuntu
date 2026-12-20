@@ -172,6 +172,8 @@ class RuntimeSettings(BaseModel):
     ai_models: list[AiModelProfile] = Field(default_factory=list, max_length=16)
     ai_roles: AiRoleBindings = Field(default_factory=AiRoleBindings)
     enabled_format_plugins: list[str] = Field(default_factory=default_enabled_format_plugin_ids)
+    # The user's own RSSHub instance (may be on the LAN): only `rsshub://<route>` feeds reach it.
+    rsshub_base_url: str = Field(default="", max_length=2048)
 
     @model_validator(mode="before")
     @classmethod
@@ -231,7 +233,7 @@ class RuntimeSettings(BaseModel):
             raise ValueError("请填写服务器上的绝对路径，或留空")
         return str(Path(value).expanduser().resolve())
 
-    @field_validator("vlm_url", "model_url", "cloud_parse_url")
+    @field_validator("vlm_url", "model_url", "cloud_parse_url", "rsshub_base_url")
     @classmethod
     def url(cls, value):
         return _validate_http_service_url(value)

@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from collections import Counter
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from xuntu.core.paper_types import paper_media_kind
+from xuntu.knowledge.footprints import build_footprints, read_library
+from xuntu.library.custom_fields import paper_tags, project_papers
 from xuntu.library.paper_critique import flagged_paper_ids
 from xuntu.library.paper_hierarchy import table_exists
 
@@ -358,6 +361,7 @@ def build_analytics_overview(
     venue_counter: Counter[str] = Counter()
     tag_counter: Counter[str] = Counter()
     author_counter: Counter[str] = Counter()
+    fields = project_papers(db, top_level_papers)
 
     for paper in top_level_papers:
         pid = str(paper["id"])
@@ -397,7 +401,7 @@ def build_analytics_overview(
             venue_counter[raw_venue] += 1
 
         seen_tags: set[str] = set()
-        for raw_tag in paper.get("tags") or []:
+        for raw_tag in paper_tags(fields.get(pid, {})):
             clean_tag = str(raw_tag or "").strip()
             if clean_tag and clean_tag not in seen_tags:
                 seen_tags.add(clean_tag)
@@ -466,5 +470,12 @@ def create_analytics_router(
     def analytics_overview() -> dict[str, Any]:
         with closing(connect()) as db:
             return build_analytics_overview(data_root=data_root(), db=db)
+
+    @router.get("/footprints")
+    def analytics_footprints(tz_offset: int = Query(default=0, ge=-840, le=720)) -> dict[str, Any]:
+        """The cart of read documents, its shelves and the road, from the recorded reading events."""
+        with closing(connect()) as db:
+            library = read_library(db)
+        return build_footprints(library, now=time.time(), tz_offset_minutes=tz_offset)
 
     return router

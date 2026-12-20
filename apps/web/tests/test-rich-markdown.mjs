@@ -272,6 +272,57 @@ assert.ok(
   'unsafe links degrade cleanly to harmless label text',
 );
 
+// 7b. Autolinks <https://…> pass the same sanitizer; other schemes stay literal text
+const autoTree = RichMarkdownView({
+  content:
+    '- **官网**：<https://moxunzhi.com>。\n\n不执行 <javascript:alert(1)>，也不认 <ftp://x.org>',
+});
+const autoAnchors = collectElements(autoTree).filter((el) => el.type === 'a');
+assert.equal(autoAnchors.length, 1, 'only the http(s) autolink renders as <a>');
+assert.equal(autoAnchors[0].props.href, 'https://moxunzhi.com/');
+assert.equal(autoAnchors[0].props.rel, 'noopener noreferrer');
+assert.equal(textContent(autoAnchors[0]), 'https://moxunzhi.com', 'shown without angle brackets');
+assert.ok(textContent(autoTree).includes('官网：https://moxunzhi.com。'));
+assert.ok(textContent(autoTree).includes('<javascript:alert(1)>'));
+assert.ok(textContent(autoTree).includes('<ftp://x.org>'));
+assert.deepEqual(
+  parseRichInlineTokens('<https://a.org/x_y*z*>'),
+  [
+    {
+      type: 'link',
+      label: 'https://a.org/x_y*z*',
+      href: 'https://a.org/x_y*z*',
+      children: [{ type: 'text', value: 'https://a.org/x_y*z*' }],
+    },
+  ],
+  'the URL text is not parsed as emphasis',
+);
+assert.deepEqual(parseRichInlineTokens('<https://a.org/ b>'), [
+  { type: 'text', value: '<https://a.org/ b>' },
+]);
+assert.deepEqual(
+  parseRichInlineTokens('**<https://a.org/a**b>**'),
+  [
+    {
+      type: 'bold',
+      children: [
+        {
+          type: 'link',
+          label: 'https://a.org/a**b',
+          href: 'https://a.org/a**b',
+          children: [{ type: 'text', value: 'https://a.org/a**b' }],
+        },
+      ],
+    },
+  ],
+  'a delimiter inside an autolink does not close the emphasis around it',
+);
+assert.deepEqual(
+  parseRichInlineTokens('\\<https://a.org>'),
+  [{ type: 'text', value: '<https://a.org>' }],
+  'an escaped < keeps the autolink literal',
+);
+
 // 8. Interactive Citation & Material Reference Chips
 const citeMd =
   '参见 [p.6]、[P.6]、[p. 6-8]、[第6页]，以及 [Table 2]、[Fig. 3]、[Figure 1]、[Eq. 4]、[表 2]、[图 3]、[公式 4] 与 @Table2 / @Fig3（邮箱 contact@fig3.org 不触发）。';

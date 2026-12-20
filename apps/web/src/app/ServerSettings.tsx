@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FORMAT_PLUGINS_EVENT, type FormatPluginInfo } from '../library/library-state';
+import { FORMAT_PLUGINS_EVENT, type FormatPluginInfo } from './library-contract';
 import {
   Badge,
   ChoiceCardGroup,

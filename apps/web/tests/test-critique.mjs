@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 // critique.ts announces changes on `window`; node has EventTarget and CustomEvent built in.
 globalThis.window = new EventTarget();
@@ -74,6 +75,17 @@ assert.deepEqual(requests.at(-1), {
 assert.equal(gradeReloads, 1);
 assert.deepEqual(events, [{ list: true }]);
 
+// 判语 and 批语 are both handwritten lines: a textarea wraps at the panel width and takes Shift+Enter
+// (an <input> stays on one line and runs off the right edge).
+const panel = readFileSync(new URL('../src/critique/CritiquePanel.tsx', import.meta.url), 'utf8');
+for (const label of ['判语', '批语']) {
+  const field = panel.match(new RegExp(`<(\\w+)[^<>]*aria-label="${label}"[^<>]*>`));
+  assert.ok(field, `${label} field found`);
+  assert.equal(field[1], 'textarea', `${label} wraps and takes Shift+Enter`);
+  assert.match(field[0], /rows=\{1\}/);
+  assert.match(field[0], /onKeyDown=\{finishOnEnter\}/);
+}
+
 console.log(
-  'Critique client checks passed: one POST per mark, split seal/判语 writes, list reloads only when the list changes.',
+  'Critique client checks passed: one POST per mark, split seal/判语 writes, list reloads only when the list changes, 判语/批语 wrap.',
 );

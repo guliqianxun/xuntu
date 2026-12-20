@@ -10,6 +10,8 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from xuntu.library.custom_fields import normalize_issns
+
 
 class ZoteroLibraryError(ValueError):
     pass
@@ -199,7 +201,7 @@ def _query_zotero_tables(
             WHERE f.fieldName IN (
                 'title', 'date', 'DOI', 'publicationTitle', 'proceedingsTitle',
                 'journalAbbreviation', 'volume', 'issue', 'pages', 'url',
-                'abstractNote', 'extra'
+                'abstractNote', 'extra', 'ISSN'
             )
         """)
         )
@@ -486,6 +488,7 @@ def read_zotero(database: Path, library: Path, *, uploaded: bool = False) -> dic
             "authors": authors,
             "author": "; ".join(authors) if authors else None,
             "venue": venue,
+            "issn": normalize_issns(info.get("ISSN")),
             "doi": doi,
             "arxiv_id": arxiv_id,
             "abstract": abstract,

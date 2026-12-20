@@ -174,6 +174,21 @@ assert.deepEqual([...afterShift], ['p2', 'p3', 'p4']);
 const afterReverseShift = applySelectionToggle(visible, afterFirst, 'p4', 'p1', true);
 assert.deepEqual([...afterReverseShift], ['p2', 'p1', 'p3', 'p4']);
 
+// FL-3: React may run the updater after the handler has moved the anchor to the clicked row.
+{
+  const { toggleRowSelection } = await import('../src/library/library-state.ts');
+  assert.equal(typeof toggleRowSelection, 'function', 'FL-3: toggleRowSelection exists');
+  const anchor = { current: null };
+  let selected = new Set();
+  const later = [];
+  const deferred = (update) => later.push(update);
+  toggleRowSelection(anchor, deferred, visible, 'p2', false);
+  toggleRowSelection(anchor, deferred, visible, 'p5', true);
+  for (const update of later) selected = update(selected);
+  assert.deepEqual([...selected].sort(), ['p2', 'p3', 'p4', 'p5'], 'Shift+click selects the range');
+  assert.equal(anchor.current, 'p5');
+}
+
 assert.deepEqual(resolveDraggedPaperIds('p3', afterShift), ['p2', 'p3', 'p4']);
 assert.deepEqual(resolveDraggedPaperIds('p5', afterShift), ['p5']);
 assert.deepEqual(parseDraggedPaperIds(JSON.stringify(['p1', 'p2', 'p1', '', 42])), ['p1', 'p2']);

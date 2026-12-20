@@ -163,6 +163,28 @@ export function ReaderSidebarButton({
   );
 }
 
+/** One-click immersive/fullscreen reading toggle shared by both readers. */
+export function ReaderFullscreenButton({
+  immersive,
+  onToggle,
+}: {
+  immersive: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="reader-icon-button"
+      aria-label={immersive ? '退出全屏阅读' : '全屏阅读'}
+      aria-pressed={immersive}
+      title={immersive ? '退出全屏阅读（Esc / Shift + F）' : '全屏阅读（Shift + F）'}
+      onClick={onToggle}
+    >
+      <ReaderIcon name={immersive ? 'collapse' : 'expand'} />
+    </button>
+  );
+}
+
 /** In the tools menu of both readers: cite what is being read without going back to the library. */
 export function CopyBibtexButton({ paperId }: { paperId: string }) {
   const [result, setResult] = useState('');

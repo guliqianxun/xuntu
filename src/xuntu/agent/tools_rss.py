@@ -14,6 +14,7 @@ from xuntu.agent.registry import (
     AgentTurnDeps,
     ProposalExecutionResult,
 )
+from xuntu.core.errors import DomainError
 from xuntu.library.rss_feeds import (
     batch_update_rss_entries,
     ensure_rss_schema,
@@ -21,8 +22,8 @@ from xuntu.library.rss_feeds import (
     list_feeds,
     save_rss_entry_to_library,
     subscribe_feed,
+    validate_feed_url,
 )
-from xuntu.parsing.web_snapshot import SSRFBlockedError, WebSnapshotError, validate_public_url
 
 
 def _register_rss_tools(agent: Agent[AgentTurnDeps, str]) -> None:
@@ -75,10 +76,11 @@ def _register_rss_tools(agent: Agent[AgentTurnDeps, str]) -> None:
         title: str = "",
         category: str = "",
     ) -> dict[str, Any]:
-        """Propose subscribing to a public RSS/Atom/JSON feed (requires user confirmation)."""
+        """Propose subscribing to a public RSS/Atom/JSON feed, or an `rsshub://<route>` on the
+        user's configured RSSHub instance (requires user confirmation)."""
         try:
-            validated_url = validate_public_url(feed_url)
-        except (SSRFBlockedError, WebSnapshotError, ValueError) as exc:
+            validated_url = validate_feed_url(ctx.deps.connect, feed_url)
+        except DomainError as exc:
             msg = str(exc)
             ctx.deps.record_trace(
                 tool_name="propose_subscribe_rss_feed",

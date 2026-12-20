@@ -155,7 +155,7 @@
   gap: 8px;
   min-width: 0;
 }
-.organized-papers .library-filter input {
+.organized-papers .library-search-box input {
   width: 100%;
   min-width: 0;
 }
@@ -797,12 +797,6 @@
     padding: 16px calc(12px + var(--safe-right)) calc(84px + var(--safe-bottom))
       calc(12px + var(--safe-left));
   }
-  .library-intro {
-    padding: 16px;
-  }
-  .library-intro h2 {
-    font-size: 20px;
-  }
   .import-browser {
     flex-direction: column;
   }
@@ -1053,6 +1047,139 @@
 .batch-bibtex-popover[popover] {
   --target-anchor: --batch-bibtex-trigger;
   min-width: 176px;
+}
+.library-filter-popover[popover] {
+  --target-anchor: --library-filter-trigger;
+  min-width: 240px;
+  max-height: min(480px, 72dvh);
+  overflow: auto;
+}
+.library-group-popover[popover] {
+  --target-anchor: --library-group-trigger;
+}
+.library-group-popover [aria-checked='true'] {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.library-field-trigger.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.library-facet-section + .library-facet-section {
+  border-top: 1px solid var(--line-subtle);
+}
+.library-facet-group {
+  margin: 0;
+  padding: 8px 10px 0;
+  color: var(--ink);
+  font-size: var(--text-ui);
+  font-weight: 650;
+}
+.library-facet {
+  display: grid;
+  gap: 2px;
+  padding: 4px 4px 8px;
+}
+.library-facet strong {
+  padding: 2px 6px;
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+  font-weight: 600;
+}
+.library-facet label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-ui);
+  cursor: pointer;
+}
+.library-facet label:hover {
+  background: var(--accent-soft);
+}
+/* style.css sizes every `.library-filter input` like the search box; a checkbox keeps its own. */
+.library-facet input[type='checkbox'] {
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent-solid);
+}
+.library-facet label span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.library-facet small {
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+  font-variant-numeric: tabular-nums;
+}
+.library-group-head:not(:first-child) {
+  margin-top: 6px;
+}
+/* Row field values (一区) sit after the bibliography in their own track. Two max-content tracks
+   share the line: a short bibliography or a short value always shows whole, two long ones split
+   the line, and a row without a value gives its bibliography the whole line. */
+.ui-entity-subline.paper-subline {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, max-content);
+  min-width: 0;
+}
+.paper-subline-text,
+.paper-subline-fields {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.paper-fields-section summary {
+  padding: 6px 0;
+  font-size: var(--text-ui);
+  font-weight: 600;
+  cursor: pointer;
+}
+.paper-fields-section + .paper-fields-section {
+  border-top: 1px solid var(--line-subtle);
+}
+.paper-field {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 14px;
+}
+.paper-field-label {
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+.paper-field-checks,
+.paper-field-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+.paper-field-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-ui);
+}
+.paper-field-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+}
+.paper-field-source:empty {
+  display: none;
+}
+.paper-field-source .text-button {
+  padding: 1px 8px;
+  font-size: var(--text-aux);
 }
 @supports (anchor-name: --x) and (position-area: top span-left) {
   .batch-bibtex-popover[popover] {
@@ -1748,12 +1875,22 @@
   font-size: var(--text-aux);
   font-variant-numeric: tabular-nums;
 }
+.library-workspace-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 12px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
 .library-domain-bar {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 4px;
-  margin-bottom: 16px;
+  margin-bottom: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface-subtle);
@@ -1827,11 +1964,6 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.inbox-hero > div:first-child {
-  flex: 1 1 320px;
-  min-width: 0;
-  max-width: 62ch;
-}
 .inbox-actions {
   flex: 0 0 auto;
   display: flex;
@@ -1868,24 +2000,11 @@
   background: var(--surface-elevated);
   color: var(--ink);
 }
-.inbox-timer-trigger.has-due {
-  border-color: var(--status-warn-border);
-}
 .inbox-timer-countdown {
   font-family: var(--font-mono);
   font-size: var(--text-aux);
   font-variant-numeric: tabular-nums;
   color: var(--accent-ink);
-}
-.inbox-timer-due-pill {
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--status-warn-bg);
-  border: 1px solid var(--status-warn-border);
-  color: var(--status-warn-ink);
-  font-size: var(--text-aux);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
 }
 .inbox-timer-popover[popover] {
   --target-anchor: --rss-timer-trigger;
@@ -2589,6 +2708,43 @@ ul.paper-list {
   font-size: var(--text-aux);
   color: var(--ink-muted);
 }
+.rss-discover-result {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: var(--text-ui);
+}
+.rss-discover-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.rss-discover-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+.rss-filter-editor {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 6px 10px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+.rss-filter-editor .rss-form-actions,
+.rss-filter-editor small {
+  grid-column: 1 / -1;
+}
+.rss-manage-meta .rss-filter-editor small {
+  white-space: normal;
+}
 .rss-manage-timestamps {
   display: flex;
   flex-wrap: wrap;
@@ -2684,18 +2840,26 @@ ul.paper-list {
   }
 }
 @media (max-width: 540px) {
+  .library-workspace-bar {
+    gap: 10px;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+  }
   .library-domain-bar {
     display: grid;
     grid-template-columns: 1fr 1fr;
     width: 100%;
   }
   .library-domain-tab {
+    flex-wrap: wrap;
     justify-content: center;
-    padding: 8px 8px;
+    padding: 8px 6px;
+    gap: 4px 6px;
     font-size: var(--text-ui);
     min-width: 0;
   }
   .library-actions:not(.inbox-actions) {
+    width: 100%;
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
@@ -3292,4 +3456,9 @@ ul.paper-list {
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
+}
+
+/* 寻之's growth notice: the one line above the library, on the library home only. */
+.xunzhi-growth-notice {
+  margin-bottom: 14px;
 }

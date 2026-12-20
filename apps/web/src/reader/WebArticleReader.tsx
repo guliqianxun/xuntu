@@ -104,6 +104,8 @@ export function WebArticleReader({
   onJumpToPdfPage,
   onOpenPaper,
   onNavigationBlockedChange,
+  immersive = false,
+  onToggleImmersive,
 }: {
   paperId: string;
   title: string;
@@ -115,6 +117,8 @@ export function WebArticleReader({
   onJumpToPdfPage?: (page: number) => void;
   onOpenPaper?: (paperId: string, place?: ReadingPlace) => void;
   onNavigationBlockedChange?: (blocked: boolean) => void;
+  immersive?: boolean;
+  onToggleImmersive?: () => void;
 }) {
   const [snapshot, setSnapshot] = useState<WebSnapshot | null>(null);
   const { critique, error: critiqueError, mark, focusRequest } = useCritique(paperId);
@@ -141,6 +145,11 @@ export function WebArticleReader({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(''), 3500);
+    return () => window.clearTimeout(timer);
+  }, [message]);
   const [guideBlocked, setGuideBlocked] = useState(false);
   const [imageOverlays, setImageOverlays] = useState<Record<string, ImageAnnotationOverlay>>({});
   const [figureEditor, setFigureEditor] = useState<{
@@ -259,7 +268,12 @@ export function WebArticleReader({
     }
   }, [inlineEditingHlId, busy, highlights]);
 
-  async function persistHighlights(next: WebHighlight[], noticeText?: string): Promise<boolean> {
+  async function persistHighlights(
+    next: WebHighlight[],
+    noticeText?: string,
+    /** Highlights kept from 译 (留): the translation is the machine's, not the reader's words. */
+    glossIds: string[] = [],
+  ): Promise<boolean> {
     if (persistBusyRef.current) return false;
     persistBusyRef.current = true;
     setBusy(true);
@@ -269,7 +283,11 @@ export function WebArticleReader({
         `/papers/${encodeURIComponent(paperId)}/web-highlights`,
         {
           method: 'PUT',
-          body: JSON.stringify({ base_version: hlVersionRef.current, highlights: next }),
+          body: JSON.stringify({
+            base_version: hlVersionRef.current,
+            highlights: next,
+            ...(glossIds.length ? { gloss_ids: glossIds } : {}),
+          }),
         },
       );
       setHighlights(saved.highlights);
@@ -473,7 +491,7 @@ export function WebArticleReader({
     window.getSelection()?.removeAllRanges();
     setSelectedHlId(kept.id);
     track('web.gloss.keep');
-    await persistHighlights([...highlights, kept], '已留成紫色高亮，译文在批注里。');
+    await persistHighlights([...highlights, kept], '已留成紫色高亮，译文在批注里。', [kept.id]);
   }
 
   function copyQuote(text: string, label = '已复制选区纯净文字。') {
@@ -865,6 +883,7 @@ export function WebArticleReader({
   return (
     <section
       className="paper-reader web-reader"
+      data-view-surface="reading"
       aria-label="文档与网页阅读器"
       onKeyDown={(event) => {
         const target = event.target as HTMLElement | null;
@@ -890,12 +909,14 @@ export function WebArticleReader({
         showInlineNotes={showInlineNotes}
         inkOpen={inkOpen}
         notesOpen={notesOpen}
+        immersive={immersive}
         searchActive={!figureEditor}
         onNavigateSection={navigateSection}
         onZoomChange={setZoom}
         onToggleInlineNotes={() => setShowInlineNotes((prev) => !prev)}
         onToggleInk={toggleInk}
         onToggleNotes={() => setNotesOpen((prev) => !prev)}
+        onToggleImmersive={onToggleImmersive}
         onSearchNavigate={jumpToBlock}
         onReload={() => void loadAll()}
       />

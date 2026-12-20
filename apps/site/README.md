@@ -36,7 +36,7 @@ Cloudflare 会自动往页面里加访客统计脚本，被 `public/_headers` �
 
 桌面版每天读一次 `https://moxunzhi.com/updates/latest*.yml`。这个文件写什么版本，所有已安装的客户端就会被提示更新到什么版本，所以它单独发布：
 
-1. 打标签，等 GitHub Release `v<版本>` 里的安装包齐全。
+1. 把 `CHANGELOG.md` 的 `## [未发布]` 改成 `## [<版本>] - <日期>`，再打标签，等 GitHub Release `v<版本>` 里的安装包齐全。这一节就是客户端里显示的更新说明和 Release 正文；没有这一节，发布和下面第 4 步都会停下。
 2. 把 Release 的文件下载到一个空文件夹，**不要**用本地另外打的包（校验值会对不上）：
    `gh release download v<版本> -R guliqianxun/xuntu -D <文件夹>`
 3. 装一次 Windows 安装包，确认能打开。

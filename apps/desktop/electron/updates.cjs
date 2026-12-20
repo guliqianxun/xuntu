@@ -30,12 +30,37 @@ function resolveUpdateMode({
   return 'manual';
 }
 
+const MAX_NOTES = 32_768;
+
+/**
+ * electron-updater hands over whatever the feed says: a string, a list of { version, note }, or
+ * anything at all from a broken feed. Only text reaches the window, and only so much of it.
+ */
+function normalizeReleaseNotes(raw) {
+  const parts = Array.isArray(raw) ? raw.map((item) => item?.note) : [raw];
+  const text = parts
+    .filter((part) => typeof part === 'string' && part.trim())
+    .map((part) => part.trim())
+    .join('\n\n');
+  if (!text) return null;
+  if (text.length <= MAX_NOTES) return text;
+  // Never end on half of a character that takes two UTF-16 units.
+  return `${text.slice(0, MAX_NOTES - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
+}
+
 /**
  * Nothing is downloaded or installed unless the user asks for it; only the version check is automatic.
  * `stopBackend` must finish before the installer starts, or the sidecar's files stay locked.
  */
 function createUpdater({ autoUpdater, mode, stopBackend, relaunch, notify }) {
-  let state = { mode, phase: 'idle', version: null, percent: 0, error: null };
+  let state = {
+    mode,
+    phase: 'idle',
+    version: null,
+    releaseNotes: null,
+    percent: 0,
+    error: null,
+  };
   const set = (patch) => {
     state = { ...state, ...patch };
     notify(state);
@@ -44,8 +69,25 @@ function createUpdater({ autoUpdater, mode, stopBackend, relaunch, notify }) {
   if (mode !== 'off') {
     autoUpdater.autoDownload = false;
     autoUpdater.autoInstallOnAppQuit = false;
-    // ponytail: always the whole installer; publish .blockmap files and drop this if size matters.
-    autoUpdater.disableDifferentialDownload = true;
+    // Only changed blocks are downloaded (NSIS, AppImage). When that cannot work (no cached old
+    // installer, no published blockmap, a proxy dropping Range), electron-updater logs
+    // "Cannot download differentially, fallback to full download" and fetches the whole file;
+    // either way the result must match the feed's sha512 before it is installed.
+    // Each changed block is its own Range request, and electron-updater reads whatever comes back.
+    // A proxy that drops Range would send the whole installer for every block (166 times for a
+    // typical update) before the checksum fails; stop at the headers so it falls back right away.
+    const executor = autoUpdater.httpExecutor;
+    const createRequest = executor.createRequest.bind(executor);
+    executor.createRequest = (options, callback) => {
+      const request = createRequest(options, (response) => {
+        const ranged = options.headers?.range || options.headers?.Range;
+        if (!ranged || response.statusCode !== 200) return callback(response);
+        console.error('XUNTU_UPDATE_ERR Range ignored, falling back to a full download');
+        request.abort();
+        request.emit('error', new Error('Range request answered with the whole file'));
+      });
+      return request;
+    };
     // electron-updater sends a persistent per-install id by default. Never identify the user.
     autoUpdater.requestHeaders = { 'x-user-staging-id': '00000000-0000-0000-0000-000000000000' };
     autoUpdater.on('download-progress', ({ percent }) => {
@@ -70,8 +112,12 @@ function createUpdater({ autoUpdater, mode, stopBackend, relaunch, notify }) {
         const result = await autoUpdater.checkForUpdates();
         set(
           result?.isUpdateAvailable
-            ? { phase: 'available', version: result.updateInfo.version }
-            : { phase: 'latest', version: null },
+            ? {
+                phase: 'available',
+                version: result.updateInfo.version,
+                releaseNotes: normalizeReleaseNotes(result.updateInfo.releaseNotes),
+              }
+            : { phase: 'latest', version: null, releaseNotes: null },
         );
       } catch {
         // Being offline is normal for a local app: only say so when the user asked.

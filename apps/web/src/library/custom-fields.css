@@ -1,0 +1,338 @@
+/* 管理字段 dialog (CustomFieldsDialog). Grouping is by spacing and --surface-subtle, not frames. */
+.custom-fields-dialog h3 {
+  margin: 18px 0 8px;
+  font-size: var(--text-body);
+  font-weight: 650;
+}
+.custom-fields-dialog h4 {
+  margin: 14px 0 6px;
+  font-size: var(--text-ui);
+  font-weight: 650;
+}
+.custom-fields-dialog small {
+  color: var(--ink-muted);
+}
+.library-dialog.custom-fields-dialog input[type='radio'] {
+  width: auto;
+  padding: 0;
+}
+.custom-fields-dialog .error {
+  margin: 0 0 12px;
+  font-size: var(--text-ui);
+}
+.custom-fields-dialog .error ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.custom-fields-notice {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--status-ok-bg);
+  color: var(--status-ok-ink);
+  font-size: var(--text-ui);
+}
+.custom-fields-pane {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  min-width: 0;
+  font-size: var(--text-ui);
+}
+.custom-fields-pane > h3:first-child {
+  margin-top: 0;
+}
+.custom-fields-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.custom-fields-end {
+  margin-left: auto;
+}
+.custom-fields-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+.custom-fields-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-ui);
+}
+.custom-fields-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.library-dialog .custom-fields-inline select {
+  width: auto;
+  min-width: 12em;
+}
+.custom-fields-labelled {
+  display: grid;
+  gap: 6px;
+}
+.custom-fields-warn {
+  margin: 0;
+  color: var(--status-warn-ink);
+  font-size: var(--text-aux);
+}
+
+/* 字段与分组 */
+.custom-fields-section {
+  display: grid;
+  gap: 2px;
+}
+.custom-fields-group-title {
+  margin: 0 0 4px;
+  color: var(--ink-secondary);
+}
+.custom-fields-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 4px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+.library-dialog.custom-fields-dialog input.custom-fields-group-name {
+  width: min(280px, 100%);
+  padding: 5px 9px;
+  font-weight: 600;
+}
+.custom-field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px;
+}
+.custom-field-moves {
+  display: flex;
+  padding-top: 4px;
+}
+.custom-field-item {
+  border-radius: var(--radius-sm);
+}
+.custom-field-item > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.custom-field-item > summary:hover {
+  background: var(--surface-hover);
+}
+.custom-field-item[open] {
+  background: var(--surface-subtle);
+}
+.custom-field-item.is-new > summary {
+  color: var(--accent-ink);
+}
+.custom-field-editor {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px 16px;
+  padding: 4px 12px 12px;
+}
+.library-dialog .custom-field-editor > label {
+  margin: 0;
+  gap: 6px;
+}
+.custom-field-editor > :is(.custom-fields-checks, .custom-fields-warn, fieldset, footer) {
+  grid-column: 1 / -1;
+}
+.library-dialog .ui-dialog-body .custom-field-editor > footer {
+  margin-top: 4px;
+}
+.custom-field-options {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.custom-field-options legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+.custom-field-options ol {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+.custom-field-options li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6.5em 4.5em repeat(3, auto);
+  align-items: center;
+  gap: 6px;
+}
+.custom-field-options li small {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 期刊关联与未匹配归并 */
+.custom-fields-preview {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+.custom-fields-preview p {
+  margin: 0;
+}
+.library-dialog .ui-dialog-body .custom-fields-pane footer {
+  margin-top: 4px;
+}
+.custom-fields-rows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.custom-fields-rows > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line-subtle);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 34px;
+}
+.custom-fields-venue {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.custom-fields-rows > li > button {
+  margin-left: auto;
+}
+.custom-fields-merge {
+  flex: 1 0 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0 6px;
+}
+.custom-fields-aliases {
+  margin-top: 12px;
+}
+.custom-fields-merge.custom-fields-rule-add {
+  grid-template-columns: auto minmax(0, 2fr) minmax(0, 1fr) auto;
+  margin-bottom: 6px;
+}
+.custom-fields-aliases > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+.custom-fields-aliases[open] > summary {
+  margin-bottom: 8px;
+  color: var(--ink);
+}
+.custom-fields-aliases input[type='search'] {
+  margin-bottom: 6px;
+}
+
+/* 导出与导入分享包 */
+.custom-fields-pack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 28px;
+}
+.custom-fields-drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  outline: 2px dashed transparent;
+  outline-offset: -2px;
+  transition:
+    background-color 140ms ease,
+    outline-color 140ms ease;
+}
+.custom-fields-drop.is-drag-active {
+  background: var(--accent-soft);
+  outline-color: var(--accent-border);
+}
+.custom-fields-dialog textarea {
+  font-family: var(--font-mono);
+  font-size: var(--text-aux);
+  resize: vertical;
+}
+.custom-fields-diff h4:first-of-type {
+  margin-top: 4px;
+}
+.custom-fields-diff details > summary {
+  cursor: pointer;
+  color: var(--ink-secondary);
+}
+.custom-fields-diff-lines {
+  display: grid;
+  gap: 2px;
+  max-height: 240px;
+  overflow: auto;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.custom-fields-diff-lines small {
+  margin-left: 8px;
+}
+.custom-fields-op {
+  display: inline-block;
+  width: 1.4em;
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+.custom-fields-op.is-add {
+  color: var(--status-ok-ink);
+}
+.custom-fields-op.is-change {
+  color: var(--status-warn-ink);
+}
+.custom-fields-op.is-remove {
+  color: var(--status-danger-ink);
+}
+.custom-fields-rule-table {
+  display: grid;
+  gap: 4px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line-subtle);
+}
+/* After a backup import or a sync: the result box's warning list style is not for these lines. */
+.rule-conflicts .custom-fields-diff-lines {
+  margin: 4px 0 0;
+  padding: 0;
+  color: inherit;
+}
+.rule-conflicts .migration-card-actions {
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+@media (max-width: 760px) {
+  .custom-fields-pack {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .custom-fields-merge {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

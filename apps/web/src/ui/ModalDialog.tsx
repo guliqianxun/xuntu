@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, type KeyboardEventHandler, type ReactNode } f
 
 export type ModalDialogSize = 'sm' | 'md' | 'lg' | 'xl';
 
+export type ViewSurfaceRole = 'workbench' | 'reading' | 'canvas';
+
 export type ModalDialogProps = {
   title: ReactNode;
   size?: ModalDialogSize;
@@ -9,6 +11,7 @@ export type ModalDialogProps = {
   onClose: () => void;
   onKeyDown?: KeyboardEventHandler<HTMLDialogElement>;
   className?: string;
+  viewSurface?: ViewSurfaceRole;
   headerExtra?: ReactNode;
   footer?: ReactNode;
   unwrappedBody?: boolean;
@@ -23,6 +26,7 @@ export function ModalDialog({
   onClose,
   onKeyDown,
   className,
+  viewSurface,
   headerExtra,
   footer,
   unwrappedBody = false,
@@ -54,6 +58,8 @@ export function ModalDialog({
     <dialog
       ref={ref}
       className={classes}
+      data-card-surface="panel"
+      data-view-surface={viewSurface}
       aria-labelledby={ariaLabel ? undefined : titleId}
       aria-label={ariaLabel}
       onKeyDown={onKeyDown}

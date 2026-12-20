@@ -14,6 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import httpx
+from process_tree import running
 
 
 def measure(source: Path, view: str):
@@ -44,23 +45,9 @@ def measure(source: Path, view: str):
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
                 port = sock.getsockname()[1]
-            process = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-m",
-                    "uvicorn",
-                    "xuntu.main:app",
-                    "--host",
-                    "127.0.0.1",
-                    "--port",
-                    str(port),
-                    "--log-level",
-                    "error",
-                ],
-                env=env,
-                cwd=source,
-            )
-            try:
+            server = [sys.executable, "-m", "uvicorn", "xuntu.main:app", "--host", "127.0.0.1"]
+            server += ["--port", str(port), "--log-level", "error"]
+            with running(server, env=env, cwd=source) as process:
                 with httpx.Client(
                     base_url=f"http://127.0.0.1:{port}", trust_env=False, timeout=60
                 ) as client:
@@ -103,13 +90,6 @@ def measure(source: Path, view: str):
                             "bytes": len(cached.content),
                         }
                     )
-            finally:
-                process.terminate()
-                try:
-                    process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
     print(json.dumps(results, indent=2))
 
 

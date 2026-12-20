@@ -49,7 +49,12 @@ export type AnnotationDocument = {
   entities: PdfEntity[];
 };
 export type AnnotationSnapshot = { document: AnnotationDocument; revision: string };
-export type AnnotationDraft = { base: AnnotationSnapshot; document: AnnotationDocument };
+export type AnnotationDraft = {
+  base: AnnotationSnapshot;
+  document: AnnotationDocument;
+  /** Highlights kept from 译 (留) not yet saved as such: kept with the draft across a reload. */
+  glossIds?: string[];
+};
 export type SelectionExcerpt = {
   text: string;
   position: PdfPosition;
@@ -326,6 +331,14 @@ export function readAnnotationDraft(
   } catch {
     return null;
   }
+}
+
+/** The 留 highlights a recovered draft still has to mark: only ones the draft really holds. */
+export function draftGlossIds(draft: AnnotationDraft): string[] {
+  const held = new Set(draft.document.annotations.map((item) => item.id));
+  return Array.isArray(draft.glossIds)
+    ? draft.glossIds.filter((id) => typeof id === 'string' && held.has(id))
+    : [];
 }
 
 /** A passage as it was when it was cited; its annotation may have changed or gone since. */

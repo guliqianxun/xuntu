@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { SurfaceCard } from '../ui';
 import { api } from './api';
+import type { RuleConflict } from './library-contract';
+import { useRuleConflictsView } from './rule-conflicts';
 
 type Peers = { enabled: boolean; peers: string[] };
 type PeerCollection = { id: string; name: string; parent_id: string | null };
@@ -10,6 +12,10 @@ export type PullResult = {
   files_failed: string[];
   bytes: number;
   conflict_count: number;
+  /** Rows the custom-field merge changed (groups, fields, values, rules). */
+  custom_fields_updated: number;
+  rule_conflicts: RuleConflict[];
+  rules_version: number;
   seconds: number;
   warnings: string[];
 };
@@ -29,6 +35,7 @@ export function PeerSyncPanel({
   onBusy: (busy: boolean) => void;
   onSynced: () => void;
 }) {
+  const RuleConflicts = useRuleConflictsView();
   const [setup, setSetup] = useState<Peers | null>(null);
   const [peer, setPeer] = useState('');
   const [collections, setCollections] = useState<PeerCollection[] | null>(null);
@@ -103,7 +110,7 @@ export function PeerSyncPanel({
       </div>
       <p className="muted">
         把对方这个分类里新写的、改过的拉过来，缺的 PDF
-        一份份补上。只动有差别的；删掉的不会跟着删。要两边一致，在对方也拉一次。
+        一份份补上。只动有差别的；删掉的不会跟着删。要两边一致，在对方也拉一次。字段设置和映射规则跟着文献记录过来：只改了规则、文献都没变时，这一次不会比对。
       </p>
       <div className="migration-checks">
         <label>
@@ -146,8 +153,8 @@ export function PeerSyncPanel({
         <div className="migration-result-box" role="status">
           <strong>同步完成（{result.seconds} 秒）</strong>
           <p>
-            记录 {result.records_merged} 篇 · PDF {result.files_fetched} 份 · 共{' '}
-            {formatBytes(result.bytes)}
+            记录 {result.records_merged} 篇 · 字段 {result.custom_fields_updated} · PDF{' '}
+            {result.files_fetched} 份 · 共 {formatBytes(result.bytes)}
             {result.conflict_count > 0 ? ` · 两边都改过 ${result.conflict_count} 处` : ''}
             {result.files_failed.length > 0
               ? ` · ${result.files_failed.length} 份 PDF 没下完，再点一次会接着下`
@@ -161,6 +168,13 @@ export function PeerSyncPanel({
             </ul>
           )}
         </div>
+      )}
+      {result && (
+        <RuleConflicts
+          conflicts={result.rule_conflicts}
+          version={result.rules_version}
+          onTaken={onSynced}
+        />
       )}
       {error && (
         <p className="error" role="alert">

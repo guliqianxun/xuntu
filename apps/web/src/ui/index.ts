@@ -12,7 +12,12 @@ export {
 } from './ChoiceCardGroup';
 export { EntityRowCard, type EntityRowCardProps } from './EntityRowCard';
 export { formatPaperExpandLabel, isRedundantFilename, normalizeStem } from './entity-row-utils';
-export { ModalDialog, type ModalDialogProps, type ModalDialogSize } from './ModalDialog';
+export {
+  ModalDialog,
+  type ModalDialogProps,
+  type ModalDialogSize,
+  type ViewSurfaceRole,
+} from './ModalDialog';
 export {
   EmptyState,
   NoticeBanner,

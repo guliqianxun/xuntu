@@ -761,7 +761,10 @@ function ObjectCanvasSurface({
   }
 
   return (
-    <div className={`object-canvas-shell ${isModal ? 'is-modal-body' : ''}`}>
+    <div
+      className={`object-canvas-shell ${isModal ? 'is-modal-body' : ''}`}
+      data-view-surface="canvas"
+    >
       <div className="object-canvas-topbar" role="toolbar" aria-label="白板工具栏">
         <div className="object-canvas-topbar-left">
           {isModal && onBackToNotes && (

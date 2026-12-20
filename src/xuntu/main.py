@@ -25,6 +25,8 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from xuntu.agent import PiAgentService, create_pi_agent_router
 from xuntu.core.app_info import create_app_info_router
+from xuntu.core.appearance_backgrounds import create_appearance_router
+from xuntu.core.appearance_backgrounds import ensure_table as ensure_appearance_table
 from xuntu.core.credentials import set_credentials_root
 from xuntu.core.data_lock import application_locks
 from xuntu.core.errors import DomainError
@@ -43,9 +45,12 @@ from xuntu.knowledge.critique_review import create_review_router
 from xuntu.knowledge.critique_review import ensure_tables as ensure_review_tables
 from xuntu.knowledge.free_notes import carry_free_notes
 from xuntu.knowledge.multi_paper import create_comparison_router, ensure_comparison_schema
+from xuntu.knowledge.recall import create_recall_router
 from xuntu.knowledge.selection_lookup import create_lookup_router
 from xuntu.knowledge.workbench_store import WorkbenchStore
 from xuntu.library import paper_store
+from xuntu.library.custom_fields import paper_extras
+from xuntu.library.custom_fields_routes import create_custom_fields_router
 from xuntu.library.metadata_extractor import create_metadata_router, extract_local_identifiers
 from xuntu.library.organization import (
     create_organization_router,
@@ -120,6 +125,7 @@ def init_db() -> None:
         ensure_review_tables(db)
         ensure_conversation_tables(db)
         ensure_sync_tables(db)
+        ensure_appearance_table(db)
         run_schema_migrations(db)
     WORKBENCH.bootstrap_legacy_storage()
     carry_notes()
@@ -293,6 +299,7 @@ def _refresh_library_catalog() -> None:
                 "authors",
                 "author",
                 "venue",
+                "issn",
                 "doi",
                 "arxiv_id",
                 "abstract",
@@ -398,7 +405,7 @@ async def lifespan(_: FastAPI):
             PARSER.close()
 
 
-app = FastAPI(title="xuntu", version="0.2.0b4", lifespan=lifespan)
+app = FastAPI(title="xuntu", version="0.2.0b5", lifespan=lifespan)
 
 
 @app.exception_handler(DomainError)
@@ -581,6 +588,7 @@ def _import_paper(body: ImportPaper):
         "authors",
         "author",
         "venue",
+        "issn",
         "doi",
         "arxiv_id",
         "abstract",
@@ -650,12 +658,24 @@ async def upload_paper(
     return public(imported)
 
 
+def with_fields(db: sqlite3.Connection, rows: list[dict]) -> list[dict]:
+    """Each paper public, with its projected custom fields, `tags` from the system field (for
+    older clients) and its venue group (`venue_key`, `venue_label`: aliases folded together)."""
+    extras = paper_extras(db, rows)
+    return [{**public(paper), **extras[str(paper["id"])]} for paper in rows]
+
+
 @app.get("/api/papers")
-def list_papers():
+def list_papers() -> JSONResponse:
+    rows = papers()
     with closing(connect()) as db:
         critiques = paper_verdicts(db)
-    listed = [{**public(paper), "critique": critiques.get(str(paper["id"]))} for paper in papers()]
-    return sorted(listed, key=lambda paper: paper["created_at"], reverse=True)
+        listed = [
+            {**paper, "critique": critiques.get(str(paper["id"]))}
+            for paper in with_fields(db, rows)
+        ]
+    # Already JSON: rendered once by json.dumps, not walked again by jsonable_encoder.
+    return JSONResponse(sorted(listed, key=lambda paper: paper["created_at"], reverse=True))
 
 
 class MigrateReadingGuideItem(BaseModel):
@@ -677,8 +697,10 @@ def migrate_reading_guides(body: MigrateReadingGuidesBody):
 
 
 @app.get("/api/papers/{ident}")
-def paper(ident: str):
-    return public(get_paper(ident))
+def paper(ident: str) -> JSONResponse:
+    record = get_paper(ident)
+    with closing(connect()) as db:
+        return JSONResponse(with_fields(db, [record])[0])
 
 
 app.include_router(
@@ -688,6 +710,7 @@ app.include_router(
 )
 app.include_router(create_license_router(LICENSE))
 app.include_router(create_locale_router())
+app.include_router(create_appearance_router(connect=connect, data_root=lambda: DATA))
 app.include_router(
     create_settings_router(
         store=SETTINGS,
@@ -772,6 +795,7 @@ app.include_router(create_latex_macros_router(connect=connect, get_paper=get_pap
 app.include_router(create_reading_positions_router(connect=connect, get_paper=get_paper))
 app.include_router(create_usage_router(connect, app_version=app.version))
 app.include_router(create_critique_router(connect=connect, get_paper=get_paper))
+app.include_router(create_custom_fields_router(connect=connect, get_paper=get_paper))
 app.include_router(create_conversations_router(connect=connect, get_paper=get_paper))
 app.include_router(
     create_review_router(
@@ -786,6 +810,7 @@ app.include_router(
     create_comparison_router(data_root=lambda: DATA, connect=connect, settings=SETTINGS)
 )
 app.include_router(create_analytics_router(data_root=lambda: DATA, connect=connect))
+app.include_router(create_recall_router(connect=connect))
 app.include_router(
     create_paper_batch_router(
         data_root=lambda: DATA,

@@ -1007,6 +1007,8 @@ export function ReadingRelationGraph({
   return expanded ? (
     <dialog
       className="relation-editor-dialog"
+      data-view-surface="canvas"
+      data-card-surface="panel"
       aria-label={`${claim.title} · 关系图编辑器`}
       ref={dialog}
       onCancel={(event) => {
@@ -1026,7 +1028,7 @@ export function ReadingRelationGraph({
       {content}
     </dialog>
   ) : (
-    <section className="relation-editor" aria-label="可编辑关系图">
+    <section className="relation-editor" data-view-surface="canvas" aria-label="可编辑关系图">
       {content}
     </section>
   );

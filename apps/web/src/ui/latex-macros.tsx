@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { api } from '../app/api';
+import { createLatestGate } from './async-latest';
 import { KATEX_MACROS } from './latex-validate';
 
 /** Fired after the personal macro library changes, so open formulas render again. */
@@ -14,9 +14,12 @@ export function useLatexMacros(): Record<string, string> {
 
 export function LatexMacrosProvider({
   paperId,
+  load,
   children,
 }: {
   paperId: string | null;
+  /** The user's and the paper's own macros. Handed in, so this primitive knows no API. */
+  load: (paperId: string | null) => Promise<Record<string, string>>;
   children: ReactNode;
 }) {
   const [loaded, setLoaded] = useState<{ paperId: string | null; macros: Record<string, string> }>({
@@ -24,25 +27,22 @@ export function LatexMacrosProvider({
     macros: KATEX_MACROS,
   });
   useEffect(() => {
-    let latest = 0;
-    const load = () => {
-      const request = ++latest;
-      api<{ macros: Record<string, string> }>(
-        `/latex-macros/effective?paper_id=${encodeURIComponent(paperId ?? '')}`,
-      )
-        .then((res) => {
-          if (request === latest)
-            setLoaded({ paperId, macros: { ...KATEX_MACROS, ...res.macros } });
+    const gate = createLatestGate(); // closed with this paper: its answers are dropped
+    const reload = () => {
+      const current = gate.take();
+      load(paperId)
+        .then((macros) => {
+          if (current()) setLoaded({ paperId, macros: { ...KATEX_MACROS, ...macros } });
         })
         .catch((failure: unknown) => console.warn('公式宏库加载失败，使用内置宏', failure));
     };
-    load();
-    window.addEventListener(LATEX_MACROS_CHANGED, load);
+    reload();
+    window.addEventListener(LATEX_MACROS_CHANGED, reload);
     return () => {
-      latest = -1; // drop responses that arrive after this paper is closed
-      window.removeEventListener(LATEX_MACROS_CHANGED, load);
+      gate.close();
+      window.removeEventListener(LATEX_MACROS_CHANGED, reload);
     };
-  }, [paperId]);
+  }, [paperId, load]);
   // Another paper's macros never apply here, even while this paper's are loading.
   const macros = loaded.paperId === paperId ? loaded.macros : KATEX_MACROS;
   return <LatexMacrosContext.Provider value={macros}>{children}</LatexMacrosContext.Provider>;

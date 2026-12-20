@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from xuntu.library.paper_store import source_pdf_path
+from xuntu.core.source_pdf import source_pdf_path
 from xuntu.parsing.pdf_figure_extractor import (
     _reconstruct_text_lines,
     extract_pdf_visuals,

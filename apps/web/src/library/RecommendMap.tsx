@@ -173,6 +173,7 @@ export default function RecommendMap({
   return (
     <div
       className={`recommend-map${fullscreen ? ' is-fullscreen' : ''}`}
+      data-view-surface="canvas"
       onKeyDown={(event) => {
         if (event.key !== '0') return;
         event.preventDefault();

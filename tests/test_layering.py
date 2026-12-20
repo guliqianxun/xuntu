@@ -6,8 +6,8 @@ import ast
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "xuntu"
-# Stable cores first, volatile shells last. Top-level modules (main, data_migration,
-# desktop_sidecar) form the application shell and may import anything.
+# Stable cores first, volatile shells last. Top-level modules (main, data_migration, peer_sync,
+# desktop_sidecar) and the migration/ package form the application shell and may import anything.
 LAYERS = ["core", "parsing", "library", "reader", "knowledge", "agent"]
 
 # Known upward imports, frozen so the debt cannot grow. Delete an entry when its import
@@ -18,10 +18,6 @@ KNOWN_UPWARD = {
     ("library/rss_feeds.py", "reader"),
     ("library/zotero_import_enricher.py", "knowledge"),
     ("library/zotero_import_enricher.py", "reader"),
-    ("parsing/arxiv_companion.py", "library"),
-    ("parsing/parse_artifacts.py", "library"),
-    ("parsing/parse_jobs.py", "library"),
-    ("parsing/token_graph.py", "library"),
     ("reader/paper_reader.py", "knowledge"),
     ("reader/pdf_annotations.py", "knowledge"),
     ("reader/web_reader.py", "knowledge"),
@@ -55,3 +51,18 @@ def test_backend_imports_point_down_the_layer_order() -> None:
     actual = upward_imports()
     assert actual - KNOWN_UPWARD == set(), "new upward import: depend on a lower layer instead"
     assert KNOWN_UPWARD - actual == set(), "debt paid: remove these entries from KNOWN_UPWARD"
+
+
+def test_custom_field_storage_does_not_serve_http() -> None:
+    """Tables, rules and projection stay in custom_fields; routes and share packs moved out."""
+    tree = ast.parse((SRC / "library" / "custom_fields.py").read_text(encoding="utf-8"))
+    imported = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    assert imported & {"APIRouter", "Request", "run_in_threadpool"} == set()
+    routes = ast.parse((SRC / "library" / "custom_fields_routes.py").read_text(encoding="utf-8"))
+    defined = {node.name for node in routes.body if isinstance(node, ast.FunctionDef)}
+    assert "create_custom_fields_router" in defined

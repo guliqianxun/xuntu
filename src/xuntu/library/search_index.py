@@ -12,6 +12,11 @@ from pathlib import Path
 from typing import Any
 
 from xuntu.core.paper_types import is_web_paper, paper_origin_url, paper_source_domain
+from xuntu.library.custom_fields import (
+    load_projection_inputs,
+    resolve_paper_fields,
+    search_text,
+)
 from xuntu.library.organization import organization
 from xuntu.library.paper_critique import flagged_paper_ids
 from xuntu.library.paper_hierarchy import table_exists
@@ -134,10 +139,11 @@ def iter_paper_chunks(
     db: sqlite3.Connection,
     paper: dict[str, Any],
     collection_names: list[str],
+    fields_text: str,
 ) -> Iterator[dict[str, Any]]:
+    """`fields_text`: the paper's custom field values as shown (tags, rule-derived labels…)."""
     authors_list = paper.get("authors") or []
     authors_str = " ".join(str(a) for a in authors_list if a)
-    tags_str = " ".join(str(t) for t in (paper.get("tags") or []) if t)
     meta_parts = [
         str(paper.get("title") or ""),
         str(paper.get("filename") or ""),
@@ -149,7 +155,7 @@ def iter_paper_chunks(
         str(paper.get("arxiv_id") or ""),
         str(paper.get("citation_key") or ""),
         str(paper.get("abstract") or ""),
-        tags_str,
+        fields_text,
         paper_origin_url(paper) or "",
         paper_source_domain(paper),
         " ".join(collection_names),
@@ -273,6 +279,7 @@ def _paper_fingerprint(
     db: sqlite3.Connection,
     paper: dict[str, Any],
     collection_names: list[str],
+    fields_text: str,
 ) -> str:
     pid = paper["id"]
     hl_stat = (0, 0.0)
@@ -323,6 +330,9 @@ def _paper_fingerprint(
             "claims": claim_count,
             "units": unit_stat,
             "overview": overview_ts,
+            # What the paper is found by through its fields; a schema change that alters none of
+            # it (renaming a group) re-indexes nothing.
+            "cf": fields_text,
         },
         ensure_ascii=False,
         sort_keys=True,
@@ -347,14 +357,18 @@ def sync_search_index(
         db.execute("DELETE FROM paper_search_state WHERE paper_id = ?", (pid,))
 
     now = time.time()
+    # A rule or alias edit changes what a paper is found by without touching the paper.
+    definitions, aliases, rules, manual = load_projection_inputs(db)
+    projection = resolve_paper_fields(papers.values(), definitions, aliases, rules, manual)
     for pid, paper in papers.items():
         cols = paper_col_names.get(pid, [])
-        fp = _paper_fingerprint(db, paper, cols)
+        fields_text = search_text(projection.get(str(paper.get("id")), {}), definitions)
+        fp = _paper_fingerprint(db, paper, cols, fields_text)
         if existing.get(pid) == fp:
             continue
         db.execute("DELETE FROM paper_search_fts WHERE paper_id = ?", (pid,))
         rows_to_insert = []
-        for chunk in iter_paper_chunks(data_root, db, paper, cols):
+        for chunk in iter_paper_chunks(data_root, db, paper, cols, fields_text):
             rows_to_insert.append(
                 (
                     pid,

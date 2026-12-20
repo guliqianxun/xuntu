@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import urllib.request
+from collections.abc import Mapping
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -52,9 +53,34 @@ HIDDEN_IMPORTS = [
 ]
 
 
-def run_step(cmd: list[str], *, cwd: Path) -> None:
+def run_step(cmd: list[str], *, cwd: Path, env: Mapping[str, str] | None = None) -> None:
     print(f"==> Running: {' '.join(cmd)} (cwd={cwd})", flush=True)
-    subprocess.run(cmd, cwd=cwd, check=True)
+    subprocess.run(cmd, cwd=cwd, check=True, env=env)
+
+
+def reproducible_env(env: Mapping[str, str]) -> dict[str, str]:
+    """Same sources, same bytes, so an update can reuse the blocks of files that did not change.
+
+    A given SOURCE_DATE_EPOCH wins; otherwise the last commit time (none in the Docker build).
+    """
+    out = {**env, "PYTHONHASHSEED": "0"}
+    if not out.get("SOURCE_DATE_EPOCH"):
+        try:
+            stamp = subprocess.run(
+                ["git", "log", "-1", "--format=%ct"],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            ).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            stamp = ""
+        if stamp:
+            out["SOURCE_DATE_EPOCH"] = stamp
+        else:
+            out.pop("SOURCE_DATE_EPOCH", None)
+    return out
 
 
 def smoke_test_sidecar(exe_path: Path) -> None:
@@ -177,7 +203,9 @@ def main() -> None:
         pyinstaller_cmd.extend(["--hidden-import", mod])
     pyinstaller_cmd.append(str(REPO_ROOT / "src" / "xuntu" / "desktop_sidecar.py"))
 
-    run_step(pyinstaller_cmd, cwd=REPO_ROOT)
+    env = reproducible_env(os.environ)
+    print(f"==> SOURCE_DATE_EPOCH={env.get('SOURCE_DATE_EPOCH', '(unset)')}", flush=True)
+    run_step(pyinstaller_cmd, cwd=REPO_ROOT, env=env)
 
     built_dir = PYINSTALLER_WORK / "dist" / "xuntu-sidecar"
     shutil.move(str(built_dir), str(SIDECAR_OUT))

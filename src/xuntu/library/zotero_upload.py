@@ -168,6 +168,7 @@ def create_zotero_upload_router(*, data_root: Callable, connect: Callable, publi
                     "authors",
                     "author",
                     "venue",
+                    "issn",
                     "doi",
                     "arxiv_id",
                     "abstract",

@@ -18,7 +18,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
 
 from xuntu.core.ai_provider import AIProviderError, resolve_role_model_config
-from xuntu.library.paper_store import open_verified_pdf, source_pdf_path
+from xuntu.core.source_pdf import open_verified_pdf, source_pdf_path
 from xuntu.parsing.arxiv_companion import (
     load_or_build_companion_materials,
     merge_canonical_and_companion_materials,

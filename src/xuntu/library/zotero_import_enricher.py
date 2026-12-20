@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from xuntu.knowledge.workbench_store import WorkbenchStore
+from xuntu.library.custom_fields import normalize_issns, paper_tags, project_papers
 from xuntu.library.paper_store import PaperStore
 from xuntu.library.zotero_library import normalize_zotero_annotation_type
 from xuntu.reader import pdf_annotations
@@ -25,6 +26,7 @@ METADATA_KEYS = (
     "author",
     "year",
     "venue",
+    "issn",
     "doi",
     "arxiv_id",
     "abstract",
@@ -96,6 +98,11 @@ def merge_paper_metadata(
         if key == "authors":
             if isinstance(val, list) and val and not updated.get("authors"):
                 updated["authors"] = [str(a).strip() for a in val if str(a).strip()]
+                changed = True
+            continue
+        if key == "issn":
+            if not updated.get("issn") and (issns := normalize_issns(val)):
+                updated["issn"] = issns
                 changed = True
             continue
         if val is not None and str(val).strip() and not updated.get(key):
@@ -305,7 +312,9 @@ def enrich_imported_paper(
     entry: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Apply Zotero bibliographic metadata, native PDF annotations, and standalone notes idempotently."""
-    updated, changed = merge_paper_metadata(paper, entry)
+    with closing(connect()) as db:  # tags are kept in the system field, not on the paper
+        tags = paper_tags(project_papers(db, [paper]).get(str(paper["id"]), {}))
+    updated, changed = merge_paper_metadata({**paper, "tags": tags}, entry)
     if changed:
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")

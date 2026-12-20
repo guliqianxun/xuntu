@@ -1,7 +1,7 @@
 {
   "name": "xuntu-desktop",
   "private": true,
-  "version": "0.2.0-beta.4",
+  "version": "0.2.0-beta.5",
   "description": "Electron cross-platform desktop shell for xuntu research workbench",
   "author": "liuzhiheng <noreply@xuntu.local>",
   "homepage": "https://moxunzhi.com",
@@ -33,7 +33,8 @@
     "publish": {
       "provider": "generic",
       "url": "https://moxunzhi.com/updates/",
-      "channel": "latest"
+      "channel": "latest",
+      "useMultipleRangeRequest": false
     },
     "directories": {
       "buildResources": "build",
@@ -84,6 +85,7 @@
         "en_US"
       ],
       "language": "2052",
+      "differentialPackage": true,
       "artifactName": "${productName}_${version}_win_${arch}-setup.${ext}"
     },
     "mac": {

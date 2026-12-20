@@ -40,6 +40,16 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: '3.12'
+      # The release job stops without this version's CHANGELOG.md section; find out before building.
+      - name: Check CHANGELOG.md has this version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          PYTHONUTF8: '1'
+        run: >-
+          uv run --no-project python -c 'import sys; sys.path.insert(0, "scripts");
+          import publish_update_feed as f; f.extract_release_notes(sys.argv[1], f.ROOT / "CHANGELOG.md")'
+          "${GITHUB_REF_NAME#v}"
       - run: uv sync --frozen --no-dev
       - run: npm ci
         working-directory: apps/web
@@ -108,6 +118,7 @@ jobs:
           name: xuntu-desktop-${{ matrix.name }}
           path: |
             ${{ matrix.artifact_dir }}/*.exe
+            ${{ matrix.artifact_dir }}/*-setup.exe.blockmap
             ${{ matrix.artifact_dir }}/*.zip
             ${{ matrix.artifact_dir }}/*.deb
             ${{ matrix.artifact_dir }}/*.AppImage
@@ -139,7 +150,10 @@ jobs:
           cd release-artifacts
           cat SHA256SUMS-*.txt | tr -d '\r' | sort -k2 > SHA256SUMS.txt
           rm -f SHA256SUMS-*.txt
-          python3 ../scripts/publish_update_feed.py "${TAG_NAME#v}" . --output-dir . --skip-remote-check
+          # Notes come from this version's CHANGELOG.md section; no section stops the release.
+          # They are written outside this folder so `./*` does not upload them as an asset.
+          python3 ../scripts/publish_update_feed.py "${TAG_NAME#v}" . --output-dir . \
+            --changelog ../CHANGELOG.md --notes-output ../release-notes.md --skip-remote-check
           ls -lh
           PRERELEASE_FLAG=""
           if [[ "${TAG_NAME}" == *-* ]]; then
@@ -147,9 +161,10 @@ jobs:
           fi
           if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
             gh release upload "${TAG_NAME}" --clobber ./*
+            gh release edit "${TAG_NAME}" --notes-file ../release-notes.md
           else
             gh release create "${TAG_NAME}" ./* \
               --title "xuntu ${TAG_NAME}" \
-              --generate-notes \
+              --notes-file ../release-notes.md \
               ${PRERELEASE_FLAG}
           fi

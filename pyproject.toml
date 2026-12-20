@@ -1,6 +1,6 @@
 [project]
 name = "xuntu"
-version = "0.2.0b4"
+version = "0.2.0b5"
 description = "Local paper reading, evidence tracking and research object organization"
 readme = "README.md"
 license = "MIT"
@@ -57,23 +57,32 @@ files = [
     "src/xuntu/core/settings.py",
     "src/xuntu/core/ai_provider.py",
     "src/xuntu/core/app_info.py",
+    "src/xuntu/core/appearance_backgrounds.py",
     "src/xuntu/core/credentials.py",
     "src/xuntu/core/data_lock.py",
     "src/xuntu/core/errors.py",
     "src/xuntu/data_migration.py",
+    "src/xuntu/migration",
     "src/xuntu/peer_sync.py",
     "src/xuntu/core/ed25519.py",
     "src/xuntu/core/license.py",
+    "src/xuntu/core/reading_events.py",
+    "src/xuntu/core/xunzhi_memory.py",
     "src/xuntu/core/schema_migrations.py",
+    "src/xuntu/core/source_pdf.py",
     "src/xuntu/core/usage_stats.py",
     "src/xuntu/desktop_sidecar.py",
     "src/xuntu/main.py",
     "src/xuntu/agent",
     "src/xuntu/knowledge/analytics.py",
+    "src/xuntu/knowledge/footprints.py",
+    "src/xuntu/knowledge/recall.py",
     "src/xuntu/knowledge/canvas_export.py",
     "src/xuntu/knowledge/multi_paper.py",
     "src/xuntu/knowledge/selection_assist.py",
     "src/xuntu/knowledge/selection_lookup.py",
+    "src/xuntu/library/custom_fields.py",
+    "src/xuntu/library/custom_fields_routes.py",
     "src/xuntu/library/paper_batch.py",
     "src/xuntu/library/paper_critique.py",
     "src/xuntu/knowledge/critique_review.py",

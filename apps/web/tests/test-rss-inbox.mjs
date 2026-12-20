@@ -4,7 +4,9 @@ import {
   GITHUB_TRENDING_LANGUAGES,
   HF_PRESETS,
   buildGithubTrendingTitle,
+  buildGithubOrgUrl,
   buildGithubTrendingUrl,
+  buildHfOrgUrl,
   computeFollowUpPreset,
   entryBadgeInfo,
   entryDownloadHint,
@@ -14,9 +16,11 @@ import {
   formatCountdown,
   formatFullTimestamp,
   formatIntervalShort,
+  formatRssCollectNotice,
   formatSourceTimestamp,
   groupEntriesByFeed,
   groupFeedsByCategory,
+  normalizeOrgName,
   readmeForDisplay,
   shortFeedSidebarTitle,
 } from '../src/library/rss-inbox-state.ts';
@@ -552,3 +556,54 @@ assert.ok(
 );
 assert.ok(shown.includes('<div>kept as written</div>'), 'fenced code must stay untouched');
 assert.equal(/<\/?(h1|p|table|img|a)\b/.test(shown.replace(/```[\s\S]*?```/g, '')), false);
+
+// Institution shortcuts: a bare name or a pasted profile URL gives the same subscription.
+for (const raw of [
+  'deepseek-ai',
+  ' https://github.com/deepseek-ai ',
+  'https://huggingface.co/deepseek-ai/',
+]) {
+  assert.equal(normalizeOrgName(raw), 'deepseek-ai');
+}
+assert.equal(normalizeOrgName('../etc'), '');
+assert.equal(normalizeOrgName(''), '');
+assert.equal(
+  buildHfOrgUrl('deepseek-ai'),
+  'https://huggingface.co/api/models?author=deepseek-ai&sort=lastModified&direction=-1',
+);
+assert.equal(
+  buildHfOrgUrl('deepseek-ai', 'spaces'),
+  'https://huggingface.co/api/spaces?author=deepseek-ai&sort=lastModified&direction=-1',
+);
+assert.equal(
+  buildGithubOrgUrl('https://github.com/deepseek-ai'),
+  'https://api.github.com/users/deepseek-ai/repos?sort=created&direction=desc&per_page=30',
+);
+assert.equal(buildGithubOrgUrl('a b'), '');
+assert.deepEqual(entryBadgeInfo({ source_kind: 'github_org', arxiv_id: null }), {
+  label: 'GH',
+  className: 'is-gh',
+});
+
+// Review round 1: `/orgs/<name>` pastes and GitHub's stricter login rules.
+assert.equal(normalizeOrgName('https://github.com/orgs/deepseek-ai'), 'deepseek-ai');
+assert.equal(normalizeOrgName('https://huggingface.co/organizations/deepseek-ai'), 'deepseek-ai');
+assert.equal(buildGithubOrgUrl('my_org.ai'), '');
+assert.ok(buildHfOrgUrl('my_org.ai').includes('author=my_org.ai'));
+
+// Shared scheduler collect notice formatting (used by RssHeaderActions & RssFeedView empty state).
+assert.equal(
+  formatRssCollectNotice({ ran_feeds: 0, added_entries: 0 }, false),
+  '当前没有到期需要搜集的订阅源。',
+);
+assert.equal(
+  formatRssCollectNotice({ ran_feeds: 3, added_entries: 7 }, false),
+  '到期搜集完成：同步 3 个源，新增 7 条动态。',
+);
+assert.equal(
+  formatRssCollectNotice(
+    { ran_feeds: 5, added_entries: 2, errors: [{ title: 'HF Papers', error: 'timeout' }] },
+    true,
+  ),
+  '全量搜集完成：共拉取 5 个订阅源，新增 2 条动态（1 个源异常：HF Papers）。',
+);

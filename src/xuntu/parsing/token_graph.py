@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pypdf import PdfReader
 
-from xuntu.library.paper_store import SourceIntegrityError, open_verified_pdf
+from xuntu.core.source_pdf import SourceIntegrityError, open_verified_pdf
 
 
 def create_token_source_router(

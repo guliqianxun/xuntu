@@ -291,6 +291,9 @@ def test_rss_two_tier_flow_ssrf_conditional_poll_and_xunzhi_proposals(
         assert saved_pdf.status_code == 200, saved_pdf.text
         assert saved_pdf.json()["kind"] == "paper"
         assert len(client.get("/api/papers").json()) == 1
+        # Saving from the inbox is no reading: nothing is recorded, nothing goes on the cart.
+        footprints = client.get("/api/analytics/footprints").json()
+        assert footprints["cart"]["books"] == 0 and footprints["road"]["read_days"] == 0
 
         # Saving arXiv RSS2 entry via arxiv_html queues background web snapshot without polluting PDFs
         saved_web = client.post(

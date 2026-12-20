@@ -1,0 +1,93 @@
+[
+  {
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+    "author": "deepseek-ai",
+    "createdAt": "2026-12-12T15:40:56.000Z",
+    "lastModified": "2026-12-14T15:00:11.000Z",
+    "downloads": 90338,
+    "likes": 3741,
+    "gated": false,
+    "library_name": "transformers",
+    "pipeline_tag": "image-text-to-text",
+    "private": false,
+    "tags": [
+      "transformers",
+      "safetensors",
+      "deepseek_v41",
+      "text-generation",
+      "image-text-to-text",
+      "conversational",
+      "license:mit",
+      "eval-results",
+      "endpoints_compatible",
+      "8-bit",
+      "fp8",
+      "deploy:azure",
+      "region:us"
+    ],
+    "siblings": [
+      {
+        "rfilename": "README.md"
+      },
+      {
+        "rfilename": "config.json"
+      },
+      {
+        "rfilename": "encoding/README.md"
+      },
+      {
+        "rfilename": "encoding/tests/test_input_1.json"
+      }
+    ],
+    "cardData": {
+      "license": "mit",
+      "library_name": "transformers"
+    }
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "author": "deepseek-ai",
+    "createdAt": "2026-10-17T02:40:38.000Z",
+    "lastModified": "2026-11-10T02:22:56.000Z",
+    "downloads": 469583,
+    "likes": 6062,
+    "gated": false,
+    "library_name": "transformers",
+    "pipeline_tag": "image-text-to-text",
+    "private": false,
+    "tags": [
+      "transformers",
+      "safetensors",
+      "deepseek_v41",
+      "text-generation",
+      "image-text-to-text",
+      "conversational",
+      "license:mit",
+      "eval-results",
+      "endpoints_compatible",
+      "8-bit",
+      "fp8",
+      "deploy:azure",
+      "deploy:sagemaker",
+      "region:us"
+    ],
+    "siblings": [
+      {
+        "rfilename": "README.md"
+      },
+      {
+        "rfilename": "config.json"
+      },
+      {
+        "rfilename": "encoding/README.md"
+      },
+      {
+        "rfilename": "encoding/tests/test_input_1.json"
+      }
+    ],
+    "cardData": {
+      "license": "mit",
+      "library_name": "transformers"
+    }
+  }
+]

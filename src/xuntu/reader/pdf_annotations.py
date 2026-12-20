@@ -79,6 +79,9 @@ class Save(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     document: Document
+    # Highlights kept from 译 (留): their comment is a translation, not the reader's words. Kept
+    # beside the document (in `reading_events`), never in it, so no export changes.
+    gloss_ids: list[str] = Field(default_factory=list, max_length=10000)
 
 
 def source(path):

@@ -354,6 +354,7 @@ function pendingSelection() {
     busy: false,
     conflict: false,
     pendingSave: { current: null },
+    glossIds: { current: new Set() },
     selectionRequest: { current: 0 },
     workspaceRef: { current: workspace },
     sameDocument,

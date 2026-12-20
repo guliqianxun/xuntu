@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BrandLoadingBlock } from '../app/BrandMarks';
 import { api } from '../app/api';
-import { runViewTransition } from '../app/view-transition';
+import { runViewTransition } from '../ui/view-transition';
 import { Badge, NoticeBanner, SegmentedTabs } from '../ui';
 import { LibraryDialog } from './LibraryDialog';
 import { PaperComparisonWorkspace } from './PaperComparisonDialog';
+import { FOOTPRINT_DEFAULTS, FootprintsPane, type FootprintPreferences } from './FootprintsPane';
+import type { ReadingPlace } from '../reader/reading-place';
 import { TaskCenterContent, type TaskCenterWebJob } from './TaskCenterDialog';
 import { UsageHabitsPane } from './UsageHabitsPane';
 import type { LibraryPaper } from './library-state';
 
-export type AnalyticsTab = 'overview' | 'comparison' | 'insights' | 'usage' | 'tasks';
+export type AnalyticsTab =
+  'overview' | 'comparison' | 'insights' | 'footprints' | 'usage' | 'tasks';
 export type LibraryHealthFilter = 'unfiled' | 'missing_pdf' | 'incomplete_metadata';
 
 const EMPTY_CANCELLING_IDS = new Set<string>();
@@ -106,6 +109,8 @@ export function AnalyticsCenterDialog({
   onCancelWebJob,
   onRemoveWebJob,
   onClearFinishedWebJobs,
+  footprintPreferences,
+  onFootprintPreferencesChange,
   onOpenPaper,
   onSelectHealthFilter,
   onSearchLibrary,
@@ -120,12 +125,17 @@ export function AnalyticsCenterDialog({
   onCancelWebJob?: (jobId: string) => void;
   onRemoveWebJob?: (jobId: string) => void;
   onClearFinishedWebJobs?: () => void;
-  onOpenPaper: (paperId: string) => void;
+  /** 寻之 and its cart, and what it brings back: app preferences shown on 足迹. */
+  footprintPreferences?: FootprintPreferences;
+  onFootprintPreferencesChange?: (patch: Partial<FootprintPreferences>) => void;
+  /** Opens a document, at a place in it when given. */
+  onOpenPaper: (paperId: string, place?: ReadingPlace) => void;
   onSelectHealthFilter: (filter: LibraryHealthFilter) => void;
   onSearchLibrary: (query: string) => void;
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<AnalyticsTab>(initialTab);
+  const [footprintsRefresh, setFootprintsRefresh] = useState(0);
   const [comparisonBusy, setComparisonBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -180,6 +190,7 @@ export function AnalyticsCenterDialog({
       size="xl"
       busy={comparisonBusy}
       onClose={onClose}
+      viewSurface="workbench"
       className="paper-discovery-dialog analytics-center-dialog"
     >
       <div className="analytics-tabs-bar">
@@ -188,6 +199,7 @@ export function AnalyticsCenterDialog({
             { id: 'overview', label: '馆藏与研读概览', disabled: comparisonBusy },
             { id: 'comparison', label: '多篇对比矩阵', disabled: comparisonBusy },
             { id: 'insights', label: '概念与待解问题洞察', disabled: comparisonBusy },
+            { id: 'footprints', label: '足迹', disabled: comparisonBusy },
             { id: 'usage', label: '使用习惯', disabled: comparisonBusy },
             {
               id: 'tasks',
@@ -219,6 +231,15 @@ export function AnalyticsCenterDialog({
             onClick={() => void loadOverview()}
           >
             {loading ? '统计中…' : '刷新'}
+          </button>
+        )}
+        {tab === 'footprints' && (
+          <button
+            type="button"
+            className="button small analytics-refresh-btn"
+            onClick={() => setFootprintsRefresh((key) => key + 1)}
+          >
+            刷新
           </button>
         )}
       </div>
@@ -620,6 +641,16 @@ export function AnalyticsCenterDialog({
             )
           )}
         </div>
+      )}
+
+      {tab === 'footprints' && (
+        <FootprintsPane
+          preferences={footprintPreferences ?? FOOTPRINT_DEFAULTS}
+          onPreferencesChange={(patch) => onFootprintPreferencesChange?.(patch)}
+          onOpenPaper={onOpenPaper}
+          onClose={onClose}
+          refreshKey={footprintsRefresh}
+        />
       )}
 
       {tab === 'usage' && <UsageHabitsPane />}

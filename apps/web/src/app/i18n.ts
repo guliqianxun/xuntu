@@ -23,7 +23,11 @@ type Catalog = Record<string, string>;
 let locale: Locale = 'zh';
 let catalog: Catalog = {};
 let serverCatalog: Catalog = {};
-let serverPatterns: { pattern: RegExp; translation: string }[] = [];
+let serverPatterns: { pattern: RegExp; translation: string; names: boolean[] }[] = [];
+
+/** Names in 「」 that are the interface's own: the system field (see fieldLabel). */
+// i18n-ignore
+const OWN_NAMES = new Set(['文献标签']);
 
 export const currentLocale = () => locale;
 export const languageTag = (value: Locale = locale) => (value === 'zh' ? 'zh-CN' : value);
@@ -83,15 +87,25 @@ export function serverText(text: string): string {
 function translated(text: string): string | undefined {
   const known = serverCatalog[text] ?? catalog[text];
   if (known !== undefined) return known;
-  // Clauses the server put together: each is in the catalog on its own.
+  // Clauses the server put together: each is in the catalog on its own. Never inside a name.
   for (const { 0: mark, index } of text.matchAll(/[，；]|(?=（)/g)) {
+    const head = text.slice(0, index);
+    if (head.split('「').length > head.split('」').length) continue;
     const before = index ? translated(text.slice(0, index)) : undefined;
     const after = before && translated(text.slice(index + mark.length));
     if (after) return before + (mark && t(mark)) + after;
   }
-  for (const { pattern, translation } of serverPatterns) {
+  for (const { pattern, translation, names } of serverPatterns) {
     const match = pattern.exec(text);
-    if (match) return fill(translation, match.slice(1).map(serverText));
+    if (match)
+      return fill(
+        translation,
+        match
+          .slice(1)
+          .map((value, index) =>
+            names[index] && !OWN_NAMES.has(value) ? value : serverText(value),
+          ),
+      );
   }
   return undefined;
 }
@@ -141,15 +155,18 @@ export function installCatalogs(next: Locale, messages: Catalog, server: Catalog
     .filter(([message]) => message.includes('{0}'))
     // The most specific wording first: 「A（{0}）」 before 「{0}」-heavy ones that also match it.
     .sort(([a], [b]) => b.replace(/\{\d+\}/g, '').length - a.replace(/\{\d+\}/g, '').length)
-    .map(([message, translation]) => ({
-      pattern: new RegExp(
-        `^${message
-          .split(/\{\d+\}/)
-          .map(escaped)
-          .join('([\\s\\S]*?)')}$`,
-      ),
-      translation,
-    }));
+    .map(([message, translation]) => {
+      const parts = message.split(/\{\d+\}/);
+      return {
+        pattern: new RegExp(`^${parts.map(escaped).join('([\\s\\S]*?)')}$`),
+        translation,
+        // 「{0}」 holds a name someone gave (a field, a collection, a query): shown as written,
+        // even when it is also a word of the interface.
+        names: parts
+          .slice(1)
+          .map((after, index) => parts[index].endsWith('「') && after.startsWith('」')),
+      };
+    });
 }
 
 const CATALOGS: Record<Exclude<Locale, 'zh'>, () => Promise<{ default: Catalog }>> = {

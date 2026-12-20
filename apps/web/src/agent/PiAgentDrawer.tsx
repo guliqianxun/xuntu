@@ -3,6 +3,9 @@ import { XunzhiMark } from '../app/BrandMarks';
 import { ApiError, api } from '../app/api';
 import { serverText } from '../app/i18n';
 import { AI_SETTINGS_EVENT, OPEN_SETTINGS_EVENT } from '../app/ServerSettings';
+import { loadFootprints } from '../app/useXunzhiGrowth';
+import { XunzhiHead } from '../app/XunzhiFigure';
+import { cartLine } from '../app/xunzhi-growth';
 import { emitRssChanged } from '../library/rss-types';
 import type { WebImportJob } from '../library/WebImportDialog';
 import { RichMarkdownView, type RichCitationRef } from '../ui';
@@ -447,6 +450,29 @@ function KeepButton({
   );
 }
 
+/** 寻之's cart in one line at the top of the assistant, with the way to 足迹. */
+function XunzhiCartRow({ onOpenFootprints }: { onOpenFootprints: () => void }) {
+  const [line, setLine] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    loadFootprints()
+      .then((value) => active && setLine(cartLine(value)))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+  return (
+    <div className="pi-agent-cart">
+      <XunzhiHead size={16} />
+      <span className="pi-agent-cart-line">{line ?? '寻之拉着车，车上是你读过的文献'}</span>
+      <button type="button" className="pi-agent-cart-link" onClick={onOpenFootprints}>
+        看足迹
+      </button>
+    </div>
+  );
+}
+
 export function PiAgentDrawer({
   currentPaperId,
   currentPaperTitle,
@@ -456,6 +482,8 @@ export function PiAgentDrawer({
   onPapersChanged,
   onWebJobQueued,
   onClose,
+  xunzhiShown = false,
+  onOpenFootprints,
 }: {
   currentPaperId: string | null;
   currentPaperTitle?: string | null;
@@ -465,6 +493,9 @@ export function PiAgentDrawer({
   onPapersChanged: () => void;
   onWebJobQueued?: (job: WebImportJob) => void;
   onClose: () => void;
+  /** 寻之 shown as the horse with its cart (the app preference), as in the toolbar. */
+  xunzhiShown?: boolean;
+  onOpenFootprints?: () => void;
 }) {
   const [capabilities, setCapabilities] = useState<AgentCapabilities | null>(
     () => agentCache.capabilities,
@@ -1083,6 +1114,7 @@ export function PiAgentDrawer({
   return (
     <aside
       className="pi-agent-drawer"
+      data-card-surface="panel"
       aria-label="寻之科研助手"
       onKeyDown={(event) => {
         if (
@@ -1099,7 +1131,7 @@ export function PiAgentDrawer({
       <header className="pi-agent-head">
         <div className="pi-agent-head-main">
           <span className="pi-agent-head-brand">
-            <XunzhiMark size={18} />
+            {xunzhiShown ? <XunzhiHead size={18} /> : <XunzhiMark size={18} />}
             <strong>寻之</strong>
           </span>
           <button
@@ -1191,6 +1223,7 @@ export function PiAgentDrawer({
             ×
           </button>
         </div>
+        {xunzhiShown && onOpenFootprints && <XunzhiCartRow onOpenFootprints={onOpenFootprints} />}
       </header>
 
       <div className="pi-agent-body">
@@ -1199,7 +1232,7 @@ export function PiAgentDrawer({
         {!loadingSession && messages.length === 0 && (
           <div className="pi-agent-empty">
             <div className="pi-agent-empty-brand">
-              <XunzhiMark size={22} />
+              {xunzhiShown ? <XunzhiHead size={22} /> : <XunzhiMark size={22} />}
               <div>
                 <strong>寻之 · 本地科研精读助手</strong>
                 <small>所有改动先预览提案，确认后执行</small>

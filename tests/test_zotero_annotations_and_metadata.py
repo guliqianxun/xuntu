@@ -118,7 +118,9 @@ def test_zotero_rich_metadata_annotations_and_notes_import_idempotently(tmp_path
         assert paper["doi"] == "10.48550/arXiv.1706.03762"
         assert paper["arxiv_id"] == "1706.03762"
         assert paper["citation_key"] == "vaswani2017attention"
-        assert paper["tags"] == ["NLP", "Self-Attention"]
+        # Tags are kept in the system field and read back with the paper.
+        detail = client.get(f"/api/papers/{paper['id']}").json()
+        assert detail["tags"] == ["NLP", "Self-Attention"]
 
         # Valid highlight imported into pdf_annotations & highlights table; invalid out-of-range skipped.
         anns = client.get(f"/api/papers/{paper['id']}/pdf-annotations").json()["document"][

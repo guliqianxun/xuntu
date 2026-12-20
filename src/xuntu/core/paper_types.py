@@ -59,6 +59,7 @@ class PaperRecord(TypedDict, total=False):
     authors: list[str]
     year: str | int | None
     venue: str | None
+    issn: list[str]
     doi: str | None
     arxiv_id: str | None
     abstract: str | None

@@ -7,6 +7,7 @@ import {
   addHighlight,
   annotationDraftNeedsProtection,
   coalesceDisplayRects,
+  draftGlossIds,
   mergeAnnotationDraft,
   mergePdfLineRects,
   readAnnotationDraft,
@@ -127,6 +128,16 @@ assert.equal(
   null,
 );
 assert.equal(readAnnotationDraft({ getItem: () => '{broken' }, 'key', empty.source_sha256), null);
+// 留 marks come back with the draft after a reload, but only for highlights it still holds.
+const keptId = local.annotations[0].id;
+const marked = { ...draft, glossIds: [keptId, 'gone', 7] };
+const restored = readAnnotationDraft(
+  { getItem: () => JSON.stringify(marked) },
+  'key',
+  empty.source_sha256,
+);
+assert.deepEqual(draftGlossIds(restored), [keptId]);
+assert.deepEqual(draftGlossIds(draft), []);
 // Storage failures require the exact exported snapshot; ordinary recoverable edits stay navigable.
 assert.equal(annotationDraftNeedsProtection(draft, false, null), false);
 assert.equal(annotationDraftNeedsProtection(draft, true, null), true);

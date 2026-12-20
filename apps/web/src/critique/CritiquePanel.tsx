@@ -17,7 +17,7 @@ import type { ReadingSource } from '../guide/reading-guide';
 import './critique.css';
 
 /** Enter finishes a handwritten line (Shift+Enter breaks it); blur saves. */
-function finishOnEnter(event: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) {
+function finishOnEnter(event: KeyboardEvent<HTMLTextAreaElement>) {
   if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
     event.preventDefault();
     event.currentTarget.blur();
@@ -104,11 +104,12 @@ export function CritiquePanel({
         </div>
       </header>
       {verdict && (
-        <input
+        <textarea
           key={verdict.verdict}
           className="critique-ink"
           aria-label="判语"
           placeholder="判语…"
+          rows={1}
           maxLength={500}
           defaultValue={verdict.reason}
           onKeyDown={finishOnEnter}

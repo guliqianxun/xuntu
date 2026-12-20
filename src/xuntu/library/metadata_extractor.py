@@ -29,6 +29,14 @@ from xuntu.core.ai_provider import (
     resolve_role_model_config,
 )
 from xuntu.core.paper_types import PublicPaper
+from xuntu.library.custom_fields import (
+    ISSN_SPLIT,
+    MAX_TAGS,
+    normalize_issn,
+    normalize_issns,
+    paper_extras,
+    set_paper_tags,
+)
 from xuntu.library.paper_store import PaperStore, open_verified_pdf, source_pdf_path
 from xuntu.library.scholarly_sources import parse_arxiv_atom, reconstruct_openalex_abstract
 from xuntu.library.zotero_library import build_citation_key
@@ -168,6 +176,20 @@ def _default_http_get(url: str) -> str:
         return resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
 
 
+def _listed(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else [value]
+
+
+def crossref_issns(message: dict[str, Any]) -> list[str]:
+    typed = [item.get("value") for item in message.get("issn-type") or [] if isinstance(item, dict)]
+    return normalize_issns([*_listed(message.get("ISSN")), *typed])
+
+
+def openalex_issns(work: dict[str, Any]) -> list[str]:
+    source = (work.get("primary_location") or {}).get("source") or {}
+    return normalize_issns([source.get("issn_l"), *_listed(source.get("issn"))])
+
+
 def _lookup_doi_metadata(
     doi: str,
     http_get: Callable[[str], str],
@@ -204,6 +226,7 @@ def _lookup_doi_metadata(
                 "author": "; ".join(authors[:12]) if authors else None,
                 "year": year,
                 "venue": venue,
+                "issn": crossref_issns(msg),
                 "doi": doi,
                 "abstract": abstract,
             }
@@ -237,6 +260,7 @@ def _lookup_doi_metadata(
                 "author": "; ".join(authors) if authors else None,
                 "year": year,
                 "venue": venue,
+                "issn": openalex_issns(item),
                 "doi": doi,
                 "abstract": abstract,
             }
@@ -409,7 +433,17 @@ def enrich_paper_metadata(
 
     merged = dict(paper)
     as_imported = {**local, "title": local.get("title") or Path(str(paper.get("filename"))).stem}
-    for key in ("title", "authors", "author", "year", "venue", "doi", "arxiv_id", "abstract"):
+    for key in (
+        "title",
+        "authors",
+        "author",
+        "year",
+        "venue",
+        "issn",
+        "doi",
+        "arxiv_id",
+        "abstract",
+    ):
         if automatic and paper.get(key) and paper[key] != as_imported.get(key):
             continue
         val = enriched.get(key)
@@ -503,11 +537,12 @@ class PaperMetadataPatch(BaseModel):
     author: str | None = Field(default=None, max_length=500)
     year: str | None = Field(default=None, max_length=20)
     venue: str | None = Field(default=None, max_length=300)
+    issn: list[str] | None = Field(default=None, max_length=20)
     doi: str | None = Field(default=None, max_length=200)
     arxiv_id: str | None = Field(default=None, max_length=80)
     citation_key: str | None = Field(default=None, max_length=120)
     abstract: str | None = Field(default=None, max_length=10000)
-    tags: list[str] | None = Field(default=None, max_length=50)
+    tags: list[str] | None = Field(default=None, max_length=MAX_TAGS)
 
 
 def create_metadata_router(
@@ -552,12 +587,15 @@ def create_metadata_router(
             )
             saved["updated_at"] = time.time()
             PaperStore._save(db, saved)
-        return {"paper": public(saved), **info}
+            extras = paper_extras(db, [saved])[ident]
+        return {"paper": {**public(saved), **extras}, **info}
 
     @router.patch("/metadata")
     def patch_metadata(ident: str, body: PaperMetadataPatch):
         paper = get_paper(ident)
         updates = body.model_dump(exclude_unset=True)
+        replace_tags = "tags" in updates
+        tags = updates.pop("tags", None) or []
         merged = dict(paper)
         for key, value in updates.items():
             if key == "authors" and isinstance(value, list):
@@ -565,8 +603,11 @@ def create_metadata_router(
                 merged["authors"] = cleaned
                 if "author" not in updates:
                     merged["author"] = "; ".join(cleaned) if cleaned else None
-            elif key == "tags" and isinstance(value, list):
-                merged["tags"] = list(dict.fromkeys(t.strip() for t in value if t.strip()))
+            elif key == "issn":
+                parts = [part for item in value or [] for part in ISSN_SPLIT.split(item) if part]
+                if bad := [part for part in parts if not normalize_issn(part)]:
+                    raise HTTPException(422, f"ISSN「{bad[0]}」格式不正确")
+                merged["issn"] = normalize_issns(parts)
             elif key == "title":
                 if value is not None and value.strip():
                     merged["title"] = value.strip()
@@ -577,8 +618,12 @@ def create_metadata_router(
         merged["updated_at"] = time.time()
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if replace_tags:  # the system field, replaced; `_save` would only add to it
+                merged.pop("tags", None)
+                set_paper_tags(db, ident, tags)
             PaperStore._save(db, merged)
-        return public(merged)
+            extras = paper_extras(db, [merged])[ident]
+        return {**public(merged), **extras}
 
     @router.get("/bibtex")
     def get_bibtex(ident: str):

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { NoticeBanner, SectionBlock, SurfaceCard } from '../ui';
+import { NoticeBanner, RichMarkdownView, SectionBlock, SurfaceCard } from '../ui';
 import {
   SITE_URL,
   desktopUpdates,
@@ -36,6 +36,10 @@ export function UpdatePanel() {
   const updates = desktopUpdates();
   if (!state || !updates || state.mode === 'off') return null;
   const { phase, mode } = state;
+  // What changed is what decides whether to update, so it is open until the install starts.
+  const notes = ['available', 'downloading', 'ready'].includes(phase)
+    ? state.releaseNotes?.trim()
+    : null;
 
   return (
     <SectionBlock
@@ -90,6 +94,12 @@ export function UpdatePanel() {
             value={state.percent}
             aria-label="下载进度"
           />
+        )}
+        {notes && (
+          <div className="app-update-notes">
+            <h5>更新说明</h5>
+            <RichMarkdownView className="app-update-notes-body" content={notes} />
+          </div>
         )}
       </SurfaceCard>
       {unsaved && phase === 'ready' && (

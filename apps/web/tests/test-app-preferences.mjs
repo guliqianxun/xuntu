@@ -4,6 +4,7 @@ import {
   APP_PREFERENCES_EVENT,
   DEFAULT_PREFERENCES,
   PREFERENCES_KEY,
+  THEME_SNAPSHOT_KEY,
   applyThemeToDocument,
   loadAppPreferences,
   loadPreferences,
@@ -13,6 +14,7 @@ import {
   resolveThemeMode,
   savePreferences,
 } from '../src/app/app-preferences.ts';
+import { DEFAULT_THEME_SPEC, THEME_SPEC_SCHEMA } from '../src/app/theme-palette.ts';
 
 assert.equal(DEFAULT_PREFERENCES.showZoteroSidebar, false, 'Zotero sidebar must default to false');
 assert.equal(
@@ -49,6 +51,16 @@ assert.equal('glossPlacement' in normalizeAppPreferences({ glossPlacement: 'pill
 assert.equal(normalizeAppPreferences(null).showZoteroSidebar, false);
 assert.equal(normalizeAppPreferences({ showZoteroSidebar: true }).showZoteroSidebar, true);
 assert.equal(normalizeAppPreferences({ showZoteroSidebar: 1 }).showZoteroSidebar, false);
+// 寻之's growth is shown unless turned off; only an explicit false turns it off.
+assert.equal(DEFAULT_PREFERENCES.showXunzhiGrowth, true);
+assert.equal(normalizeAppPreferences({}).showXunzhiGrowth, true);
+assert.equal(normalizeAppPreferences({ showXunzhiGrowth: false }).showXunzhiGrowth, false);
+assert.equal(normalizeAppPreferences({ showXunzhiGrowth: 'no' }).showXunzhiGrowth, true);
+// What 寻之 brings back: on unless turned off, Zotero's too.
+assert.equal(DEFAULT_PREFERENCES.recallQuotes, true);
+assert.equal(DEFAULT_PREFERENCES.recallZotero, true);
+assert.equal(normalizeAppPreferences({ recallQuotes: false }).recallQuotes, false);
+assert.equal(normalizeAppPreferences({ recallZotero: false }).recallZotero, false);
 
 const storage = new Map();
 const saved = savePreferences(
@@ -82,6 +94,11 @@ assert.equal(
 );
 assert.equal(legacyV1.themeMode, 'system', 'legacy v1 preferences default to system theme');
 assert.equal(legacyV1.pdfPageTone, 'original', 'legacy v1 preferences default to original pdf');
+assert.deepEqual(
+  legacyV1.theme,
+  DEFAULT_THEME_SPEC,
+  'legacy v1 preferences without theme default to xuntu-theme@1 default spec',
+);
 assert.equal(legacyV1.locale, 'zh', 'an install from before the languages stays Chinese');
 assert.equal(legacyV1.translateTo, 'interface');
 assert.equal(resolveThemeMode('system', true), 'dark');
@@ -126,6 +143,57 @@ assert.equal(mockDoc.documentElement.dataset.pdfTone, 'dim');
 assert.equal(mockDoc.documentElement.style.colorScheme, 'dark');
 assert.equal(metaAttrs.get('content'), '#111715');
 
+// Theme token application, zero-FOUC snapshot persistence, and clean reset to default
+const styleVars = new Map();
+const richMockDoc = {
+  documentElement: {
+    dataset: {},
+    style: {
+      colorScheme: '',
+      setProperty: (k, v) => styleVars.set(k, v),
+      removeProperty: (k) => styleVars.delete(k),
+    },
+  },
+  getElementById: () => null,
+};
+const customTheme = {
+  schema: THEME_SPEC_SCHEMA,
+  accentPreset: 'custom',
+  customAccentHex: '#2b4f81',
+  cardEffect: 'solid',
+};
+applyThemeToDocument(
+  { themeMode: 'light', pdfPageTone: 'original', theme: customTheme },
+  richMockDoc,
+  false,
+);
+assert.ok(styleVars.has('--accent-solid'), 'custom theme must write --accent-solid');
+assert.ok(styleVars.has('--brand-seal-node'), 'custom theme must write --brand-seal-node');
+assert.equal(styleVars.has('--status-danger-ink'), false, 'status tokens must never be overridden');
+
+applyThemeToDocument(
+  { themeMode: 'light', pdfPageTone: 'original', theme: DEFAULT_THEME_SPEC },
+  richMockDoc,
+  false,
+);
+assert.equal(styleVars.size, 0, 'restoring default accent must clear all custom inline overrides');
+
+const snapshotStore = new Map();
+const fullStorage = {
+  setItem: (k, v) => snapshotStore.set(k, v),
+  removeItem: (k) => snapshotStore.delete(k),
+};
+savePreferences(fullStorage, { ...DEFAULT_PREFERENCES, theme: customTheme });
+const snap = JSON.parse(snapshotStore.get(THEME_SNAPSHOT_KEY));
+assert.equal(snap.schema, THEME_SPEC_SCHEMA);
+assert.ok(snap.tokens.light['--accent-solid'] && snap.tokens.dark['--accent-solid']);
+savePreferences(fullStorage, { ...DEFAULT_PREFERENCES, theme: DEFAULT_THEME_SPEC });
+assert.equal(
+  snapshotStore.has(THEME_SNAPSHOT_KEY),
+  false,
+  'restoring default accent must remove cached FOUC snapshot',
+);
+
 assert.throws(
   () =>
     savePreferences(
@@ -145,10 +213,15 @@ assert.equal(
 );
 
 // Clean Zotero-free workspace contracts in PaperLibrary & AppToolbar
-const paperLibrarySource = readFileSync(
-  new URL('../src/library/PaperLibrary.tsx', import.meta.url),
-  'utf8',
-);
+// PaperLibrary and the modules split out of it (#36).
+const paperLibrarySource = [
+  'PaperLibrary.tsx',
+  'useLibraryView.ts',
+  'LibrarySidebar.tsx',
+  'LibraryImportDialogs.tsx',
+]
+  .map((file) => readFileSync(new URL(`../src/library/${file}`, import.meta.url), 'utf8'))
+  .join('\n');
 const appToolbarSource = readFileSync(
   new URL('../src/app/AppToolbar.tsx', import.meta.url),
   'utf8',
@@ -166,6 +239,11 @@ assert.ok(
   popoverMarkup.includes('更多文献导入（设置 → 文献导入）') &&
     popoverMarkup.includes("detail: { section: 'import' }"),
   'Hero #library-import-popover must link to settings -> import section',
+);
+assert.match(
+  paperLibrarySource,
+  /showMenu=\{activeSelection !== 'rss'\}[\s\S]*\{showMenu && \(\s*<div\s+id="library-import-popover"/,
+  'the 导入 ▾ menu exists only outside the inbox, beside its trigger (#36)',
 );
 assert.match(
   paperLibrarySource,

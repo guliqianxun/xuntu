@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../app/api';
 import {
+  draftGlossIds,
   mergeAnnotationDraft,
   readAnnotationDraft,
   sameDocument,
@@ -27,6 +28,8 @@ export function useAnnotationWorkspace(
   const [downloadedDraft, setDownloadedDraft] = useState<AnnotationDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const pendingSave = useRef<Promise<void> | null>(null);
+  /** Highlights kept from 译 (留): the translation is the machine's, not the reader's words. */
+  const glossIds = useRef(new Set<string>());
   const [conflict, setConflict] = useState(false);
   const [latest, setLatest] = useState<AnnotationSnapshot | null>(null);
   const [choices, setChoices] = useState<Record<string, 'local' | 'current'>>({});
@@ -56,6 +59,7 @@ export function useAnnotationWorkspace(
         }
         replaceWorkspace(recovered || { base: snapshot, document: snapshot.document });
         if (recovered) {
+          glossIds.current = new Set(draftGlossIds(recovered));
           setMessage('已恢复此标签页的标注草稿。');
           if (recovered.base.revision !== snapshot.revision) {
             setLatest(snapshot);
@@ -76,8 +80,12 @@ export function useAnnotationWorkspace(
   useLayoutEffect(() => {
     if (!workspace) return;
     try {
-      if (dirty) sessionStorage.setItem(storageKey, JSON.stringify(workspace));
-      else sessionStorage.removeItem(storageKey);
+      if (dirty) {
+        // The 留 marks go with the draft: lost on a reload, a translation would pass as the
+        // reader's own words.
+        const draft = { ...workspace, glossIds: [...glossIds.current] };
+        sessionStorage.setItem(storageKey, JSON.stringify(draft));
+      } else sessionStorage.removeItem(storageKey);
       setStorageError('');
     } catch {
       setStorageError('浏览器无法保留标注草稿，请下载草稿后再关闭。');
@@ -94,13 +102,16 @@ export function useAnnotationWorkspace(
       setBusy(true);
       setAnnotationError('');
       try {
+        const marked = [...glossIds.current];
         const saved = await api<AnnotationSnapshot>(endpoint, {
           method: 'PUT',
           body: JSON.stringify({
             revision: editing.base.revision,
             document: editing.document,
+            ...(marked.length ? { gloss_ids: marked } : {}),
           }),
         });
+        marked.forEach((id) => glossIds.current.delete(id));
         replaceWorkspace({ base: saved, document: saved.document });
         setMessage('标注已保存。笔记引用会固定到保存时的出处。');
       } catch (error) {
@@ -177,6 +188,7 @@ export function useAnnotationWorkspace(
     storageError,
     downloadedDraft,
     saveAnnotations,
+    glossIds,
     readLatest,
     downloadDraft,
     confirmMerge,

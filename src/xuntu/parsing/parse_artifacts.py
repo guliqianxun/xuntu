@@ -8,7 +8,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from xuntu.library.paper_store import open_verified_pdf, source_pdf_path
+from xuntu.core.source_pdf import open_verified_pdf, source_pdf_path
 from xuntu.parsing.document import normalize, normalize_structure
 
 MAX_ARTIFACT_BYTES = 64 * 1024 * 1024

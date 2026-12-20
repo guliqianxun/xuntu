@@ -38,6 +38,13 @@ function setup({ mode = 'auto', available = true } = {}) {
     checkForUpdates: async () => ({ isUpdateAvailable: available, updateInfo: { version: '9.9.9' } }),
     downloadUpdate: async () => log.push('download'),
     quitAndInstall: () => log.push('install'),
+    httpExecutor: {
+      createRequest: (_options, callback) => {
+        const request = Object.assign(new EventEmitter(), { abort: () => log.push('abort') });
+        request.respond = (statusCode) => callback({ statusCode });
+        return request;
+      },
+    },
   });
   const updater = createUpdater({
     autoUpdater,
@@ -95,4 +102,97 @@ test('being offline is silent unless the user asked', async () => {
 test('the updater never sends an id that tells installs apart', () => {
   const { autoUpdater } = setup();
   assert.match(autoUpdater.requestHeaders['x-user-staging-id'], /^[0-]+$/);
+});
+
+test('updates download only the changed blocks, one range per request', () => {
+  const { autoUpdater } = setup();
+  assert.notEqual(autoUpdater.disableDifferentialDownload, true);
+  const { build } = require('../package.json');
+  // GitHub's storage answers a multi-range request with 501, so ask for one range at a time.
+  assert.equal(build.publish.useMultipleRangeRequest, false);
+  assert.equal(build.nsis.differentialPackage, true);
+});
+
+test('a proxy that ignores Range costs one header, not the installer once per block', () => {
+  const { autoUpdater, log } = setup();
+  const errors = [];
+  const answered = [];
+  const ask = (headers, statusCode) => {
+    const request = autoUpdater.httpExecutor.createRequest({ headers }, (r) => answered.push(r.statusCode));
+    request.on('error', (e) => errors.push(e.message));
+    request.respond(statusCode);
+  };
+
+  ask({ range: 'bytes=0-9' }, 206);
+  ask({}, 200);
+  assert.deepEqual(answered, [206, 200]);
+  assert.deepEqual(errors, []);
+
+  ask({ range: 'bytes=0-9' }, 200);
+  assert.deepEqual(answered, [206, 200], 'the whole-file answer is never read');
+  assert.equal(log.at(-1), 'abort');
+  assert.equal(errors.length, 1, 'electron-updater sees an error and falls back to one full download');
+
+  ask({ Range: 'bytes=0-9' }, 200);
+  assert.equal(errors.length, 2, 'whatever the header casing');
+});
+
+test('the notes of the new version stay with it until the install, and go when there is none', async () => {
+  const { autoUpdater, updater } = setup();
+  autoUpdater.checkForUpdates = async () => ({
+    isUpdateAvailable: true,
+    updateInfo: { version: '9.9.9', releaseNotes: '  ### 新增\n- **快**  \n' },
+  });
+  assert.equal(updater.getState().releaseNotes, null);
+  await updater.check();
+  assert.equal(updater.getState().releaseNotes, '### 新增\n- **快**');
+
+  let release;
+  autoUpdater.downloadUpdate = () => new Promise((resolve) => (release = resolve));
+  const downloading = updater.download();
+  assert.equal(updater.getState().phase, 'downloading');
+  assert.equal(updater.getState().releaseNotes, '### 新增\n- **快**');
+  release();
+  await downloading;
+  assert.equal(updater.getState().phase, 'ready');
+  assert.equal(updater.getState().releaseNotes, '### 新增\n- **快**');
+  await updater.install();
+  assert.equal(updater.getState().phase, 'installing');
+  assert.equal(updater.getState().releaseNotes, '### 新增\n- **快**');
+
+  const again = setup();
+  again.autoUpdater.checkForUpdates = autoUpdater.checkForUpdates;
+  await again.updater.check();
+  again.autoUpdater.checkForUpdates = async () => ({ isUpdateAvailable: false, updateInfo: {} });
+  await again.updater.check();
+  assert.equal(again.updater.getState().phase, 'latest');
+  assert.equal(again.updater.getState().releaseNotes, null);
+});
+
+test('notes from the feed are taken only as text, and only so much of it', async () => {
+  const notesOf = async (releaseNotes) => {
+    const { autoUpdater, updater } = setup();
+    autoUpdater.checkForUpdates = async () => ({
+      isUpdateAvailable: true,
+      updateInfo: { version: '9.9.9', releaseNotes },
+    });
+    await updater.check();
+    return updater.getState().releaseNotes;
+  };
+  assert.equal(await notesOf(null), null);
+  assert.equal(await notesOf(undefined), null);
+  assert.equal(await notesOf('  \n '), null);
+  assert.equal(await notesOf(42), null);
+  assert.equal(await notesOf({ note: 'x' }), null);
+  assert.equal(
+    await notesOf([{ version: '9.9.9', note: '- 新' }, { note: null }, 'junk', { version: '9.9.8', note: '- 旧' }]),
+    '- 新\n\n- 旧',
+  );
+  assert.equal(await notesOf([{ note: null }]), null);
+  const long = await notesOf('字'.repeat(100_000));
+  assert.equal(long.length, 32_768, 'cut to the limit, mark included');
+  assert.ok(long.startsWith('字字字') && long.endsWith('…'));
+  const emoji = await notesOf(`${'a'.repeat(32_766)}😀😀`);
+  assert.ok(emoji.length <= 32_768);
+  assert.doesNotMatch(emoji, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/, 'no half of a character');
 });

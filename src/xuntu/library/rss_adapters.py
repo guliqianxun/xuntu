@@ -8,9 +8,15 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
 from typing import Any, Literal
-from urllib.parse import parse_qs, unquote, urlparse, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlparse, urlsplit
 
-SourceKind = Literal["rss", "hf_papers", "hf_models", "github_trending", "openalex"]
+SourceKind = Literal["rss", "hf_papers", "hf_models", "github_trending", "github_org", "openalex"]
+
+_GITHUB_ORG_REPOS_RE = re.compile(
+    r"^/(?:orgs|users)/([A-Za-z0-9][A-Za-z0-9-]{0,38})/repos$", re.IGNORECASE
+)
+# Query keys the Hub list API is allowed to receive from a saved feed URL.
+_HF_PASSTHROUGH = ("author", "search", "sort", "direction", "limit")
 
 _HF_ARXIV_IN_TEXT_RE = re.compile(
     r"(?:arxiv\.org/(?:abs|html|pdf)/|huggingface\.co/papers/|arxiv:)((?:\d{4}\.\d{4,5}|[a-z\-]+/\d{7})(?:v\d+)?)",
@@ -59,6 +65,8 @@ def detect_source_kind(url: str) -> SourceKind:
         path == "/trending" or path.startswith("/trending/")
     ):
         return "github_trending"
+    if host == "api.github.com" and _GITHUB_ORG_REPOS_RE.match(parsed.path.rstrip("/")):
+        return "github_org"
     if host == "api.openalex.org" and path == "/works":
         return "openalex"
     return "rss"
@@ -85,16 +93,47 @@ def hf_papers_period(url: str) -> Literal["daily", "weekly"]:
     return "daily"
 
 
+def hf_list_query(url: str) -> tuple[Literal["models", "spaces"], dict[str, str]]:
+    """`(kind, query)` actually sent to the Hub list API for a saved `hf_models` feed URL."""
+    parsed = urlsplit(url.strip())
+    kind: Literal["models", "spaces"] = (
+        "spaces" if "/api/spaces" in parsed.path.lower() else "models"
+    )
+    qs = parse_qs(parsed.query)
+    query = {k: qs[k][0].strip() for k in _HF_PASSTHROUGH if qs.get(k) and qs[k][0].strip()}
+    if query.get("sort") == "trending":  # The Hub renamed it; old presets still say `trending`.
+        query["sort"] = "trendingScore"
+    if "sort" not in query:
+        if query.get("author"):
+            query["sort"] = "lastModified"
+            query.setdefault("direction", "-1")
+        else:
+            query["sort"] = "trendingScore"
+    try:
+        limit = int(query.get("limit") or 30)
+    except ValueError:
+        limit = 30
+    query["limit"] = str(max(1, min(limit, 50)))
+    return kind, {k: query[k] for k in _HF_PASSTHROUGH if k in query}
+
+
+def github_org_name(url: str) -> str:
+    m = _GITHUB_ORG_REPOS_RE.match(urlsplit(url.strip()).path.rstrip("/"))
+    return m.group(1) if m else ""
+
+
 def adapter_default_title(url: str, source_kind: SourceKind) -> str | None:
     """Return a clean Chinese-friendly feed title for built-in trending sources."""
     if source_kind == "hf_papers":
         period = hf_papers_period(url)
         return "HF Daily Papers（周榜）" if period == "weekly" else "HF Daily Papers（日榜）"
     if source_kind == "hf_models":
-        path = urlsplit(url.strip()).path.lower()
-        if "/api/spaces" in path:
-            return "HF Trending Spaces（热门）"
-        return "HF Trending Models（热门）"
+        kind, query = hf_list_query(url)
+        if query.get("author"):
+            return f"HF {'Spaces' if kind == 'spaces' else 'Models'} · {query['author']}"
+        return "HF Trending Spaces（热门）" if kind == "spaces" else "HF Trending Models（热门）"
+    if source_kind == "github_org":
+        return f"GitHub · {github_org_name(url)}"
     if source_kind == "github_trending":
         lang, since = github_trending_params(url)
         lang_label = lang if lang else "All"
@@ -128,13 +167,11 @@ def resolve_adapter_fetch_urls(
         return ["https://huggingface.co/api/daily_papers?limit=40"]
 
     if source_kind == "hf_models":
-        parsed = urlsplit(feed_url.strip())
+        kind, query = hf_list_query(feed_url)
         # full + cardData: task, library, licence, base model and the file list arrive with the
         # list itself, so a card can say what a model is without one more request per model.
-        kind = "spaces" if "/api/spaces" in parsed.path.lower() else "models"
-        return [
-            f"https://huggingface.co/api/{kind}?sort=trendingScore&limit=30&full=true&cardData=true"
-        ]
+        query.update(full="true", cardData="true")
+        return [f"https://huggingface.co/api/{kind}?{urlencode(query)}"]
 
     if source_kind == "github_trending":
         lang, since = github_trending_params(feed_url)
@@ -559,6 +596,56 @@ def parse_github_trending_html(
     }
 
 
+def parse_github_org_repos_json(text: str) -> dict[str, Any]:
+    """Parse `api.github.com/{orgs|users}/<name>/repos` into one entry per repository."""
+    try:
+        payload = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"GitHub 仓库列表 JSON 解析失败：{exc}") from exc
+    if not isinstance(payload, list):
+        raise ValueError("GitHub 仓库列表返回格式应为 JSON 数组")
+    entries: list[dict[str, Any]] = []
+    owner = ""
+    for repo in payload:
+        if not isinstance(repo, dict):
+            continue
+        full_name = _collapse_ws(str(repo.get("full_name") or ""))
+        if "/" not in full_name:
+            continue
+        owner = owner or full_name.split("/", 1)[0]
+        language = _collapse_ws(str(repo.get("language") or ""))
+        topics = _str_list(repo.get("topics") or [], 8)
+        parts = [_collapse_ws(str(repo.get("description") or ""))]
+        if language:
+            parts.append(f"语言：{language}")
+        if topics:
+            parts.append("标签：" + ", ".join(topics))
+        entries.append(
+            {
+                "entry_uid": f"github-repo:{full_name}",
+                "title": full_name,
+                "link": f"https://github.com/{full_name}",
+                "summary": " · ".join(p for p in parts if p),
+                "authors": [full_name.split("/", 1)[0]],
+                "published_at": _collapse_ws(
+                    str(repo.get("pushed_at") or repo.get("created_at") or "")
+                ),
+                "metrics": {
+                    "total_stars": _parse_int_metric(repo.get("stargazers_count")),
+                    "forks": _parse_int_metric(repo.get("forks_count")),
+                    "language": language,
+                    "topics": topics,
+                    "archived": bool(repo.get("archived")),
+                },
+            }
+        )
+    return {
+        "title": f"GitHub · {owner}" if owner else "",
+        "site_url": f"https://github.com/{owner}" if owner else "",
+        "entries": entries,
+    }
+
+
 def parse_adapter_payload(
     raw_bytes: bytes,
     *,
@@ -572,7 +659,11 @@ def parse_adapter_payload(
         return parse_hf_papers_json(text, period=hf_papers_period(feed_url))
     if source_kind == "hf_models":
         is_space = "/api/spaces" in urlparse(feed_url).path.lower()
-        return parse_hf_models_json(text, is_space=is_space)
+        parsed = parse_hf_models_json(text, is_space=is_space)
+        parsed["title"] = adapter_default_title(feed_url, source_kind) or parsed["title"]
+        return parsed
+    if source_kind == "github_org":
+        return parse_github_org_repos_json(text)
     if source_kind == "github_trending":
         lang, since = github_trending_params(feed_url)
         return parse_github_trending_html(

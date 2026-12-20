@@ -1,7 +1,12 @@
 import { useId, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import { track } from '../app/usage';
-import { CopyBibtexButton, ReaderBackButton, ReaderSidebarButton } from './PaperReaderToolbar';
+import {
+  CopyBibtexButton,
+  ReaderBackButton,
+  ReaderFullscreenButton,
+  ReaderSidebarButton,
+} from './PaperReaderToolbar';
 import { ReaderIcon } from './ReaderIcon';
 import { WebTextSearch } from './WebTextSearch';
 import type { WebSnapshot } from './web-article-state';
@@ -24,12 +29,14 @@ export function WebArticleToolbar({
   showInlineNotes,
   inkOpen,
   notesOpen,
+  immersive = false,
   searchActive,
   onNavigateSection,
   onZoomChange,
   onToggleInlineNotes,
   onToggleInk,
   onToggleNotes,
+  onToggleImmersive,
   onSearchNavigate,
   onReload,
 }: {
@@ -50,12 +57,14 @@ export function WebArticleToolbar({
   showInlineNotes: boolean;
   inkOpen: boolean;
   notesOpen: boolean;
+  immersive?: boolean;
   searchActive: boolean;
   onNavigateSection: (direction: -1 | 1) => void;
   onZoomChange: (zoom: number) => void;
   onToggleInlineNotes: () => void;
   onToggleInk: () => void;
   onToggleNotes: () => void;
+  onToggleImmersive?: () => void;
   onSearchNavigate: (blockId: string) => void;
   onReload: () => void;
 }) {
@@ -116,7 +125,7 @@ export function WebArticleToolbar({
 
       <div className="paper-reader-actions">
         <span
-          className={`paper-reader-sync ${syncError ? 'needs-attention' : ''}`}
+          className={`paper-reader-sync${syncError ? ' needs-attention' : !saving && snapshot ? ' is-synced' : ''}`}
           role="status"
           title={saving ? '正在保存标注…' : syncError || '网页快照与标注已同步保存'}
         >
@@ -185,6 +194,9 @@ export function WebArticleToolbar({
           active={searchActive}
           onNavigate={(blockId) => onSearchNavigate(blockId)}
         />
+        {onToggleImmersive && (
+          <ReaderFullscreenButton immersive={immersive} onToggle={onToggleImmersive} />
+        )}
         <button
           type="button"
           className="reader-icon-button"

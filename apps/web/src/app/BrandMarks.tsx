@@ -18,11 +18,17 @@ export function XuntuBrandMark({
       <rect x="2" y="2" width="28" height="28" rx="7.5" fill="var(--brand-seal-bg, #176d59)" />
       <path
         d="M8.5 23.5C9.5 18.2 15.8 19.8 16.5 15.2C17.1 11.6 20.2 10.6 22 9.8"
-        stroke="#ffffff"
+        stroke="var(--brand-seal-ink, var(--ink-on-accent, #ffffff))"
         strokeWidth="2.35"
         strokeLinecap="round"
       />
-      <circle cx="8.5" cy="23.5" r="1.9" fill="#ffffff" fillOpacity="0.82" />
+      <circle
+        cx="8.5"
+        cy="23.5"
+        r="1.9"
+        fill="var(--brand-seal-ink, var(--ink-on-accent, #ffffff))"
+        fillOpacity="0.82"
+      />
       <path
         d="M22.5 6.2L23.7 9L26.5 10.2L23.7 11.4L22.5 14.2L21.3 11.4L18.5 10.2L21.3 9L22.5 6.2Z"
         fill="var(--brand-seal-node, #ffd97d)"

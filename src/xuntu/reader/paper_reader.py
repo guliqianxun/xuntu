@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import sqlite3
 from collections.abc import Callable
 from contextlib import closing
@@ -14,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+from xuntu.core import reading_events
 from xuntu.knowledge import note_graph, selection_assist
 from xuntu.knowledge.canvas_export import (
     CanvasExportError,
@@ -44,6 +46,8 @@ from xuntu.reader.reader_workspace import (
     ReaderWorkspace,
     paper_workspace,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class SaveReadingGuideBody(BaseModel):
@@ -229,10 +233,44 @@ def create_paper_reader_router(
         }
         return Response(content=content, media_type=media_type, headers=headers)
 
+    def _record(ident: str, *entries: tuple[reading_events.EventKind, list[str]]) -> None:
+        """Record what the reader just did, all in one transaction. Never at the save's expense:
+        the save is done by now, so a failure here (a locked or older library) is only logged."""
+        # Like the highlights table: only the library's own store, which the app passes in.
+        if workbench is None or not any(ids for _, ids in entries):
+            return
+        try:
+            with closing(workbench.connect()) as db, db:
+                for kind, object_ids in entries:
+                    reading_events.record(db, kind, ident, object_ids)
+        except sqlite3.Error:
+            logger.warning("reading events of %s were not recorded", ident, exc_info=True)
+
     @router.put("/pdf-annotations")
     def save_annotations(ident: str, body: pdf_annotations.Save):
-        saved = pdf_annotations.save_workspace(workspace(ident), body)
+        ws = workspace(ident)
+        before = {
+            item.get("id") for item in pdf_annotations.load_workspace(ws)["document"]["annotations"]
+        }
+        saved = pdf_annotations.save_workspace(ws, body)
         _sync_highlights_if_initialized(ident, saved["document"])
+        config = body.document.configuration
+        human = any(
+            item.id == config.current_annotator and item.kind == "human"
+            for item in config.annotators
+        )
+        if human:  # The reader's own: highlights, 留 translations, areas.
+            added = [
+                str(item["id"])
+                for item in saved["document"]["annotations"]
+                if isinstance(item.get("id"), str) and item["id"] not in before
+            ]
+            present = {item.get("id") for item in saved["document"]["annotations"]}
+            _record(
+                ident,
+                ("highlight", added),
+                ("gloss", [gid for gid in body.gloss_ids if gid in present]),
+            )
         return saved
 
     @router.get("/reading-guide")
@@ -243,9 +281,22 @@ def create_paper_reader_router(
     @router.put("/reading-guide")
     def save_reading_guide(ident: str, body: SaveReadingGuideBody):
         paper = _verify_material(ident)
-        return _workbench().save_reading_guide(
-            paper, base_version=body.base_version, guide=body.guide
-        )
+        wb = _workbench()
+        before = wb.get_reading_guide(paper).get("guide") or {}
+        saved = wb.save_reading_guide(paper, base_version=body.base_version, guide=body.guide)
+        guide = saved["guide"]
+        if not guide.get("example"):
+            # Only what this save brought: notes kept from imports or 寻之 were there already.
+            first_synthesis = (
+                str(guide.get("recall") or "").strip()
+                and not str(before.get("recall") or "").strip()
+            )
+            _record(
+                ident,
+                ("note", reading_events.new_readers_notes(before.get("inbox"), guide.get("inbox"))),
+                ("synthesis", [ident] if first_synthesis else []),
+            )
+        return saved
 
     @router.post("/ai-synthesize")
     def ai_synthesize_guide(ident: str, body: SynthesizeGuideBody | None = Body(default=None)):
@@ -331,7 +382,9 @@ def create_paper_reader_router(
                 verify_web_anchor_in_snapshot(snapshot, web_anchor, str(source.get("quote") or ""))
             except WebSnapshotError as error:
                 raise HTTPException(422, str(error)) from error
-            return _workbench().pin_reading_source(paper, source)
+            pinned = _workbench().pin_reading_source(paper, source)
+            _record(ident, ("anchor", [str(pinned["anchor_id"])]))
+            return pinned
         ws = workspace(ident)
         if isinstance(source, dict) and source.get("machineText") is not None:
             if ws.read_machine_text is None:
@@ -349,7 +402,9 @@ def create_paper_reader_router(
                 )
             except (ValueError, TypeError, KeyError) as error:
                 raise HTTPException(422, f"机器文字出处无效：{error}") from error
-        return _workbench().pin_reading_source(paper, source)
+        pinned = _workbench().pin_reading_source(paper, source)
+        _record(ident, ("anchor", [str(pinned["anchor_id"])]))
+        return pinned
 
     @router.get("/knowledge")
     def load_knowledge(

@@ -13,11 +13,12 @@ import uuid
 from collections.abc import AsyncIterable, Callable, Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
-from typing import BinaryIO
 
 from pypdf.errors import PdfReadError
 
 from xuntu.core.limits import COPY_CHUNK_BYTES, MAX_PDF_BYTES
+from xuntu.core.source_pdf import SourceIntegrityError, open_verified_pdf, source_pdf_path
+from xuntu.library.custom_fields import absorb_paper_tags
 from xuntu.parsing.document import inspect_pdf
 
 
@@ -36,36 +37,6 @@ class PaperNotFound(KeyError):
 
 class ParseRequestConflict(ValueError):
     """The current paper requires a different action before parsing."""
-
-
-class SourceIntegrityError(ValueError):
-    """The local PDF no longer matches the immutable imported source."""
-
-
-def source_pdf_path(data: Path, ident: str) -> Path:
-    root = data.resolve()
-    directory = (root / ident).resolve()
-    if directory.parent != root or directory.name != ident:
-        raise SourceIntegrityError("论文原文目录不可访问")
-    source = directory / "source.pdf"
-    if not source.resolve().is_relative_to(directory):
-        raise SourceIntegrityError("原文副本不能指向论文目录之外")
-    return source
-
-
-@contextmanager
-def open_verified_pdf(data: Path, paper: dict) -> Iterator[BinaryIO]:
-    """Verify and rewind the same open file that the caller will consume."""
-    path = source_pdf_path(data, paper["id"])
-    try:
-        source = path.open("rb")
-    except OSError as exc:
-        raise SourceIntegrityError("原文副本不可访问，请先核对本地文件") from exc
-    with source:
-        if hashlib.file_digest(source, "sha256").hexdigest() != paper["sha256"]:
-            raise SourceIntegrityError("PDF 已改变，与导入时的 SHA-256 不一致；未覆盖原文或笔记")
-        source.seek(0)
-        yield source
 
 
 def upload_filename(value: str) -> str:
@@ -392,6 +363,7 @@ class PaperStore:
 
     @staticmethod
     def _save(db: sqlite3.Connection, paper: dict) -> None:
+        absorb_paper_tags(db, paper)  # tags live in the system field, not in the payload
         db.execute(
             "INSERT INTO papers VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
             (paper["id"], json.dumps(paper, ensure_ascii=False)),

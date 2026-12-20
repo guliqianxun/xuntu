@@ -36,13 +36,40 @@ assert.match(
 );
 
 // 2. Library & Subscription Inbox collapsible mobile navigation & row layout
-const paperLibraryTsx = readWebFile('src/library/PaperLibrary.tsx');
+// PaperLibrary and the sidebar split out of it (#36).
+const paperLibraryTsx = ['PaperLibrary.tsx', 'LibrarySidebar.tsx']
+  .map((file) => readWebFile(`src/library/${file}`))
+  .join('\n');
 const rssFeedViewTsx = readWebFile('src/library/RssFeedView.tsx');
+const rssHeaderActionsTsx = readWebFile('src/library/RssHeaderActions.tsx');
 const paperLibraryCss = readWebFile('src/library/paper-library.css');
 
 assert.ok(
+  paperLibraryTsx.includes('library-workspace-bar') &&
+    paperLibraryTsx.includes('<RssHeaderActions') &&
+    !paperLibraryTsx.includes('library-intro'),
+  'PaperLibrary must merge domain switcher and view actions into a single .library-workspace-bar without .library-intro',
+);
+assert.ok(
+  !rssFeedViewTsx.includes('library-intro') &&
+    !rssFeedViewTsx.includes('inbox-timer-due-pill') &&
+    !rssHeaderActionsTsx.includes('inbox-timer-due-pill') &&
+    rssHeaderActionsTsx.includes('id="rss-timer-popover"'),
+  'RSS header actions must live in RssHeaderActions with native #rss-timer-popover and without duplicate due pill',
+);
+assert.match(
+  paperLibraryCss,
+  /\.library-workspace-bar\s*\{[^}]*flex-wrap:\s*wrap[^}]*border-bottom:\s*1px solid var\(--line\)/,
+  '.library-workspace-bar must wrap on narrow screens and use a lightweight bottom divider',
+);
+assert.ok(
   paperLibraryTsx.includes('mobile-sidebar-toggle') && paperLibraryTsx.includes('is-mobile-open'),
   'PaperLibrary must provide collapsible mobile sidebar toggle',
+);
+assert.match(
+  readWebFile('src/library/PaperLibrary.tsx'),
+  /const \[mobileNavOpen, setMobileNavOpen\] = useState\(false\);/,
+  'the collection drawer state lives in PaperLibrary, so it survives a trip to the inbox (#36)',
 );
 assert.ok(
   rssFeedViewTsx.includes('mobile-sidebar-toggle') && rssFeedViewTsx.includes('is-mobile-open'),
@@ -146,6 +173,48 @@ assert.match(
 assert.ok(
   paperReaderCss.includes('.paper-reader-selection:not(.web-selection-popover)'),
   'Mobile PDF selection bottom placement must not override .web-selection-popover top placement',
+);
+
+// 5. One-click fullscreen reading & mobile banner/chrome reduction
+const paperToolbarTsx = readWebFile('src/reader/PaperReaderToolbar.tsx');
+const webToolbarTsx = readWebFile('src/reader/WebArticleToolbar.tsx');
+assert.ok(
+  paperToolbarTsx.includes('export function ReaderFullscreenButton'),
+  'PaperReaderToolbar must export shared ReaderFullscreenButton',
+);
+assert.ok(
+  paperReaderTsx.includes('<ReaderFullscreenButton') &&
+    webToolbarTsx.includes('<ReaderFullscreenButton'),
+  'Both PDF and web/HTML readers must provide one-click fullscreen toggle',
+);
+assert.match(
+  styleCss,
+  /@media\s*\(max-width:\s*720px\)[\s\S]*?\.app-shell\.is-reading\s*>\s*\.app-toolbar\s*\{\s*display:\s*none;/,
+  'Mobile reading mode must hide global .app-toolbar to prevent stacked banner clutter',
+);
+assert.match(
+  styleCss,
+  /@media\s*\(max-width:\s*720px\)[\s\S]*?\.reader-head\s*\{[\s\S]*?flex-wrap:\s*nowrap/,
+  'Mobile .reader-head must stay single-row without wrapping metadata buttons',
+);
+assert.match(
+  styleCss,
+  /\.app-shell\.is-reading\.is-immersive\s*>\s*\.reader-workspace\s*\{\s*height:\s*100dvh;/,
+  'Immersive fullscreen mode must expand .reader-workspace to full 100dvh',
+);
+assert.match(
+  styleCss,
+  /\.app-shell\.is-reading\.is-immersive\s+\.paper-reader-toolbar:not\(:has\(\.pdf-text-search-panel\)\)/,
+  'Immersive fullscreen mode must still reveal the toolbar when Ctrl/Cmd+F text search opens',
+);
+assert.match(
+  styleCss,
+  /\.app-shell\.is-reading\.is-chrome-hidden:not\(\s*:has\(\.paper-reader-notes:not\(\[hidden\]\),\s*\.pdf-text-search-panel\)\s*\)\s*>\s*\.reader-head:not\(:focus-within\)/,
+  'Mobile scroll-hidden chrome must remain visible when notes, text search, or header focus is active',
+);
+assert.ok(
+  mainTsx.includes('reader-immersive-exit') && mainTsx.includes('useReadingFullscreen'),
+  'App shell must wire one-click fullscreen reading and floating exit control',
 );
 
 console.log('Mobile & touch layout adaptation contracts passed.');
