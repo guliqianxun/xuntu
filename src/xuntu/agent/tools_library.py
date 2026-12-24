@@ -21,6 +21,7 @@ from xuntu.agent.registry import (
     ProposalExecutionResult,
 )
 from xuntu.core.paper_types import (
+    PaperRecord,
     is_web_paper,
     paper_media_kind,
     paper_origin_url,
@@ -84,7 +85,7 @@ def _block_text_and_page(block: dict[str, Any]) -> tuple[str, int | None, str | 
 
 def _extract_pdf_native_sections(
     data_root: Path,
-    paper: dict[str, Any],
+    paper: PaperRecord,
     *,
     max_pages: int = 120,
 ) -> tuple[list[dict[str, Any]], int]:
@@ -119,7 +120,7 @@ def _extract_pdf_native_sections(
 
 def _load_paper_sections_corpus(
     data_root: Path,
-    paper: dict[str, Any],
+    paper: PaperRecord,
 ) -> tuple[list[dict[str, Any]], str, int | None]:
     """Load searchable full-document sections for a single paper (parsed blocks, web snapshot, or native PDF text)."""
     if is_web_paper(paper):
@@ -169,7 +170,7 @@ def _load_paper_sections_corpus(
 
 def _to_cited_card(
     public_fn: Any,
-    paper: dict[str, Any],
+    paper: PaperRecord,
     collection_names: list[str],
     *,
     snippet: str | None = None,
@@ -713,7 +714,7 @@ def _register_library_tools(agent: Agent[AgentTurnDeps, str]) -> None:
 
             paper_ids = list(dict.fromkeys(paper_ids_to_add or []))
             with closing(ctx.deps.connect()) as db:
-                papers, org, col_by_id, _pnames, _pids = _load_library_state(db)
+                papers, _org, col_by_id, _pnames, _pids = _load_library_state(db)
                 if parent_collection_id is not None:
                     _local_collection_row(db, parent_collection_id)
                 _validate_collection_name(db, "local:preview", cleaned, parent_collection_id)
@@ -746,7 +747,6 @@ def _register_library_tools(agent: Agent[AgentTurnDeps, str]) -> None:
             title=f"新建分类：{cleaned}",
             summary="，".join(summary_parts),
             payload={
-                "base_version": org["version"],
                 "name": cleaned,
                 "parent_collection_id": parent_collection_id,
                 "parent_collection_name": parent_name,
@@ -775,7 +775,7 @@ def _register_library_tools(agent: Agent[AgentTurnDeps, str]) -> None:
 
             normalized_items: list[dict[str, Any]] = []
             with closing(ctx.deps.connect()) as db:
-                papers, org, col_by_id, _pnames, _pids = _load_library_state(db)
+                papers, _org, col_by_id, _pnames, _pids = _load_library_state(db)
                 for item in assignments:
                     paper = papers.get(item.paper_id)
                     if paper is None:
@@ -802,7 +802,6 @@ def _register_library_tools(agent: Agent[AgentTurnDeps, str]) -> None:
             title=f"整理文献分类（{len(normalized_items)} 篇）",
             summary=f"将 {len(normalized_items)} 篇文献{action_word}指定「我的分类」",
             payload={
-                "base_version": org["version"],
                 "mode": mode,
                 "assignments": normalized_items,
             },

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import httpx
@@ -200,3 +204,82 @@ def test_desktop_sidecar_require_session_token_subprocess(tmp_path: Path) -> Non
         assert exit_code == 0
         log_text = (data_dir / "desktop-sidecar.log").read_text(encoding="utf-8")
         assert token not in log_text
+
+
+class _Site(BaseHTTPRequestHandler):
+    """Stands in for the web: the sidecar's fetches come here through HTTP_PROXY."""
+
+    def do_GET(self) -> None:
+        body = (
+            "<!doctype html><html><head><title>Sea fog at night</title></head><body><article>"
+            "<h1>Sea fog at night</h1><p>Warm air over cold water makes fog that lasts.</p>"
+            "</article></body></html>"
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args: object) -> None:
+        pass
+
+
+def test_a_web_page_can_be_imported_while_the_shell_holds_stdin(tmp_path: Path) -> None:
+    """#99: on Windows a child that inherits the watched stdin pipe hangs as it starts, so the
+    process that fetches the page must not be given it."""
+    # Read by the sidecar and by the process it starts: a public address for a made-up name.
+    (tmp_path / "sitecustomize.py").write_text(
+        "import socket\n"
+        "real = socket.getaddrinfo\n"
+        "def fake(host, port, *args, **kwargs):\n"
+        "    host = '93.184.216.34' if host == 'fog.example.org' else host\n"
+        "    return real(host, port, *args, **kwargs)\n"
+        "socket.getaddrinfo = fake\n",
+        encoding="utf-8",
+    )
+    site = ThreadingHTTPServer(("127.0.0.1", 0), _Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    env = {k: v for k, v in os.environ.items() if not k.upper().endswith("_PROXY")}
+    env["HTTP_PROXY"] = f"http://127.0.0.1:{site.server_address[1]}"
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(tmp_path), env.get("PYTHONPATH")]))
+    env["XUNTU_DISABLE_RSS_SCHEDULER"] = "1"
+    try:
+        with running(
+            [
+                sys.executable,
+                "-m",
+                "xuntu.desktop_sidecar",
+                "--port",
+                "0",
+                "--data-dir",
+                str(tmp_path / "data"),
+                "--library-dir",
+                str(tmp_path / "library"),
+                "--watch-stdin",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            env=env,
+        ) as proc:
+            assert proc.stdout is not None
+            ready_line = proc.stdout.readline().strip()
+            assert ready_line.startswith("XUNTU_READY "), ready_line
+            base_url = ready_line.split(" ", 1)[1]
+            with httpx.Client(base_url=base_url, timeout=10.0, trust_env=False) as client:
+                job = client.post(
+                    "/api/web/import-url", json={"url": "http://fog.example.org/post"}
+                ).json()
+                deadline = time.monotonic() + 30
+                while job["status"] not in {"completed", "failed"} and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                    job = client.get(f"/api/web/import-jobs/{job['job_id']}").json()
+                assert (job["status"], job["title"]) == ("completed", "Sea fog at night"), job
+            assert proc.stdin is not None
+            proc.stdin.close()
+            assert proc.wait(timeout=10) == 0
+    finally:
+        site.shutdown()
+        site.server_close()

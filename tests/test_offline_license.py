@@ -248,8 +248,7 @@ def test_license_cli_roundtrip(tmp_path: Path) -> None:
             sys.executable,
             "scripts/xuntu_license_cli.py",
             "verify",
-            "--public-key",
-            pub_b64,
+            f"--public-key={pub_b64}",
             "--key",
             license_key,
         ],
@@ -265,6 +264,22 @@ def test_license_cli_roundtrip(tmp_path: Path) -> None:
     store = LicenseStore(data_root=lambda: tmp_path / "app", public_keys_override={"k1": pub_b64})
     activated = store.activate(license_key)
     assert activated["is_pro"] is True
+
+
+def test_license_cli_accepts_keys_starting_with_dash() -> None:
+    # base64url keys start with "-" about 1 in 64 times; this fixed pair has both.
+    seed_b64 = "-Yvc5Y8-va8INuaAsyCyfeDGnenAkYQlQ3bo1TKt77g"
+    pub_b64 = "-LwZIcjchDYGVf48wUUqFB2Xu1qTmD7GaCmVKP5S78c"
+    cli = [sys.executable, "scripts/xuntu_license_cli.py"]
+    # Same ascii pipe as the roundtrip test: the CLI backslash-escapes Chinese into valid JSON.
+    ascii_stdio = {**os.environ, "PYTHONIOENCODING": "ascii"}
+    run = {"capture_output": True, "encoding": "ascii", "env": ascii_stdio, "check": True}
+
+    issued = subprocess.run([*cli, "issue", f"--private-key={seed_b64}", "--name", "Dash"], **run)
+    verified = subprocess.run(
+        [*cli, "verify", f"--public-key={pub_b64}", "--key", issued.stdout.strip()], **run
+    )
+    assert json.loads(verified.stdout)["holder_name"] == "Dash"
 
 
 def test_env_public_keys_are_ignored_once_a_release_key_is_embedded(
@@ -288,6 +303,7 @@ FAKE_PRO_PACKAGE = """
 from fastapi import APIRouter, Depends
 
 from xuntu.core.license import require_feature
+from xuntu.library.rss_feeds import ensure_rss_schema  # packages already out look for it here
 
 
 def register(app, license_store):

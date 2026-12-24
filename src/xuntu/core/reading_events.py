@@ -27,6 +27,8 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
+from xuntu.core import paper_records
+
 logger = logging.getLogger(__name__)
 
 EventKind = Literal["open", "highlight", "note", "anchor", "synthesis", "grade", "gloss"]
@@ -232,18 +234,12 @@ def backfill_opened_and_marked(db: sqlite3.Connection) -> dict[str, int]:
     now = time.time()
     db.execute("SAVEPOINT reading_events_backfill_v6")
     try:
-        papers: set[str] = set()
-        for ident, payload in _rows(db, "opened documents", "SELECT id, payload FROM papers"):
+        papers = {str(row[0]) for row in _rows(db, "documents", "SELECT id FROM papers") if row[0]}
+        opened = paper_records.load_all(db) if papers else {}
+        for pid, paper in opened.items():
             try:
-                paper = json.loads(payload) if isinstance(payload, (str, bytes)) else None
-                pid = str(ident) if ident is not None else ""
-                if not pid:
-                    continue
-                papers.add(pid)
-                when = (
-                    _moment(paper.get("last_opened_at"), now) if isinstance(paper, dict) else None
-                )
-                if when is not None:
+                when = _moment(paper.get("last_opened_at"), now)
+                if pid in papers and when is not None:
                     added["open"] += record(db, "open", pid, [local_date(when)], at=when)
             except (ValueError, TypeError, OverflowError, OSError):
                 continue

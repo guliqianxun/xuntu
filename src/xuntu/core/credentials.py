@@ -3,9 +3,12 @@
 Security boundaries:
 - Secrets are stored in `<data_root>/.credentials.json` (0o600 on POSIX),
   completely separated from `xuntu.sqlite3` and exportable settings JSON.
-- Server environment variables always take precedence over locally saved keys,
-  preserving existing origin-bound security on shared/Docker deployments.
+- A configuration's own key comes first, then the server's environment variables, then the
+  saved keys that configurations share.
 - Read APIs only expose booleans and masked previews (never plaintext keys).
+- Next to each model key stands where it may be sent, as `scheme://host[:port]` origins. A key
+  with none is kept but never sent. A key whose name has no entry at all was saved by a version
+  that did not record this; `bind_unrecorded_origins` gives it one at the next start.
 """
 
 from __future__ import annotations
@@ -16,7 +19,8 @@ import json
 import os
 import re
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -37,6 +41,9 @@ CREDENTIAL_NAMES: tuple[CredentialName, ...] = (
     "xuntu_cloud_api_key",
     "openalex_api_key",
 )
+
+#: Not a model key: it goes to OpenAlex's one fixed address, so no address is recorded for it.
+OPENALEX: CredentialName = "openalex_api_key"
 
 _DPAPI_PREFIX = "dpapi:v1:"
 _CRYPTPROTECT_UI_FORBIDDEN = 0x1
@@ -169,13 +176,6 @@ _LOCK = threading.Lock()
 _ROOT_RESOLVER: Callable[[], Path] | None = None
 
 
-def _validate_profile_id(profile_id: str) -> str:
-    cleaned = profile_id.strip()
-    if not _PROFILE_ID_RE.fullmatch(cleaned):
-        raise ValueError("模型配置 ID 格式无效")
-    return cleaned
-
-
 def set_credentials_root(resolver: Callable[[], Path] | None) -> None:
     """Register the active data directory resolver (called once from main.py)."""
     global _ROOT_RESOLVER
@@ -209,23 +209,48 @@ def mask_secret(value: str) -> str:
     return f"{cleaned[:3]}••••{cleaned[-4:]}"
 
 
-def _read_raw_credentials_unlocked(path: Path) -> tuple[dict[str, str], dict[str, str]]:
+@dataclass
+class Credentials:
+    """The credentials file, decrypted, as it was at one moment."""
+
+    keys: dict[str, str] = field(default_factory=dict)
+    profile_keys: dict[str, str] = field(default_factory=dict)
+    key_origins: dict[str, list[str]] = field(default_factory=dict)
+    profile_key_origins: dict[str, list[str]] = field(default_factory=dict)
+
+
+def _read_file_unlocked(path: Path) -> dict[str, Any]:
     if not path.is_file():
-        return {}, {}
+        return {}
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}, {}
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _recorded_origins(raw: Any, keys: Iterable[str]) -> dict[str, list[str]]:
+    """What the file says about where these keys go; no entry for one from before the upgrade."""
+    # Damage is not absence: these keys were given an address once and get no other.
     if not isinstance(raw, dict):
-        return {}, {}
-    top_level: dict[str, str] = {}
+        return {name: [] for name in keys}
+    return {
+        name: [origin for origin in origins if isinstance(origin, str)]
+        if isinstance(origins, list)
+        else []
+        for name, origins in raw.items()
+    }
+
+
+def _read_unlocked(path: Path) -> Credentials:
+    raw = _read_file_unlocked(path)
+    found = Credentials()
     for name in CREDENTIAL_NAMES:
         val = raw.get(name)
         if isinstance(val, str) and val.strip():
             decrypted = _decrypt_secret_at_rest(val)
             if decrypted:
-                top_level[name] = decrypted
-    profile_keys: dict[str, str] = {}
+                found.keys[name] = decrypted
     raw_profiles = raw.get("profile_keys")
     if isinstance(raw_profiles, dict):
         for pid, val in raw_profiles.items():
@@ -237,17 +262,37 @@ def _read_raw_credentials_unlocked(path: Path) -> tuple[dict[str, str], dict[str
             ):
                 decrypted = _decrypt_secret_at_rest(val)
                 if decrypted:
-                    profile_keys[pid.strip()] = decrypted
-    return top_level, profile_keys
+                    found.profile_keys[pid.strip()] = decrypted
+    found.key_origins = _recorded_origins(
+        raw.get("key_origins", {}), found.keys.keys() - {OPENALEX}
+    )
+    found.profile_key_origins = _recorded_origins(
+        raw.get("profile_key_origins", {}), found.profile_keys
+    )
+    return found
+
+
+def _write_unlocked(path: Path, payload: dict[str, Any]) -> None:
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    if os.name != "nt":
+        os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    if os.name != "nt":
+        os.chmod(path, 0o600)
+
+
+def read_credentials(data_dir: Path | None = None) -> Credentials:
+    """Keys and where they may go, read together: a key is never paired with another's address."""
+    path = _credentials_path(data_dir)
+    if path is None:
+        return Credentials()
+    with _LOCK:
+        return _read_unlocked(path)
 
 
 def read_local_credentials(data_dir: Path | None = None) -> dict[str, str]:
-    path = _credentials_path(data_dir)
-    if path is None:
-        return {}
-    with _LOCK:
-        top_level, _ = _read_raw_credentials_unlocked(path)
-    return top_level
+    return read_credentials(data_dir).keys
 
 
 def get_local_credential(name: CredentialName, data_dir: Path | None = None) -> str:
@@ -255,19 +300,32 @@ def get_local_credential(name: CredentialName, data_dir: Path | None = None) -> 
 
 
 def read_profile_credentials(data_dir: Path | None = None) -> dict[str, str]:
+    return read_credentials(data_dir).profile_keys
+
+
+def bind_unrecorded_origins(
+    key_origins: Mapping[str, list[str]],
+    profile_key_origins: Mapping[str, list[str]],
+    data_dir: Path | None = None,
+) -> None:
+    """Record these for the keys that have no entry yet. The keys themselves are not rewritten."""
     path = _credentials_path(data_dir)
     if path is None:
-        return {}
+        return
     with _LOCK:
-        _, profile_keys = _read_raw_credentials_unlocked(path)
-    return profile_keys
-
-
-def get_profile_credential(profile_id: str, data_dir: Path | None = None) -> str:
-    cleaned_id = profile_id.strip()
-    if not _PROFILE_ID_RE.fullmatch(cleaned_id):
-        return ""
-    return read_profile_credentials(data_dir).get(cleaned_id, "")
+        raw = _read_file_unlocked(path)
+        changed = False
+        for name, given in (
+            ("key_origins", key_origins),
+            ("profile_key_origins", profile_key_origins),
+        ):
+            recorded = _recorded_origins(raw.get(name, {}), given)
+            missing = {ident: origins for ident, origins in given.items() if ident not in recorded}
+            if missing:
+                raw[name] = {**recorded, **missing}
+                changed = True
+        if changed:
+            _write_unlocked(path, raw)
 
 
 def save_local_credentials(
@@ -275,7 +333,10 @@ def save_local_credentials(
     data_dir: Path | None = None,
     *,
     profile_keys: Mapping[str, str | None] | None = None,
+    key_origins: Mapping[str, list[str]] | None = None,
+    profile_key_origins: Mapping[str, list[str]] | None = None,
 ) -> dict[str, str]:
+    """Save, replace or (with an empty value) remove keys. A key saved without origins has none."""
     path = _credentials_path(data_dir)
     if path is None:
         raise ValueError("尚未初始化本机数据目录，无法保存密钥")
@@ -284,7 +345,8 @@ def save_local_credentials(
         resolved_profile_updates = updates["profile_keys"]
 
     with _LOCK:
-        current, current_profiles = _read_raw_credentials_unlocked(path)
+        stored = _read_unlocked(path)
+        current, current_profiles = stored.keys, stored.profile_keys
 
         for name in CREDENTIAL_NAMES:
             if name not in updates:
@@ -297,14 +359,16 @@ def save_local_credentials(
             cleaned = validate_secret_value(val)
             if cleaned:
                 current[name] = cleaned
+                if name != OPENALEX:
+                    stored.key_origins[name] = list((key_origins or {}).get(name, []))
             else:
                 current.pop(name, None)
+                stored.key_origins.pop(name, None)
 
         if resolved_profile_updates is not None:
-            for raw_pid, val in resolved_profile_updates.items():
-                if not isinstance(raw_pid, str):
+            for pid, val in resolved_profile_updates.items():
+                if not isinstance(pid, str) or not _PROFILE_ID_RE.fullmatch(pid):
                     raise ValueError("模型配置 ID 格式无效")
-                pid = _validate_profile_id(raw_pid)
                 if val is None:
                     continue
                 if not isinstance(val, str):
@@ -312,8 +376,10 @@ def save_local_credentials(
                 cleaned = validate_secret_value(val)
                 if cleaned:
                     current_profiles[pid] = cleaned
+                    stored.profile_key_origins[pid] = list((profile_key_origins or {}).get(pid, []))
                 else:
                     current_profiles.pop(pid, None)
+                    stored.profile_key_origins.pop(pid, None)
 
         path.parent.mkdir(parents=True, exist_ok=True)
         if not current and not current_profiles:
@@ -329,13 +395,11 @@ def save_local_credentials(
                 pid: _encrypt_secret_at_rest(val) for pid, val in current_profiles.items()
             }
 
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        if os.name != "nt":
-            os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-        if os.name != "nt":
-            os.chmod(path, 0o600)
+        if stored.key_origins:
+            payload["key_origins"] = stored.key_origins
+        if stored.profile_key_origins:
+            payload["profile_key_origins"] = stored.profile_key_origins
+        _write_unlocked(path, payload)
         return dict(current)
 
 
@@ -347,3 +411,14 @@ def local_credential_masks(data_dir: Path | None = None) -> dict[str, str]:
 def local_profile_credential_masks(data_dir: Path | None = None) -> dict[str, str]:
     saved = read_profile_credentials(data_dir)
     return {pid: mask_secret(val) for pid, val in saved.items()}
+
+
+def local_credential_origins(data_dir: Path | None = None) -> dict[str, list[str]]:
+    """Where each saved model key may be sent; empty for one that is not sent anywhere."""
+    saved = read_credentials(data_dir)
+    return {name: saved.key_origins.get(name, []) for name in saved.keys if name != OPENALEX}
+
+
+def local_profile_credential_origins(data_dir: Path | None = None) -> dict[str, list[str]]:
+    saved = read_credentials(data_dir)
+    return {ident: saved.profile_key_origins.get(ident, []) for ident in saved.profile_keys}

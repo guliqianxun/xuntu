@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from xuntu.core import paper_records
+from xuntu.core.paper_types import PaperRecord
 from xuntu.library.organization import organization
 
 # ponytail: one row per paper, whoever sent it last. With three machines passing bundles around,
@@ -56,10 +58,8 @@ def select_papers(db: sqlite3.Connection, collection_ids: set[str], *, unfiled: 
     Sub-categories are not implied: the caller names each one, so a reader can take a category
     and leave one of its branches. `unfiled` adds the papers that are in no category at all.
     """
-    parents = {
-        row["id"]: json.loads(row["payload"]).get("parent_paper_id")
-        for row in db.execute("SELECT id, payload FROM papers")
-    }
+    papers = paper_records.load_all(db)
+    parents = {pid: paper.get("parent_paper_id") for pid, paper in papers.items()}
     memberships = organization(db)["memberships"]
     filed = {row["paper_id"] for row in memberships}
     picked = {row["paper_id"] for row in memberships if row["collection_id"] in collection_ids}
@@ -71,14 +71,33 @@ def select_papers(db: sqlite3.Connection, collection_ids: set[str], *, unfiled: 
     return picked & set(parents)
 
 
-def keep_only(tables: dict[str, Any], paper_ids: set[str]) -> None:
-    """Drops every row of a whole-library export that is not about these papers, in place."""
+def keep_only(tables: dict[str, Any], paper_ids: set[str], collection_ids: set[str]) -> None:
+    """Drops every row of a whole-library export that is not about these papers, in place.
+
+    A topic canvas goes with the category it is filed in, whole: cards on papers left behind
+    included, with the title they were placed under, which the other side shows on a placeholder
+    (#51; the owner chose to carry that title, 2026-12-20).
+    """
     snapshots = {
         row["id"] for row in tables["material_snapshots"] if row["material_id"] in paper_ids
     }
+    spaces = {
+        row["id"]
+        for row in tables.get("topic_spaces", [])
+        if row["collection_id"] in collection_ids
+    }
     for name, rows in tables.items():
-        if name == "materials":
+        if name == "topic_spaces":
+            tables[name] = [row for row in rows if row["id"] in spaces]
+        elif name.startswith("topic_space"):
+            tables[name] = [row for row in rows if row["space_id"] in spaces]
+        elif name == "materials":
             tables[name] = [row for row in rows if row["id"] in paper_ids]
+        elif name == "comparison_matrices":
+            # A matrix spans papers and goes only with all of them (#39).
+            tables[name] = [
+                row for row in rows if set(json.loads(row["paper_ids_json"])) <= paper_ids
+            ]
         elif name.startswith("rss_"):
             tables[name] = []
         elif rows and "material_id" in rows[0]:
@@ -201,7 +220,7 @@ def conflicts_dir(root: Path, paper_id: str) -> Path:
     return root / paper_id / "data" / "revisions"
 
 
-def list_conflicts(root: Path, papers: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+def list_conflicts(root: Path, papers: dict[str, PaperRecord]) -> list[dict[str, Any]]:
     found = []
     for paper_id, paper in papers.items():
         folder = conflicts_dir(root, paper_id)

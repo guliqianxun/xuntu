@@ -38,6 +38,7 @@ from pydantic import BaseModel, Field
 from pypdf.errors import PdfReadError
 from starlette.background import BackgroundTask
 
+from xuntu.core import paper_records
 from xuntu.core.settings import SettingsStore
 from xuntu.library.paper_store import MAX_PDF_BYTES, SourceIntegrityError, source_pdf_path
 from xuntu.migration.bundle import build_export_archive, import_archive
@@ -286,14 +287,9 @@ def _fetch_pdf(client: httpx2.Client, root: Path, paper_id: str, sha256: str) ->
 def _reattach(connect: Callable[[], sqlite3.Connection], paper_ids: list[str]) -> None:
     """Papers that were here without their PDF have it now."""
     with closing(connect()) as db, db:
-        for pid in paper_ids:
-            row = db.execute("SELECT payload FROM papers WHERE id = ?", (pid,)).fetchone()
-            paper = json.loads(row["payload"]) if row else {}
+        for paper in paper_records.load_all(db, paper_ids).values():
             if paper.pop("pdf_detached", None) is not None:
-                db.execute(
-                    "UPDATE papers SET payload = ? WHERE id = ?",
-                    (json.dumps(paper, ensure_ascii=False), pid),
-                )
+                paper_records.save(db, paper)
 
 
 def _fetch_records(
@@ -379,11 +375,8 @@ def pull(
             warnings.extend(result["warnings"])
 
         with closing(connect()) as db:
-            local_sha = {
-                row["id"]: str(json.loads(row["payload"]).get("sha256") or "")
-                for row in db.execute("SELECT id, payload FROM papers")
-                if row["id"] in theirs
-            }
+            papers = paper_records.load_all(db, theirs)
+        local_sha = {pid: paper.get("sha256") or "" for pid, paper in papers.items()}
         for pid in sorted(theirs):
             if safe_regular_file(root / pid / "source.pdf"):
                 unlink_quietly(root / f".sync-{pid}.part")  # it came some other way meanwhile

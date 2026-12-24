@@ -3,6 +3,7 @@ import { api } from '../app/api';
 import { copyAsyncTextToClipboard } from '../app/clipboard';
 import { LibraryDialog } from './LibraryDialog';
 import type { LibraryPaper } from './library-state';
+import './paper-comparison.css';
 
 export type ComparisonEvidenceRef = {
   paper_id: string;

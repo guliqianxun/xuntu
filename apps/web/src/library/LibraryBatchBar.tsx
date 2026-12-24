@@ -15,6 +15,8 @@ import type { LibraryPaper, Organization } from './library-state';
 import { PaperComparisonDialog } from './PaperComparisonDialog';
 import { BatchFieldsDialog } from './PaperFieldsDialog';
 import { emitRssChanged } from './rss-types';
+import '../ui/popover.css';
+import './library-batch-bar.css';
 
 function syncAbovePopoverFallbackPosition(
   popoverEl: HTMLElement | null,
@@ -51,6 +53,7 @@ export function LibraryBatchBar({
   clearAssets,
   flashNotice,
   setError,
+  onSendToCanvas,
 }: {
   showBatchBar: boolean;
   organization: Organization | null;
@@ -70,6 +73,7 @@ export function LibraryBatchBar({
   clearAssets: () => void;
   flashNotice: (text: string) => void;
   setError: (message: string) => void;
+  onSendToCanvas: (paperIds: string[]) => void;
 }) {
   const [showFallbackComparison, setShowFallbackComparison] = useState(false);
   const [showBatchCollections, setShowBatchCollections] = useState(false);
@@ -237,6 +241,14 @@ export function LibraryBatchBar({
               }}
             >
               送入多篇对比
+            </button>
+            <button
+              type="button"
+              className="button small batch-secondary-btn"
+              disabled={selectedTopPapers.length === 0}
+              onClick={() => onSendToCanvas(selectedTopPapers.map((item) => item.id))}
+            >
+              送入专题画布…
             </button>
             <button
               type="button"

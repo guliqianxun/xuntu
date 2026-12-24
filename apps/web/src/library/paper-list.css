@@ -1,0 +1,207 @@
+.organized-paper-item {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 112px;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+.organized-paper-item:hover {
+  border-color: var(--accent-border);
+  box-shadow: var(--shadow-xs);
+}
+.organized-paper-item.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.organized-paper-item.is-draggable {
+  cursor: grab;
+}
+.organized-paper-item.is-dragging {
+  opacity: 0.55;
+  border-style: dashed;
+}
+.paper-tree-empty {
+  margin: 0;
+  font-size: var(--text-ui);
+  color: var(--ink-muted);
+}
+.paper-tree-assets {
+  display: grid;
+  gap: 8px;
+}
+.paper-tree-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.paper-tree-summary .ui-badge {
+  border-color: transparent;
+}
+.paper-tree-materials {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.paper-tree-material-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-ui);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+.paper-tree-material-btn:hover {
+  background: var(--surface-hover);
+  color: var(--accent-ink);
+}
+.asset-kind-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: var(--text-aux);
+  font-weight: 600;
+  background: var(--status-ok-bg);
+  color: var(--status-ok-ink);
+}
+.asset-kind-tag.is-table {
+  background: var(--status-info-bg);
+  color: var(--status-info-ink);
+}
+.asset-kind-tag.is-equation {
+  background: var(--status-purple-bg);
+  color: var(--status-purple-ink);
+}
+.asset-material-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.paper-tree-material-btn small {
+  flex: none;
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+  font-variant-numeric: tabular-nums;
+}
+.paper-tree-more {
+  padding-top: 2px;
+}
+.paper-tree-attachments {
+  display: grid;
+  gap: 8px;
+}
+.paper-tree-section-label {
+  font-size: var(--text-aux);
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+.paper-child-node {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  padding: 8px 10px;
+  display: grid;
+  gap: 8px;
+}
+.paper-child-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.paper-child-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.paper-child-meta {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.paper-child-meta strong {
+  font-size: var(--text-ui);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.paper-child-meta small {
+  font-size: var(--text-aux);
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.paper-child-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.paper-tag-overflow {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-muted);
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.paper-relink-btn {
+  border-color: var(--status-warn-border);
+  background: var(--status-warn-bg);
+  color: var(--status-warn-ink);
+  white-space: nowrap;
+}
+.paper-relink-btn:hover:not(:disabled) {
+  border-color: var(--status-warn-ink);
+  filter: brightness(0.97);
+}
+.library-group-head:not(:first-child) {
+  margin-top: 6px;
+}
+/* Row field values (一区) sit after the bibliography in their own track. Two max-content tracks
+   share the line: a short bibliography or a short value always shows whole, two long ones split
+   the line, and a row without a value gives its bibliography the whole line. */
+.ui-entity-subline.paper-subline {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, max-content);
+  min-width: 0;
+}
+.paper-subline-text,
+.paper-subline-fields {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.organized-paper-item.is-last-read {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--focus-glow);
+  background: var(--surface-subtle);
+}

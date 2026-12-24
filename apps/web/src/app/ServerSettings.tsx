@@ -10,7 +10,18 @@ import {
   type ChoiceCardOption,
 } from '../ui';
 import { api } from './api';
+import { CloudParseCard } from './CloudParseCard';
 import { LatexMacroLibrary } from './LatexMacroLibrary';
+import {
+  canListModels,
+  describeProfileCredential,
+  isProfileComplete,
+  keysToSave,
+  providerSharedKeyName,
+  providerShortLabel,
+  type KeysToSave,
+  type SavedKeys,
+} from './model-keys';
 import {
   clearCachedDiscoveredModelsForProfile,
   fetchSettingsCached,
@@ -61,7 +72,7 @@ function roleModelKeyFor(role: AiRoleKey): AiRoleModelKey {
   return 'synthesis_model';
 }
 
-type RuntimeSettings = {
+export type RuntimeSettings = {
   library_path: string;
   zotero_database: string;
   parser_mode: ParserMode;
@@ -87,23 +98,9 @@ type RuntimeSettings = {
   enabled_format_plugins?: string[];
 };
 
-type CredentialKeyName =
-  'vlm_api_key' | 'google_api_key' | 'deepseek_api_key' | 'model_api_key' | 'xuntu_cloud_api_key';
-
-type CredentialStatus = {
-  vlm_api_key: boolean;
-  google_api_key?: boolean;
-  deepseek_api_key?: boolean;
-  model_api_key: boolean;
-  xuntu_cloud_api_key?: boolean;
-};
-
-type SettingsResponse = {
+type SettingsResponse = SavedKeys & {
   version: number;
   values: RuntimeSettings;
-  credentials?: CredentialStatus;
-  credential_masks?: Partial<Record<CredentialKeyName, string>>;
-  profile_credential_masks?: Record<string, string>;
   format_plugins?: FormatPluginInfo[];
   data_path: string;
   warning?: string;
@@ -111,14 +108,14 @@ type SettingsResponse = {
 
 const PARSER_MODE_OPTIONS: readonly ChoiceCardOption<ParserMode>[] = [
   { value: 'local_vlm', label: '仅本机 VLM' },
-  { value: 'cloud_hybrid', label: '云端判重 + VLM', recommended: true },
+  { value: 'cloud_hybrid', label: '云端判重 + VLM' },
   { value: 'cloud_only', label: '仅云端解析' },
 ];
 
 const SHELL_DEFAULT_SETTINGS: RuntimeSettings = {
   library_path: '',
   zotero_database: '',
-  parser_mode: 'cloud_hybrid',
+  parser_mode: 'local_vlm',
   cloud_parse_url: '',
   cloud_upload_on_miss: false,
   vlm_provider: 'openai_compatible',
@@ -222,30 +219,11 @@ const ROLE_META: Array<{
   },
 ];
 
-function providerShortLabel(provider: VlmProvider): string {
-  switch (provider) {
-    case 'google':
-      return 'Google Gemini';
-    case 'deepseek':
-      return 'DeepSeek';
-    case 'xuntu_cloud':
-      return '寻途云网关（模型分包代理）';
-    case 'openai_compatible':
-      return 'OpenAI 兼容';
-  }
-}
-
-function providerSharedKeyName(provider: VlmProvider): CredentialKeyName {
-  if (provider === 'google') return 'google_api_key';
-  if (provider === 'deepseek') return 'deepseek_api_key';
-  if (provider === 'xuntu_cloud') return 'xuntu_cloud_api_key';
-  return 'vlm_api_key';
-}
-
-function defaultBaseUrlPlaceholder(provider: VlmProvider): string {
+function defaultBaseUrlPlaceholder(provider: VlmProvider, gateway?: string): string {
   if (provider === 'google') return '留空默认 https://generativelanguage.googleapis.com';
   if (provider === 'deepseek') return '留空默认 https://api.deepseek.com';
-  if (provider === 'xuntu_cloud') return '留空默认 https://api.xuntu.io/v1';
+  if (provider === 'xuntu_cloud')
+    return gateway ? `留空使用 ${gateway}` : '需要填写，例如 https://cloud.example.com';
   return 'http://127.0.0.1:11434/v1 或 https://api.openai.com/v1';
 }
 
@@ -325,82 +303,11 @@ function hydrateSettingsDraft(
   };
 }
 
-function describeProfileCredential(
-  profile: AiModelProfile,
-  credentials: CredentialStatus | undefined,
-  credentialMasks: Partial<Record<CredentialKeyName, string>>,
-  profileMasks: Record<string, string>,
-): { ready: boolean; shared: boolean; summary: string; perProfileMask: string } {
-  const perProfileMask = profileMasks[profile.id] || '';
-  if (perProfileMask) {
-    return {
-      ready: true,
-      shared: false,
-      summary: `已存本机专属密钥（${perProfileMask}）`,
-      perProfileMask,
-    };
-  }
-  const sharedKey = providerSharedKeyName(profile.provider);
-  const sharedMask =
-    credentialMasks[sharedKey] ||
-    (profile.provider === 'google' || profile.provider === 'deepseek'
-      ? credentialMasks.vlm_api_key
-      : '') ||
-    '';
-  if (sharedMask) {
-    return {
-      ready: true,
-      shared: true,
-      summary: `自动复用已存 ${providerShortLabel(profile.provider)} 密钥（${sharedMask}）`,
-      perProfileMask: '',
-    };
-  }
-  if (
-    (profile.provider === 'google' && (credentials?.google_api_key || credentials?.vlm_api_key)) ||
-    (profile.provider === 'deepseek' &&
-      (credentials?.deepseek_api_key || credentials?.vlm_api_key)) ||
-    (profile.provider === 'xuntu_cloud' && credentials?.xuntu_cloud_api_key) ||
-    (profile.provider === 'openai_compatible' &&
-      (credentials?.vlm_api_key || credentials?.model_api_key))
-  ) {
-    return {
-      ready: true,
-      shared: true,
-      summary: '已通过环境变量或共享凭据加载',
-      perProfileMask: '',
-    };
-  }
-  return {
-    ready: profile.provider === 'openai_compatible',
-    shared: false,
-    summary:
-      profile.provider === 'openai_compatible'
-        ? '未单独设密钥（本机 Ollama/vLLM 可留空；云端 API 请填写）'
-        : profile.provider === 'xuntu_cloud'
-          ? '未配置寻途云密钥（点击下方保存密钥或配置 XUNTU_CLOUD_API_KEY）'
-          : '未配置密钥（点击下方保存密钥后即可复用）',
-    perProfileMask: '',
-  };
-}
-
-function canListProfileModels(profile: AiModelProfile): boolean {
-  return profile.provider !== 'openai_compatible' || Boolean(profile.base_url.trim());
-}
-
-function isProfileComplete(profile: AiModelProfile, modelOverride?: string | null): boolean {
-  if (profile.provider === 'xuntu_cloud') {
-    return true;
-  }
-  const effectiveModel = (modelOverride || profile.model_name || '').trim();
-  return Boolean(
-    effectiveModel && (profile.provider !== 'openai_compatible' || profile.base_url.trim()),
-  );
-}
-
 function resolveEffectiveProfileForRole(
   models: AiModelProfile[],
   roles: AiRoleBindings,
   role: AiRoleKey,
+  saved: SavedKeys,
 ): { profile: AiModelProfile | null; effectiveModel: string; inherited: boolean } {
   const byId = new Map(models.map((item) => [item.id, item]));
   const explicitId = roles[role];
@@ -420,7 +327,7 @@ function resolveEffectiveProfileForRole(
     if (roles.vlm_profile_id && byId.has(roles.vlm_profile_id)) {
       const vlm = byId.get(roles.vlm_profile_id) || null;
       const inheritedModel = explicitModel || vlmModel || vlm?.model_name.trim() || '';
-      if (vlm && isProfileComplete(vlm, inheritedModel)) {
+      if (vlm && isProfileComplete(vlm, saved, inheritedModel)) {
         return {
           profile: vlm,
           effectiveModel: formatEffective(vlm, inheritedModel),
@@ -428,7 +335,7 @@ function resolveEffectiveProfileForRole(
         };
       }
     }
-    const first = models.find((item) => isProfileComplete(item, explicitModel)) || null;
+    const first = models.find((item) => isProfileComplete(item, saved, explicitModel)) || null;
     if (first) {
       return {
         profile: first,
@@ -728,7 +635,6 @@ export function ServerSettings({
   const [draft, setDraft] = useState<RuntimeSettings | null>(() =>
     initialCached ? hydrateSettingsDraft(initialCached.values, mode) : null,
   );
-  const [keyDrafts, setKeyDrafts] = useState<Partial<Record<CredentialKeyName, string>>>({});
   const [profileKeyDrafts, setProfileKeyDrafts] = useState<Record<string, string>>({});
   const [discoveredModels, setDiscoveredModels] = useState<Record<string, DiscoveredModelOption[]>>(
     () => getCachedDiscoveredModels(),
@@ -926,106 +832,37 @@ export function ServerSettings({
     });
   }
 
-  async function flushPendingKeys(specific?: {
-    top?: Partial<Record<CredentialKeyName, string>>;
-    profileKeys?: Record<string, string>;
-  }) {
-    const topPayload: Partial<Record<CredentialKeyName, string>> = {};
-    const profilePayload: Record<string, string> = {};
-
-    if (specific) {
-      if (specific.top) Object.assign(topPayload, specific.top);
-      if (specific.profileKeys) Object.assign(profilePayload, specific.profileKeys);
-    } else {
-      for (const [k, v] of Object.entries(keyDrafts) as [CredentialKeyName, string | undefined][]) {
-        if (v && v.trim()) topPayload[k] = v.trim();
-      }
-      for (const [pid, rawVal] of Object.entries(profileKeyDrafts)) {
-        const cleaned = rawVal.trim();
-        if (!cleaned) continue;
-        const prof = draft?.ai_models.find((m) => m.id === pid);
-        const sharedName = prof ? providerSharedKeyName(prof.provider) : null;
-        if (
-          prof &&
-          sharedName &&
-          (prof.provider === 'google' || prof.provider === 'deepseek') &&
-          !loaded?.credential_masks?.[sharedName] &&
-          !loaded?.profile_credential_masks?.[pid] &&
-          !topPayload[sharedName]
-        ) {
-          topPayload[sharedName] = cleaned;
-        } else {
-          profilePayload[pid] = cleaned;
-          if (
-            prof?.provider === 'xuntu_cloud' &&
-            !loaded?.credential_masks?.xuntu_cloud_api_key &&
-            !topPayload.xuntu_cloud_api_key
-          ) {
-            topPayload.xuntu_cloud_api_key = cleaned;
-          }
-        }
-      }
-    }
-
-    if (Object.keys(topPayload).length === 0 && Object.keys(profilePayload).length === 0) {
-      return false;
-    }
-
-    const updated = await api<{
-      credentials: CredentialStatus;
-      credential_masks: Partial<Record<CredentialKeyName, string>>;
-      profile_credential_masks?: Record<string, string>;
-    }>('/settings/credentials', {
+  /** Saves what is typed for these configurations. What is typed for the others stays typed. */
+  async function flushPendingKeys(
+    profiles: AiModelProfile[] = draft?.ai_models ?? [],
+    keys: KeysToSave | null = keysToSave(profiles, profileKeyDrafts, loaded ?? {}),
+  ) {
+    if (!keys) return false;
+    const updated = await api<SavedKeys>('/settings/credentials', {
       method: 'PUT',
-      body: JSON.stringify({
-        ...topPayload,
-        ...(Object.keys(profilePayload).length > 0 ? { profile_keys: profilePayload } : {}),
-      }),
+      body: JSON.stringify(keys),
     });
-    setLoaded((prev) =>
-      prev
-        ? {
-            ...prev,
-            credentials: updated.credentials,
-            credential_masks: updated.credential_masks,
-            profile_credential_masks: updated.profile_credential_masks || {},
-          }
-        : prev,
+    setLoaded((prev) => (prev ? { ...prev, ...updated } : prev));
+    const cached = getCachedSettings<SettingsResponse>();
+    if (cached) setCachedSettings({ ...cached, ...updated });
+    setProfileKeyDrafts((prev) =>
+      Object.fromEntries(
+        Object.entries(prev).filter(([ident]) => !profiles.some((item) => item.id === ident)),
+      ),
     );
-    setKeyDrafts((prev) => {
-      const next = { ...prev };
-      for (const k of Object.keys(topPayload) as CredentialKeyName[]) delete next[k];
-      return next;
-    });
-    const clearedProfileIds = specific
-      ? Object.keys(specific.profileKeys || {})
-      : Object.keys(profileKeyDrafts);
-    if (clearedProfileIds.length > 0) {
-      setProfileKeyDrafts((prev) => {
-        const next = { ...prev };
-        for (const pid of clearedProfileIds) {
-          delete next[pid];
-        }
-        return next;
-      });
-    }
     window.dispatchEvent(new CustomEvent(AI_SETTINGS_EVENT));
     return true;
   }
 
-  async function saveSingleKey(name: CredentialKeyName, value: string) {
+  async function saveKeys(keys: KeysToSave | null, message: string, profiles: AiModelProfile[]) {
     if (busy) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      await flushPendingKeys({ top: { [name]: value } });
       lazyAttemptedRef.current.clear();
-      setNotice(
-        value.trim()
-          ? 'API 密钥已安全保存到本机（权限隔离，不回显明文）。'
-          : '已清除本机保存的 API 密钥。',
-      );
+      await flushPendingKeys(profiles, keys);
+      setNotice(message);
     } catch (failure) {
       setError((failure as Error).message);
     } finally {
@@ -1033,54 +870,16 @@ export function ServerSettings({
     }
   }
 
-  async function saveProfileKey(profile: AiModelProfile, rawValue: string) {
-    if (busy) return;
-    const cleaned = rawValue.trim();
-    const sharedKey = providerSharedKeyName(profile.provider);
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      lazyAttemptedRef.current.clear();
-      if (!cleaned) {
-        await flushPendingKeys({ profileKeys: { [profile.id]: '' } });
-        setNotice(`已清除「${profile.name}」的专属密钥。`);
-      } else if (profile.provider === 'xuntu_cloud') {
-        await flushPendingKeys({
-          top: !loaded?.credential_masks?.xuntu_cloud_api_key
-            ? { xuntu_cloud_api_key: cleaned }
-            : undefined,
-          profileKeys: { [profile.id]: cleaned },
-        });
-        setProfileKeyDrafts((prev) => {
-          const next = { ...prev };
-          delete next[profile.id];
-          return next;
-        });
-        setNotice(`「${profile.name}」的寻途云密钥已安全保存到本机（权限隔离，不回显明文）。`);
-      } else if (
-        (profile.provider === 'google' || profile.provider === 'deepseek') &&
-        !loaded?.credential_masks?.[sharedKey] &&
-        !loaded?.profile_credential_masks?.[profile.id]
-      ) {
-        await flushPendingKeys({ top: { [sharedKey]: cleaned } });
-        setProfileKeyDrafts((prev) => {
-          const next = { ...prev };
-          delete next[profile.id];
-          return next;
-        });
-        setNotice(
-          `已将「${profile.name}」的密钥保存为 ${providerShortLabel(profile.provider)} 共享密钥，后续同提供商模型将自动复用。`,
-        );
-      } else {
-        await flushPendingKeys({ profileKeys: { [profile.id]: cleaned } });
-        setNotice(`「${profile.name}」的 API 密钥已安全保存到本机（权限隔离，不回显明文）。`);
-      }
-    } catch (failure) {
-      setError((failure as Error).message);
-    } finally {
-      setBusy(false);
-    }
+  async function saveProfileKey(profile: AiModelProfile, typed: string) {
+    const keys = keysToSave([profile], { [profile.id]: typed }, loaded ?? {});
+    const label = providerShortLabel(profile.provider);
+    await saveKeys(
+      keys,
+      keys?.profile_keys?.[profile.id]
+        ? `「${profile.name}」的 API 密钥已安全保存到本机（权限隔离，不回显明文）。`
+        : `已将「${profile.name}」的密钥保存为 ${label} 共享密钥，后续同提供商、同地址的模型将自动复用。`,
+      [profile],
+    );
   }
 
   function sanitizedPayload(current: RuntimeSettings): RuntimeSettings {
@@ -1162,7 +961,7 @@ export function ServerSettings({
   }
 
   async function fetchModelsForProfile(profile: AiModelProfile, options?: { silent?: boolean }) {
-    if (!canListProfileModels(profile)) return;
+    if (!canListModels(profile, savedKeys)) return;
     const silent = Boolean(options?.silent);
     if (!silent) {
       setBusy(true);
@@ -1172,7 +971,7 @@ export function ServerSettings({
     setListingProfileIds((prev) => new Set(prev).add(profile.id));
     try {
       if (!silent) {
-        await flushPendingKeys();
+        await flushPendingKeys([profile]);
       }
       const value = await api<{
         provider: VlmProvider;
@@ -1217,7 +1016,7 @@ export function ServerSettings({
   }
 
   async function checkModelProfile(profile: AiModelProfile) {
-    if (busy || !canListProfileModels(profile)) return;
+    if (busy || !canListModels(profile, savedKeys)) return;
     const assignedRoleModel = ROLE_META.map((meta) =>
       roles[meta.key] === profile.id ? roles[roleModelKeyFor(meta.key)] : null,
     ).find((val) => Boolean(val && val.trim()));
@@ -1239,7 +1038,7 @@ export function ServerSettings({
     setError('');
     setNotice('');
     try {
-      await flushPendingKeys();
+      await flushPendingKeys([profile]);
       const cleanProfile: AiModelProfile = {
         ...profile,
         name: profile.name.trim() || modelToTest || profile.id,
@@ -1270,9 +1069,7 @@ export function ServerSettings({
     }
   }
 
-  const credentials = loaded?.credentials;
-  const credentialMasks = loaded?.credential_masks || {};
-  const profileMasks = loaded?.profile_credential_masks || {};
+  const savedKeys: SavedKeys = loaded ?? {};
 
   const view = draft ?? SHELL_DEFAULT_SETTINGS;
   const hydrating = !draft;
@@ -1282,20 +1079,22 @@ export function ServerSettings({
   const roles = useMemo(() => view.ai_roles, [view.ai_roles]);
 
   const boundVlmInfo = useMemo(
-    () => resolveEffectiveProfileForRole(models, roles, 'vlm_profile_id'),
-    [models, roles],
+    () => resolveEffectiveProfileForRole(models, roles, 'vlm_profile_id', loaded ?? {}),
+    [models, roles, loaded],
   );
+  const boundVlmKey =
+    boundVlmInfo.profile && describeProfileCredential(boundVlmInfo.profile, savedKeys);
 
   function triggerLazyModelsFetch(profile: AiModelProfile) {
-    if (hydrating || !canListProfileModels(profile) || listingProfileIds.has(profile.id)) return;
-    if (discoveredModels[profile.id] !== undefined) return;
-    const credInfo = describeProfileCredential(profile, credentials, credentialMasks, profileMasks);
+    if (hydrating || !canListModels(profile, savedKeys)) return;
+    if (listingProfileIds.has(profile.id) || discoveredModels[profile.id] !== undefined) return;
+    const credInfo = describeProfileCredential(profile, savedKeys);
     const isLocalOpenAi =
       profile.provider === 'openai_compatible' &&
       /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(\/|$)/i.test(profile.base_url);
     const hasAuth =
       profile.provider === 'openai_compatible'
-        ? Boolean(credInfo.perProfileMask || credInfo.shared || isLocalOpenAi)
+        ? !credInfo.moved && Boolean(credInfo.perProfileMask || credInfo.shared || isLocalOpenAi)
         : credInfo.ready;
     if (!hasAuth) return;
     const key = `${profile.id}|${profile.provider}|${profile.base_url}`;
@@ -1304,14 +1103,14 @@ export function ServerSettings({
     void fetchModelsForProfile(profile, { silent: true });
   }
 
+  const { vlm_provider: provider, vlm_url: base_url, vlm_model: model_name } = view;
   const canCheckParser = Boolean(
     !hydrating &&
     (view.parser_mode === 'cloud_only' ||
       view.parser_mode === 'cloud_hybrid' ||
       (boundVlmInfo.profile
-        ? isProfileComplete(boundVlmInfo.profile, roles.vlm_model)
-        : view.vlm_provider === 'xuntu_cloud' ||
-          (view.vlm_model && (view.vlm_provider !== 'openai_compatible' || view.vlm_url)))),
+        ? isProfileComplete(boundVlmInfo.profile, savedKeys, roles.vlm_model)
+        : isProfileComplete({ provider, base_url, model_name }, savedKeys))),
   );
 
   return (
@@ -1329,10 +1128,9 @@ export function ServerSettings({
                     models,
                     roles,
                     meta.key,
+                    savedKeys,
                   );
-                  const credInfo = profile
-                    ? describeProfileCredential(profile, credentials, credentialMasks, profileMasks)
-                    : null;
+                  const credInfo = profile ? describeProfileCredential(profile, savedKeys) : null;
                   const visionMismatch =
                     meta.key === 'vlm_profile_id' && profile && !profile.supports_vision;
                   const modelField = roleModelKeyFor(meta.key);
@@ -1392,7 +1190,14 @@ export function ServerSettings({
                           <div className="ai-role-row-meta">
                             <span>{profile.name}</span>
                             <span className={credInfo.ready ? 'is-ready' : 'is-warn'}>
-                              · {credInfo.ready ? '密钥就绪' : '缺少密钥'}
+                              ·{' '}
+                              {credInfo.ready
+                                ? '密钥就绪'
+                                : credInfo.noAddress
+                                  ? '没有填写服务地址'
+                                  : credInfo.moved
+                                    ? '需重新填写密钥'
+                                    : '缺少密钥'}
                             </span>
                           </div>
                         )}
@@ -1424,7 +1229,7 @@ export function ServerSettings({
                               }
                               discovered={discoveredModels[profile.id]}
                               listing={listingProfileIds.has(profile.id)}
-                              canList={canListProfileModels(profile)}
+                              canList={canListModels(profile, savedKeys)}
                               busy={controlsBusy}
                               onChangeValue={(next) => updateRoleModel(meta.key, next)}
                               onRefresh={() => void fetchModelsForProfile(profile)}
@@ -1476,7 +1281,7 @@ export function ServerSettings({
                                   }
                                   discovered={discoveredModels[profile.id]}
                                   listing={listingProfileIds.has(profile.id)}
-                                  canList={canListProfileModels(profile)}
+                                  canList={canListModels(profile, savedKeys)}
                                   busy={controlsBusy}
                                   onChangeValue={(next) => updateRoleModel(meta.key, next)}
                                   onRefresh={() => void fetchModelsForProfile(profile)}
@@ -1523,16 +1328,11 @@ export function ServerSettings({
                 <div className="ai-model-pool">
                   {models.map((profile) => {
                     const isEditing = editingProfileId === profile.id;
-                    const credInfo = describeProfileCredential(
-                      profile,
-                      credentials,
-                      credentialMasks,
-                      profileMasks,
-                    );
+                    const credInfo = describeProfileCredential(profile, savedKeys);
                     const assignedLabels = ROLE_META.filter(
                       (r) =>
-                        resolveEffectiveProfileForRole(models, roles, r.key).profile?.id ===
-                        profile.id,
+                        resolveEffectiveProfileForRole(models, roles, r.key, savedKeys).profile
+                          ?.id === profile.id,
                     ).map((r) => r.shortLabel);
                     const sharedKeyName = providerSharedKeyName(profile.provider);
                     const keyDraftValue = profileKeyDrafts[profile.id] || '';
@@ -1591,12 +1391,7 @@ export function ServerSettings({
                               </code>
                               {profile.base_url && <span>· {profile.base_url}</span>}
                               <span className={credInfo.ready ? 'is-ready' : 'is-warn'}>
-                                ·{' '}
-                                {credInfo.perProfileMask
-                                  ? `密钥 ${credInfo.perProfileMask}`
-                                  : credInfo.shared
-                                    ? '复用共享密钥'
-                                    : '未配密钥'}
+                                · {credInfo.label}
                               </span>
                             </div>
                           </div>
@@ -1604,7 +1399,7 @@ export function ServerSettings({
                             <button
                               type="button"
                               className="button small"
-                              disabled={busy || !canListProfileModels(profile) || isListing}
+                              disabled={busy || !canListModels(profile, savedKeys) || isListing}
                               onClick={() => void fetchModelsForProfile(profile)}
                             >
                               {isListing
@@ -1679,12 +1474,17 @@ export function ServerSettings({
                               <label className="app-field">
                                 {profile.provider === 'openai_compatible'
                                   ? '接口地址（以 /v1 结尾）'
-                                  : '自定义接口地址（可选）'}
+                                  : profile.provider === 'xuntu_cloud'
+                                    ? '接口地址'
+                                    : '自定义接口地址（可选）'}
                                 <input
                                   type="url"
                                   value={profile.base_url}
                                   disabled={busy}
-                                  placeholder={defaultBaseUrlPlaceholder(profile.provider)}
+                                  placeholder={defaultBaseUrlPlaceholder(
+                                    profile.provider,
+                                    savedKeys.default_origins?.xuntu_cloud,
+                                  )}
                                   onChange={(event) =>
                                     updateProfile(profile.id, { base_url: event.target.value })
                                   }
@@ -1703,7 +1503,7 @@ export function ServerSettings({
                                   }
                                   discovered={listForProfile}
                                   listing={isListing}
-                                  canList={canListProfileModels(profile)}
+                                  canList={canListModels(profile, savedKeys)}
                                   busy={controlsBusy}
                                   onChangeValue={(next) =>
                                     updateProfile(profile.id, { model_name: next })
@@ -1723,13 +1523,15 @@ export function ServerSettings({
                                   autoComplete="off"
                                   style={{ flex: 1 }}
                                   placeholder={
-                                    credInfo.perProfileMask
-                                      ? `已保存 ${credInfo.perProfileMask}（输入新密钥可覆盖）`
-                                      : credInfo.shared
-                                        ? `${credInfo.summary}（可输入专属密钥覆盖）`
-                                        : profile.provider === 'google'
-                                          ? 'AIza...'
-                                          : 'sk-...（本机服务可留空）'
+                                    credInfo.moved
+                                      ? '为现在的地址填写密钥'
+                                      : credInfo.perProfileMask
+                                        ? `已保存 ${credInfo.perProfileMask}（输入新密钥可覆盖）`
+                                        : credInfo.shared
+                                          ? `${credInfo.summary}（可输入专属密钥覆盖）`
+                                          : profile.provider === 'google'
+                                            ? 'AIza...'
+                                            : 'sk-...（本机服务可留空）'
                                   }
                                   value={keyDraftValue}
                                   disabled={busy}
@@ -1753,23 +1555,42 @@ export function ServerSettings({
                                     type="button"
                                     className="button small"
                                     disabled={busy}
-                                    onClick={() => void saveProfileKey(profile, '')}
+                                    onClick={() =>
+                                      void saveKeys(
+                                        { profile_keys: { [profile.id]: '' } },
+                                        `已清除「${profile.name}」的专属密钥。`,
+                                        [profile],
+                                      )
+                                    }
                                   >
                                     清除专属密钥
                                   </button>
                                 )}
-                                {!credInfo.perProfileMask && credentialMasks[sharedKeyName] && (
-                                  <button
-                                    type="button"
-                                    className="button small"
-                                    disabled={busy}
-                                    onClick={() => void saveSingleKey(sharedKeyName, '')}
-                                  >
-                                    清除共享密钥
-                                  </button>
-                                )}
+                                {!credInfo.perProfileMask &&
+                                  savedKeys.credential_masks?.[sharedKeyName] && (
+                                    <button
+                                      type="button"
+                                      className="button small"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void saveKeys(
+                                          { [sharedKeyName]: '' },
+                                          '已清除本机保存的 API 密钥。',
+                                          [],
+                                        )
+                                      }
+                                    >
+                                      清除共享密钥
+                                    </button>
+                                  )}
                               </div>
-                              <span>{credInfo.summary}</span>
+                              <span
+                                className={
+                                  credInfo.moved || credInfo.noAddress ? 'is-warn' : undefined
+                                }
+                              >
+                                {credInfo.summary}
+                              </span>
                             </div>
 
                             <div className="ai-model-checks">
@@ -1839,7 +1660,7 @@ export function ServerSettings({
                               <button
                                 type="button"
                                 className="button small"
-                                disabled={busy || !canListProfileModels(profile)}
+                                disabled={busy || !canListModels(profile, savedKeys)}
                                 onClick={() => void checkModelProfile(profile)}
                               >
                                 {isChecking ? '测试中…' : '测试连接'}
@@ -1873,31 +1694,13 @@ export function ServerSettings({
               />
 
               {(view.parser_mode === 'cloud_hybrid' || view.parser_mode === 'cloud_only') && (
-                <SurfaceCard tone="subtle" padding="md" className="service-cloud-card">
-                  <NoticeBanner tone="info">
-                    已标注「仅限本地」的文献会自动拦截云端哈希校验与上传。
-                  </NoticeBanner>
-                  <label className="app-field" style={{ margin: '10px 0 8px' }}>
-                    云端解析服务地址（可选）
-                    <input
-                      type="url"
-                      aria-label="云端解析服务地址"
-                      value={view.cloud_parse_url || ''}
-                      disabled={controlsBusy}
-                      placeholder="留空默认 https://api.xuntu.io"
-                      onChange={(event) => change({ cloud_parse_url: event.target.value })}
-                    />
-                  </label>
-                  <label className="server-setting-check">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(view.cloud_upload_on_miss)}
-                      disabled={controlsBusy || view.parser_mode === 'cloud_only'}
-                      onChange={(event) => change({ cloud_upload_on_miss: event.target.checked })}
-                    />
-                    未命中云端缓存时上传 PDF 原文解析
-                  </label>
-                </SurfaceCard>
+                <CloudParseCard
+                  view={view}
+                  serverAddress={savedKeys.default_origins?.xuntu_cloud ?? ''}
+                  loading={hydrating}
+                  disabled={controlsBusy}
+                  onChange={change}
+                />
               )}
             </SectionBlock>
 
@@ -1955,7 +1758,7 @@ export function ServerSettings({
                         }
                         discovered={discoveredModels[boundVlmInfo.profile.id]}
                         listing={listingProfileIds.has(boundVlmInfo.profile.id)}
-                        canList={canListProfileModels(boundVlmInfo.profile)}
+                        canList={canListModels(boundVlmInfo.profile, savedKeys)}
                         busy={controlsBusy}
                         onChangeValue={(next) => updateRoleModel('vlm_profile_id', next)}
                         onRefresh={() =>
@@ -1973,15 +1776,12 @@ export function ServerSettings({
                       <span>
                         模型：<code>{boundVlmInfo.effectiveModel || '未选'}</code>
                       </span>
-                      <span>
-                        {
-                          describeProfileCredential(
-                            boundVlmInfo.profile,
-                            credentials,
-                            credentialMasks,
-                            profileMasks,
-                          ).summary
+                      <span
+                        className={
+                          boundVlmKey?.moved || boundVlmKey?.noAddress ? 'is-warn' : undefined
                         }
+                      >
+                        {boundVlmKey?.summary}
                       </span>
                     </div>
                   </>

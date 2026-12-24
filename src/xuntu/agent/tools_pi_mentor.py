@@ -31,7 +31,8 @@ from xuntu.agent.tools_library import (
     _proposal_error,
     _to_cited_card,
 )
-from xuntu.core.paper_types import is_web_paper
+from xuntu.core import paper_records
+from xuntu.core.paper_types import PaperRecord, is_web_paper
 from xuntu.knowledge.workbench_store import WorkbenchStore
 from xuntu.library.paper_hierarchy import table_exists
 from xuntu.library.search_index import (
@@ -282,7 +283,7 @@ def _coerce_material_kind(raw: Any) -> CanvasMaterialKind:
     return "figure"
 
 
-def _safe_citation_key(paper: dict[str, Any]) -> str:
+def _safe_citation_key(paper: PaperRecord) -> str:
     explicit = str(paper.get("citation_key") or "").strip()
     if explicit:
         return explicit
@@ -298,7 +299,7 @@ def _safe_citation_key(paper: dict[str, Any]) -> str:
     )
 
 
-def _resolve_pdf_page_count(data_root: Path, paper: dict[str, Any]) -> int:
+def _resolve_pdf_page_count(data_root: Path, paper: PaperRecord) -> int:
     pages_meta = paper.get("pdf_info", {}).get("pages") or []
     explicit = int(paper.get("page_count") or len(pages_meta) or 0)
     if explicit > 0:
@@ -314,7 +315,7 @@ def _resolve_pdf_page_count(data_root: Path, paper: dict[str, Any]) -> int:
     return 0
 
 
-def _page_dimensions(paper: dict[str, Any], page_num: int) -> tuple[float, float]:
+def _page_dimensions(paper: PaperRecord, page_num: int) -> tuple[float, float]:
     pages_meta = paper.get("pdf_info", {}).get("pages") or []
     idx = max(0, page_num - 1)
     meta = pages_meta[idx] if idx < len(pages_meta) and isinstance(pages_meta[idx], dict) else {}
@@ -408,7 +409,7 @@ def _build_pdf_crop_url(
 def _extract_visual_materials(
     db: sqlite3.Connection,
     data_root: Path,
-    paper: dict[str, Any],
+    paper: PaperRecord,
     corpus: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Collect verified figures, tables, and equations with real crop URLs when geometry exists."""
@@ -745,7 +746,7 @@ def _extract_visual_materials(
 def _load_reader_annotations(
     db: sqlite3.Connection,
     data_root: Path,
-    paper: dict[str, Any],
+    paper: PaperRecord,
     *,
     limit: int = 20,
 ) -> list[dict[str, Any]]:
@@ -1212,7 +1213,7 @@ def _register_pi_mentor_tools(agent: Agent[AgentTurnDeps, str]) -> None:
             )
             return {"error": msg}
 
-        loaded_papers: list[dict[str, Any]] = []
+        loaded_papers: list[PaperRecord] = []
         for pid in unique_ids:
             try:
                 loaded_papers.append(ctx.deps.get_paper(pid))
@@ -1727,7 +1728,7 @@ def execute_pi_mentor_proposal(
     incoming_nodes = [dict(n) for n in (payload.get("nodes") or []) if isinstance(n, dict)]
     incoming_edges = [dict(e) for e in (payload.get("edges") or []) if isinstance(e, dict)]
 
-    paper: dict[str, Any] | None = None
+    paper: PaperRecord | None = None
     try:
         candidate = deps.get_paper(paper_id)
         if isinstance(candidate, dict) and candidate.get("id") == paper_id:
@@ -1744,9 +1745,7 @@ def execute_pi_mentor_proposal(
 
         if paper is None:
             if table_exists(db, "papers"):
-                prow = db.execute("SELECT payload FROM papers WHERE id = ?", (paper_id,)).fetchone()
-                if prow is not None:
-                    paper = json.loads(prow["payload"])
+                paper = paper_records.load(db, paper_id)
             if paper is None:
                 raise HTTPException(404, f"文献不存在: {paper_id}")
 

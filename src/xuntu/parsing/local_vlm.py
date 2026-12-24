@@ -10,14 +10,12 @@ import shutil
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent, BinaryContent, ModelSettings, NativeOutput
-from pydantic_ai.models import Model
 
 from xuntu.core.ai_provider import (
     AIProviderError,
@@ -28,7 +26,6 @@ from xuntu.core.ai_provider import (
     describe_transient_error,
     is_rate_limit_or_overload_error,
     is_transient_ai_error,
-    resolve_ai_api_key,
     resolve_role_model_config,
     run_agent_with_stream_retry,
 )
@@ -50,6 +47,10 @@ from xuntu.parsing.vlm_bbox_loop import (
     repair_transposed_parsed_page,
     snap_bbox_to_pdf_anchors,
 )
+
+if TYPE_CHECKING:  # pydantic-ai loads on the first model call, not at startup.
+    from pydantic_ai import Agent
+    from pydantic_ai.models import Model
 
 logger = logging.getLogger(__name__)
 
@@ -103,15 +104,6 @@ class LocalVlmCancelled(LocalVlmError):
 
 def _invalid_constant(_):
     raise ValueError("JSON numbers must be finite")
-
-
-def vlm_api_key(
-    target_url: str | None = None, *, provider: AIProviderKind = "openai_compatible"
-) -> str:
-    try:
-        return resolve_ai_api_key(provider, target_url, scope="vlm")
-    except AIProviderError as error:
-        raise LocalVlmError(str(error)) from error
 
 
 def vlm_api_key_configured(provider: AIProviderKind | None = None) -> bool:
@@ -434,29 +426,27 @@ class LocalVlmParser:
             resolved = resolve_role_model_config(settings, "vlm")
         except AIProviderError as error:
             raise LocalVlmError(str(error)) from error
-        self.profile_id: str | None = resolved.get("profile_id")
-        self.provider: AIProviderKind = resolved["provider"]
-        self.base = resolved["base_url"]
-        self.model_name = resolved["model_name"]
         # Honor paper-parsing-specific overrides if explicitly customized in 服务设置.
-        self.timeout = int(settings.get("vlm_timeout", resolved["timeout"]) or resolved["timeout"])
         raw_max_out = settings.get("vlm_max_output_tokens")
-        self.max_output_tokens = (
-            int(resolved["max_output_tokens"]) if raw_max_out is None else int(raw_max_out)
+        self.connection = replace(
+            resolved,
+            timeout=int(settings.get("vlm_timeout") or resolved.timeout),
+            max_output_tokens=resolved.max_output_tokens
+            if raw_max_out is None
+            else int(raw_max_out),
         )
         self.render_scale = float(settings.get("vlm_render_scale", 2.0))
         self.response_format = settings.get("vlm_response_format", "json_object")
-        self.use_proxy = bool(resolved["use_proxy"])
         self.verify_suspicious_crops = bool(settings.get("vlm_verify_crops", True))
         self._model_override = model_override
 
     def _default_concurrency(self) -> int:
         if self._model_override is not None:
             return 1
-        if self.provider in {"google", "deepseek"}:
+        if self.connection.provider in {"google", "deepseek"}:
             return 2
-        if self.base:
-            host = (urlsplit(self.base).hostname or "").lower()
+        if self.connection.base_url:
+            host = (urlsplit(self.connection.base_url).hostname or "").lower()
             if host in {"127.0.0.1", "localhost", "::1"}:
                 return 1
         return 2
@@ -464,15 +454,7 @@ class LocalVlmParser:
     def check(self) -> dict[str, Any]:
         """Verify provider connectivity without running inference."""
         try:
-            return check_ai_connection(
-                provider=self.provider,
-                model_name=self.model_name,
-                base_url=self.base,
-                timeout=min(self.timeout, 25),
-                use_proxy=self.use_proxy,
-                scope="vlm",
-                profile_id=self.profile_id,
-            )
+            return check_ai_connection(self.connection)
         except AIProviderError as error:
             raise LocalVlmError(str(error)) from error
 
@@ -483,10 +465,12 @@ class LocalVlmParser:
         force_text: bool = False,
         max_tokens_override: int | None = None,
     ) -> Agent[None, Any]:
+        from pydantic_ai import Agent, ModelSettings, NativeOutput
+
         model_settings = ModelSettings(
             max_tokens=max_tokens_override
             if max_tokens_override is not None
-            else self.max_output_tokens,
+            else self.connection.max_output_tokens,
             temperature=0.0,
         )
         # Stream raw text for json_object/none (and fallback) so pydantic-ai does not abort
@@ -518,6 +502,8 @@ class LocalVlmParser:
         is_cancelled: Callable[[], bool] | None,
         on_retry: Callable[[int, int, int, float, Exception], None] | None,
     ) -> ParsedPage:
+        from pydantic_ai import BinaryContent
+
         if is_cancelled and is_cancelled():
             raise LocalVlmCancelled("解析任务已取消")
         png_bytes, _, _ = await asyncio.to_thread(
@@ -548,7 +534,7 @@ class LocalVlmParser:
             else:
                 # Dense pages (e.g. 2-column bibliography/references) commonly hit 4096 output
                 # tokens and truncate mid-JSON. Expand the token budget and request compact grouping.
-                expanded_tokens = min(32768, max(self.max_output_tokens * 2, 16384))
+                expanded_tokens = min(32768, max(self.connection.max_output_tokens * 2, 16384))
                 active_agent = self._build_agent(
                     model, force_text=True, max_tokens_override=expanded_tokens
                 )
@@ -777,22 +763,13 @@ class LocalVlmParser:
         if self._model_override is not None:
             model = self._model_override
             metadata = {
-                "provider": self.provider,
-                "model": self.model_name,
-                "endpoint_origin": self.base or "override",
+                "provider": self.connection.provider,
+                "model": self.connection.model_name,
+                "endpoint_origin": self.connection.base_url or "override",
             }
         else:
             try:
-                model, http_client, metadata = build_pydantic_ai_model(
-                    provider=self.provider,
-                    model_name=self.model_name,
-                    base_url=self.base,
-                    timeout=self.timeout,
-                    use_proxy=self.use_proxy,
-                    scope="vlm",
-                    role="vlm",
-                    profile_id=self.profile_id,
-                )
+                model, http_client, metadata = build_pydantic_ai_model(self.connection)
             except AIProviderError as error:
                 raise LocalVlmError(str(error)) from error
 
@@ -811,7 +788,7 @@ class LocalVlmParser:
                 return
             payload: dict[str, Any] = {
                 "phase": phase,
-                "backend": f"{self.provider}:{self.model_name}",
+                "backend": f"{self.connection.provider}:{self.connection.model_name}",
                 "done": done_count,
                 "total": total,
                 "chunk": chunk_index,
@@ -886,7 +863,7 @@ class LocalVlmParser:
                     if is_transient_ai_error(error):
                         reason = describe_transient_error(error)
                         result.transient_failures[idx] = (
-                            f"第 {idx + 1} 页遇到{reason}（{self.provider}:{self.model_name}）：{error}"
+                            f"第 {idx + 1} 页遇到{reason}（{self.connection.provider}:{self.connection.model_name}）：{error}"
                         )
                         if is_rate_limit_or_overload_error(error):
                             result.throttled = True
@@ -896,7 +873,7 @@ class LocalVlmParser:
                             detail=f"第 {idx + 1} 页暂时受限（{reason}），已保存已完成页面，稍后自动续跑",
                         )
                     else:
-                        result.fatal_error = f"VLM 解析第 {idx + 1} 页失败（{self.provider}:{self.model_name}）：{error}"
+                        result.fatal_error = f"VLM 解析第 {idx + 1} 页失败（{self.connection.provider}:{self.connection.model_name}）：{error}"
                         break
 
                 if result.fatal_error is not None:
@@ -967,10 +944,10 @@ class LocalVlmParser:
             pages=parsed_pages,
             source_sha256=source_sha256,
             source_name=source_name,
-            parser=f"pydantic-ai:{self.provider}",
+            parser=f"pydantic-ai:{self.connection.provider}",
             config={
-                "provider": self.provider,
-                "model": self.model_name,
+                "provider": self.connection.provider,
+                "model": self.connection.model_name,
                 "render_scale": self.render_scale,
                 "response_format": self.response_format,
             },
@@ -1005,9 +982,9 @@ class LocalVlmParser:
             source_name=source_name,
             metadata=metadata
             or {
-                "provider": self.provider,
-                "model": self.model_name,
-                "endpoint_origin": self.base or "pydantic-ai",
+                "provider": self.connection.provider,
+                "model": self.connection.model_name,
+                "endpoint_origin": self.connection.base_url or "pydantic-ai",
             },
             duration_ms=duration_ms,
         )
@@ -1037,9 +1014,9 @@ class LocalVlmParser:
         resumed = len(existing)
         parsed_map: dict[int, ParsedPage] = dict(existing)
         metadata: dict[str, Any] = {
-            "provider": self.provider,
-            "model": self.model_name,
-            "endpoint_origin": self.base or "pydantic-ai",
+            "provider": self.connection.provider,
+            "model": self.connection.model_name,
+            "endpoint_origin": self.connection.base_url or "pydantic-ai",
         }
 
         for chunk_no, start in enumerate(range(0, len(pending), size), start=1):

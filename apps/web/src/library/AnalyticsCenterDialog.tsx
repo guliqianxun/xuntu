@@ -9,10 +9,12 @@ import { FOOTPRINT_DEFAULTS, FootprintsPane, type FootprintPreferences } from '.
 import type { ReadingPlace } from '../reader/reading-place';
 import { TaskCenterContent, type TaskCenterWebJob } from './TaskCenterDialog';
 import { UsageHabitsPane } from './UsageHabitsPane';
+import { TrialTag } from '../app/TrialTag';
+import { TopicCanvasesPane } from './TopicCanvasesPane';
 import type { LibraryPaper } from './library-state';
 
 export type AnalyticsTab =
-  'overview' | 'comparison' | 'insights' | 'footprints' | 'usage' | 'tasks';
+  'overview' | 'comparison' | 'canvases' | 'insights' | 'footprints' | 'usage' | 'tasks';
 export type LibraryHealthFilter = 'unfiled' | 'missing_pdf' | 'incomplete_metadata';
 
 const EMPTY_CANCELLING_IDS = new Set<string>();
@@ -198,6 +200,7 @@ export function AnalyticsCenterDialog({
           items={[
             { id: 'overview', label: '馆藏与研读概览', disabled: comparisonBusy },
             { id: 'comparison', label: '多篇对比矩阵', disabled: comparisonBusy },
+            { id: 'canvases', label: '专题画布', badge: <TrialTag />, disabled: comparisonBusy },
             { id: 'insights', label: '概念与待解问题洞察', disabled: comparisonBusy },
             { id: 'footprints', label: '足迹', disabled: comparisonBusy },
             { id: 'usage', label: '使用习惯', disabled: comparisonBusy },
@@ -652,6 +655,8 @@ export function AnalyticsCenterDialog({
           refreshKey={footprintsRefresh}
         />
       )}
+
+      {tab === 'canvases' && <TopicCanvasesPane />}
 
       {tab === 'usage' && <UsageHabitsPane />}
 

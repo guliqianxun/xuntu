@@ -1,12 +1,22 @@
 """Library organization is independent of immutable PDFs and reading workspaces."""
 
 import sqlite3
+import threading
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
+
+# Cleared while the startup library scan runs: it may write the Zotero sync and bump the
+# organization version, so a client reading the version before that would get a 409.
+STARTUP_SYNC_DONE = threading.Event()
+STARTUP_SYNC_DONE.set()
+
+
+def wait_for_startup_sync() -> None:
+    STARTUP_SYNC_DONE.wait()
 
 
 def init_organization(db: sqlite3.Connection) -> None:
@@ -113,7 +123,7 @@ class MembershipChange(VersionedChange):
 
 
 def create_organization_router(connect: Callable[[], sqlite3.Connection]) -> APIRouter:
-    router = APIRouter(prefix="/api")
+    router = APIRouter(prefix="/api", dependencies=[Depends(wait_for_startup_sync)])
 
     @contextmanager
     def change(base_version: int) -> Iterator[sqlite3.Connection]:

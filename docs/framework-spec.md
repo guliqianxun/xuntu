@@ -339,12 +339,12 @@ erDiagram
 1. **本机进程与局域网防护（已落地加固）**：
    - **防 DNS 重绑定（Host Allowlist）**：HTTP 入口强制校验 `Host` 请求头（默认仅允许 `127.0.0.1`、`localhost`、`[::1]` 及显式配置的 `XUNTU_BIND_HOST` / `XUNTU_ALLOWED_HOSTS`），阻断恶意网页通过 DNS 重绑定读取本机文献库。
    - **跨站写入防护**：写方法强制校验 `Origin` 与受信任请求基址一致；桌面端 Sidecar 模式下可进一步绑定每次启动随机生成的本机会话令牌。
-   - **环境密钥源绑定（Origin-Bound Credentials）**：启动环境配置 `XUNTU_MODEL_API_KEY` 与 `XUNTU_MODEL_BASE_URL`（或 `XUNTU_MODEL_ALLOWED_ORIGINS`）时，运行期若将 `model_url` 改为异源地址，服务端拒绝附带环境密钥。
+   - **密钥源绑定（Origin-Bound Credentials）**：每个模型密钥只发往填写它时的服务地址。设置里保存的密钥连同地址存在 `.credentials.json`，改地址或导入迁移包后要重新填写；环境变量里的密钥由 `_BASE_URL` 或 `_ALLOWED_ORIGINS` 指定地址，没指定就不发送。
 2. **网页抓取与零信任渲染边界**：
    - **SSRF 防护**：本机 URL 抓取器在解析后校验目标 IP，拒绝环回地址、私网段、链路本地与云元数据地址，仅允许 `http/https`。
    - **XSS 零信任渲染**：前端 `WebArticleReader` 绝不使用 `dangerouslySetInnerHTML` 渲染原始 HTML，仅通过 React 组件树渲染受检的 `WebBlock` AST；公式经 KaTeX 安全模式离线渲染。
 3. **桌面系统凭据保管**：
-   - 姿态 A 桌面端接入操作系统原生凭据库（Windows Credential Manager / macOS Keychain / Secret Service）保存可选的解析或模型 API Key，不以明文落盘至 `xuntu.sqlite3` 或备份包。
+   - 姿态 A 桌面端接入操作系统原生凭据库（Windows Credential Manager / macOS Keychain / Secret Service）保存可选的解析或模型 API Key，不以明文落盘至 `xuntu.sqlite3` 或备份包。（尚未实现。现在保存在数据目录的 `.credentials.json`：Windows 上加密，其他系统上是明文，复制整个数据目录会带上，见[数据备份与恢复](backup-and-restore.md)。）
 
 ---
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import time
 from collections.abc import Callable
@@ -15,18 +14,20 @@ from typing import Any
 import httpx2
 
 from xuntu.core.ai_provider import (
-    DEFAULT_XUNTU_CLOUD_ORIGIN,
     XUNTU_CLIENT_VERSION,
     AIProviderError,
     default_origin_for_provider,
     endpoint_origin,
     resolve_ai_api_key,
+    service_address,
 )
 from xuntu.parsing.web_snapshot import WebSnapshotError, validate_public_url
 
 MAX_RESULT_BYTES = 32 * 1024 * 1024
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+NO_ADDRESS_MESSAGE = "没有填写云端解析服务地址，没有发送请求；请在「设置 → 解析服务」填写，用环境变量配置的请设置 XUNTU_CLOUD_BASE_URL 后重启服务"
 
 
 class CloudParseError(RuntimeError):
@@ -91,11 +92,11 @@ class CloudParseClient:
         ):
             settings_values = settings_values["values"]
 
-        raw_url = (
-            str(settings_values.get("cloud_parse_url") or "").strip()
-            or os.getenv("XUNTU_CLOUD_BASE_URL", "").strip()
-            or DEFAULT_XUNTU_CLOUD_ORIGIN
-        ).rstrip("/")
+        raw_url = service_address(
+            settings_values.get("cloud_parse_url")
+        ) or default_origin_for_provider("xuntu_cloud")
+        if not raw_url:
+            raise CloudParseError(NO_ADDRESS_MESSAGE)
         if raw_url.endswith("/v1"):
             self.base_url = raw_url[:-3].rstrip("/")
             self.v1_url = raw_url
@@ -125,44 +126,29 @@ class CloudParseClient:
             raise CloudParseError(str(error)) from error
 
     def _resolve_api_key(self, settings_values: dict[str, Any]) -> str:
-        try:
-            key = resolve_ai_api_key("xuntu_cloud", self.v1_url, scope="vlm")
-        except AIProviderError as error:
-            raise CloudParseError(str(error)) from error
-        if key:
-            return key
-        target_origin = endpoint_origin(
-            self.base_url, error_cls=CloudParseError, message="云端解析服务地址源无效"
-        )
-        raw_models = settings_values.get("ai_models")
-        if isinstance(raw_models, list):
-            for item in raw_models:
-                if not isinstance(item, dict) or item.get("provider") != "xuntu_cloud":
-                    continue
-                pid = str(item.get("id") or "").strip()
-                if not pid:
-                    continue
-                prof_origin_raw = str(
-                    item.get("base_url") or ""
-                ).strip() or default_origin_for_provider("xuntu_cloud")
-                try:
-                    prof_origin = endpoint_origin(prof_origin_raw, error_cls=CloudParseError)
-                except CloudParseError:
-                    continue
-                if prof_origin != target_origin:
-                    continue
-                try:
-                    key = resolve_ai_api_key(
-                        "xuntu_cloud",
-                        self.v1_url,
-                        scope="vlm",
-                        profile_id=pid,
-                        bound_profile_origin=prof_origin_raw,
-                    )
-                except AIProviderError as error:
-                    raise CloudParseError(str(error)) from error
-                if key:
-                    return key
+        """The shared cloud key, or that of a cloud configuration, whichever is for this address.
+
+        A configuration's key for another address is no reason to refuse: it was never meant here.
+        """
+        profile_ids = [
+            str(item.get("id") or "")
+            for item in settings_values.get("ai_models") or []
+            if isinstance(item, dict) and item.get("provider") == "xuntu_cloud"
+        ]
+        refused: AIProviderError | None = None
+        for profile_id in [None, *profile_ids]:
+            try:
+                key = resolve_ai_api_key(
+                    "xuntu_cloud", self.v1_url, scope="vlm", profile_id=profile_id
+                )
+            except AIProviderError as error:
+                if profile_id is None:
+                    refused = error
+                continue
+            if key:
+                return key
+        if refused is not None:
+            raise CloudParseError(str(refused)) from refused
         return ""
 
     def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:

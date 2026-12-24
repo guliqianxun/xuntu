@@ -1,16 +1,22 @@
 """The workbench: materials and their snapshots, highlights, pinned anchors, reading guides and
-what they are made of (claims, arguments, comparisons, relations, evidence), canvas layouts.
+what they are made of (claims, arguments, comparisons, relations, evidence), canvas layouts; and
+the comparison matrices the reader built across papers (#39).
 
 Merged in foreign-key order. A guide kept here keeps its own claims and evidence; when both sides
 changed one since their last exchange, the one not kept is saved beside the paper as a conflict.
+A matrix spans papers: it comes in only when every one of them is here, the newer one winning.
 """
 
 from __future__ import annotations
 
+import json
+import math
 import sqlite3
+from typing import Any
 
+from xuntu.knowledge.multi_paper import STORED_COLUMNS, STORED_ROWS, ensure_comparison_schema
 from xuntu.knowledge.workbench_store import WorkbenchStore
-from xuntu.migration.common import Export, Merge, fetch_dicts
+from xuntu.migration.common import PAPER_ID_RE, Export, Merge, fetch_dicts
 from xuntu.migration_sync import Conflict, both_changed
 
 TABLES = (
@@ -26,11 +32,13 @@ TABLES = (
     "comparisons",
     "relations",
     "canvas_layouts",
+    "comparison_matrices",
 )
 
 
 def ensure(db: sqlite3.Connection) -> None:
     WorkbenchStore.initialize(db)
+    ensure_comparison_schema(db)
 
 
 def export(db: sqlite3.Connection, export: Export) -> None:
@@ -48,6 +56,7 @@ def export(db: sqlite3.Connection, export: Export) -> None:
             "comparisons": fetch_dicts(db, "comparisons", "material_id, sort_order, id"),
             "relations": fetch_dicts(db, "relations", "material_id, scope_id, id"),
             "canvas_layouts": fetch_dicts(db, "canvas_layouts", "scope_key"),
+            "comparison_matrices": fetch_dicts(db, "comparison_matrices", "created_at, id"),
         }
     )
 
@@ -59,9 +68,9 @@ def merge(db: sqlite3.Connection, merge: Merge) -> None:
     changed_web_snapshots: set[str] = set()
 
     for row in tables.get("materials") or []:
-        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+        mid = row.get("id") if isinstance(row, dict) else None
+        if not isinstance(mid, str) or mid not in merge.paper_ids:
             continue
-        mid = row["id"]
         cur = db.execute("SELECT updated_at FROM materials WHERE id = ?", (mid,)).fetchone()
         if cur is None:
             db.execute(
@@ -516,3 +525,83 @@ def merge(db: sqlite3.Connection, merge: Merge) -> None:
             """,
             (f"web-highlights:{snapshot_id}", snapshot_to_material[snapshot_id]),
         )
+
+    for row in tables.get("comparison_matrices") or []:
+        matrix = _matrix(row, merge.paper_ids)
+        if matrix is not None:
+            db.execute(
+                """
+                INSERT INTO comparison_matrices(
+                    id, title, paper_ids_json, focus_question, columns_json, rows_json,
+                    synthesis_markdown, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    title = excluded.title,
+                    paper_ids_json = excluded.paper_ids_json,
+                    focus_question = excluded.focus_question,
+                    columns_json = excluded.columns_json,
+                    rows_json = excluded.rows_json,
+                    synthesis_markdown = excluded.synthesis_markdown,
+                    updated_at = excluded.updated_at
+                WHERE excluded.updated_at > comparison_matrices.updated_at
+                """,
+                matrix,
+            )
+
+
+def _finite_json(text: Any) -> Any:
+    """JSON whose numbers are all finite: the API cannot send NaN or Infinity back."""
+
+    def refuse(literal: str) -> float:
+        raise ValueError(literal)
+
+    def finite(literal: str) -> float:
+        value = float(literal)
+        return value if math.isfinite(value) else refuse(literal)
+
+    return json.loads(text, parse_constant=refuse, parse_float=finite)
+
+
+def _matrix(row: Any, paper_ids: set[str]) -> tuple[Any, ...] | None:
+    """A bundle's matrix as stored here, or None when one of its papers is not here or it would
+    not read back: the reader lists every matrix in one response, and opens and exports each."""
+    if not isinstance(row, dict):
+        return None
+    try:
+        papers = _finite_json(row["paper_ids_json"])
+        STORED_COLUMNS.validate_python(_finite_json(row["columns_json"]))
+        rows = STORED_ROWS.validate_python(_finite_json(row["rows_json"]))
+        times = row["created_at"], row["updated_at"]
+        created_at, updated_at = (float(t) for t in times)
+    # A pydantic ValidationError is a ValueError.
+    except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
+        return None
+    texts = (
+        row.get("id"),
+        row.get("title"),
+        row.get("focus_question", ""),
+        row.get("synthesis_markdown", ""),
+    )
+    if not (
+        all(isinstance(text, str) for text in texts)
+        and PAPER_ID_RE.fullmatch(row["id"])  # it names a download, so the same safe characters
+        and not any(isinstance(t, bool) for t in times)
+        and math.isfinite(created_at)
+        and math.isfinite(updated_at)
+        and isinstance(papers, list)
+        and papers
+        and all(isinstance(pid, str) and pid in paper_ids for pid in papers)
+        and all(matrix_row.paper_id in papers for matrix_row in rows)  # export looks each one up
+    ):
+        return None
+    return (
+        row["id"],
+        row["title"],
+        row["paper_ids_json"],
+        row.get("focus_question", ""),
+        row["columns_json"],
+        row["rows_json"],
+        row.get("synthesis_markdown", ""),
+        created_at,
+        updated_at,
+    )

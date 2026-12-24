@@ -6,12 +6,14 @@ import { AI_SETTINGS_EVENT, OPEN_SETTINGS_EVENT } from '../app/ServerSettings';
 import { loadFootprints } from '../app/useXunzhiGrowth';
 import { XunzhiHead } from '../app/XunzhiFigure';
 import { cartLine } from '../app/xunzhi-growth';
+import { fillPrompt, frameFilled, type FillFrame } from '../app/xunzhi-fill';
 import { emitRssChanged } from '../library/rss-types';
 import type { WebImportJob } from '../library/WebImportDialog';
 import { RichMarkdownView, type RichCitationRef } from '../ui';
 import { MathView } from '../ui/MathView';
 import { LATEX_MACROS_CHANGED, useLatexMacros } from '../ui/latex-macros';
 import { dropConversation, keepConversation, useKeptConversations } from './kept-conversations';
+import { candidateRows, fillConfirm, keepList } from './topic-fill';
 import './pi-agent.css';
 
 type AgentPackInfo = {
@@ -366,6 +368,116 @@ function LatexMacrosPreview({ payload }: { payload: Record<string, unknown> }) {
   );
 }
 
+/** A fill proposal (#57): every excerpt with its paper, page and year, each one to keep or not;
+ *  confirmed only from the canvas's own page, where nothing of the source is open and stale. */
+function FillProposal({
+  proposal,
+  busy,
+  canvasOnScreen,
+  kept,
+  onTick,
+  onConfirm,
+  onDismiss,
+  onOpenSource,
+}: {
+  proposal: ActionProposal;
+  busy: boolean;
+  canvasOnScreen: string | null;
+  kept: Set<string> | undefined;
+  onTick: (next: Set<string>) => void;
+  onConfirm: (keep: string[] | undefined) => void;
+  onDismiss: () => void;
+  /** An excerpt's source pressed: its paper opens in this window, at its page if it has one. */
+  onOpenSource: (paperId: string, page: number | null) => void;
+}) {
+  const rows = candidateRows(proposal.payload);
+  const ticked = kept ?? new Set(rows.map((row) => row.id));
+  const pending = proposal.status === 'pending';
+  const button = fillConfirm(proposal.payload, canvasOnScreen, ticked);
+  const dropped = Number(proposal.payload.dropped ?? 0);
+  const titled = String(proposal.payload.frame_title ?? '');
+  // A frame without a title is named the way the canvas names it, in the interface's language.
+  const frameTitle = titled === '未命名的框' ? '未命名的框' : titled;
+  const result = proposal.result ?? {};
+  return (
+    <div className="pi-agent-fill">
+      <ul className="pi-agent-fill-list">
+        {rows.map((row) => (
+          <li key={row.id} className={ticked.has(row.id) ? '' : 'is-off'}>
+            <label>
+              {pending && (
+                <input
+                  type="checkbox"
+                  checked={ticked.has(row.id)}
+                  disabled={busy}
+                  onChange={(event) => {
+                    const next = new Set(ticked);
+                    if (event.target.checked) next.add(row.id);
+                    else next.delete(row.id);
+                    onTick(next);
+                  }}
+                />
+              )}
+              <span className="pi-agent-fill-body">
+                <q>{row.quote}</q>
+                <span className="pi-agent-fill-meta">
+                  <button
+                    type="button"
+                    className="pi-agent-ext-link"
+                    onClick={() => onOpenSource(row.paper_id, row.page)}
+                  >
+                    {row.where}
+                  </button>
+                  <span className={row.year_from === null ? 'is-none' : ''}>{row.when}</span>
+                </span>
+                {row.note && <span className="pi-agent-fill-note">{row.note}</span>}
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      {dropped > 0 && (
+        <p className="pi-agent-fill-dropped">
+          还有 {dropped} 条没对上原文，没有列出来，原因见上面的「检索与工具过程」
+        </p>
+      )}
+      {proposal.status === 'executed' && (
+        <p className="pi-agent-fill-done">
+          已放进框「{frameTitle}」{Number(result.cards ?? 0)} 张卡；原文上新存{' '}
+          {Number(result.new_highlights ?? 0)} 条高亮，用了 {Number(result.reused_highlights ?? 0)}{' '}
+          条原有的
+        </p>
+      )}
+      {pending && (
+        <>
+          <p className="pi-agent-fill-what">
+            确认以后，每条摘录先在原文上存成一条高亮，再放进框里。
+          </p>
+          <div className="pi-agent-proposal-actions">
+            <button
+              type="button"
+              className="pi-agent-small-btn is-primary"
+              disabled={busy || button.disabled}
+              onClick={() => onConfirm(keepList(proposal.payload, ticked))}
+            >
+              {busy ? '正在放…' : button.label}
+            </button>
+            <button
+              type="button"
+              className="pi-agent-small-btn"
+              disabled={busy}
+              onClick={onDismiss}
+            >
+              忽略
+            </button>
+          </div>
+          {button.reason && <p className="pi-agent-fill-why">{button.reason}</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
 function proposalStatusText(status: ActionProposal['status']): string {
   switch (status) {
     case 'pending':
@@ -484,6 +596,9 @@ export function PiAgentDrawer({
   onClose,
   xunzhiShown = false,
   onOpenFootprints,
+  fillFrame = null,
+  onDropFillFrame,
+  canvasOnScreen = null,
 }: {
   currentPaperId: string | null;
   currentPaperTitle?: string | null;
@@ -496,6 +611,11 @@ export function PiAgentDrawer({
   /** 寻之 shown as the horse with its cart (the app preference), as in the toolbar. */
   xunzhiShown?: boolean;
   onOpenFootprints?: () => void;
+  /** The canvas frame this conversation fills (#57), until the reader drops it. */
+  fillFrame?: FillFrame | null;
+  onDropFillFrame?: () => void;
+  /** The canvas whose page is on screen, if one is: only there can a fill be confirmed. */
+  canvasOnScreen?: string | null;
 }) {
   const [capabilities, setCapabilities] = useState<AgentCapabilities | null>(
     () => agentCache.capabilities,
@@ -520,6 +640,9 @@ export function PiAgentDrawer({
   const [queuingUrls, setQueuingUrls] = useState<Set<string>>(() => new Set());
   const [queuedUrls, setQueuedUrls] = useState<Set<string>>(() => new Set());
   const [confirmDeleteSession, setConfirmDeleteSession] = useState(false);
+  /** Per fill proposal, the excerpts still ticked; one not in here has all of them. */
+  const [ticked, setTicked] = useState<Map<string, Set<string>>>(() => new Map());
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const pendingDeltaRef = useRef('');
@@ -547,6 +670,21 @@ export function PiAgentDrawer({
   useEffect(() => {
     setConfirmDeleteSession(false);
   }, [activeSessionId]);
+
+  // Asked from a frame (#57): the input starts with what to look for, ready to go on with. Each
+  // press of 「寻之填框…」 is a new object, so pressing it again starts the input again.
+  useEffect(() => {
+    if (!fillFrame) return;
+    const prompt = fillPrompt(fillFrame.frameTitle);
+    agentCache.draftInput = prompt;
+    setInput(prompt);
+    window.requestAnimationFrame(() => {
+      const field = inputRef.current;
+      if (!field) return;
+      field.focus();
+      field.setSelectionRange(prompt.length, prompt.length);
+    });
+  }, [fillFrame]);
 
   useEffect(() => {
     if (!confirmDeleteSession) return;
@@ -732,6 +870,9 @@ export function PiAgentDrawer({
       session_id: activeSessionId,
       message: prompt,
       current_paper_id: currentPaperId,
+      ...(fillFrame
+        ? { topic_frame: { space_id: fillFrame.spaceId, frame_id: fillFrame.frameId } }
+        : {}),
     });
 
     const fallbackToJsonChat = async () =>
@@ -961,15 +1102,18 @@ export function PiAgentDrawer({
     });
   }
 
-  async function confirmProposal(proposalId: string) {
+  async function confirmProposal(proposalId: string, keep?: string[]) {
     setActingProposalIds((prev) => new Set(prev).add(proposalId));
     setError('');
     try {
       const res = await api<ProposalConfirmResponse>(
         `/agent/proposals/${encodeURIComponent(proposalId)}/confirm`,
-        { method: 'POST' },
+        { method: 'POST', ...(keep ? { body: JSON.stringify({ keep }) } : {}) },
       );
       updateProposalInMessages(res.proposal);
+      if (res.proposal.action_type === 'fill_topic_frame') {
+        frameFilled({ spaceId: String(res.proposal.payload.space_id ?? '') });
+      }
       if (res.organization_changed) onOrganizationChanged();
       if (res.papers_changed) onPapersChanged();
       if (
@@ -1464,30 +1608,54 @@ export function PiAgentDrawer({
                               </span>
                             </div>
                             <p className="pi-agent-proposal-summary">{serverText(prop.summary)}</p>
-                            <ProposalPayloadPreview proposal={prop} />
+                            {prop.action_type === 'fill_topic_frame' ? (
+                              <FillProposal
+                                proposal={prop}
+                                busy={busy}
+                                canvasOnScreen={canvasOnScreen}
+                                kept={ticked.get(prop.proposal_id)}
+                                onTick={(next) =>
+                                  setTicked((all) => new Map(all).set(prop.proposal_id, next))
+                                }
+                                onConfirm={(keep) => void confirmProposal(prop.proposal_id, keep)}
+                                onDismiss={() => void dismissProposal(prop.proposal_id)}
+                                onOpenSource={(paperId, page) =>
+                                  page !== null && onJumpToCitation
+                                    ? onJumpToCitation(paperId, {
+                                        kind: 'page',
+                                        page,
+                                        label: `p.${page}`,
+                                      })
+                                    : onOpenPaper(paperId)
+                                }
+                              />
+                            ) : (
+                              <ProposalPayloadPreview proposal={prop} />
+                            )}
                             {prop.error && (
                               <div className="pi-agent-proposal-err">{serverText(prop.error)}</div>
                             )}
-                            {prop.status === 'pending' && (
-                              <div className="pi-agent-proposal-actions">
-                                <button
-                                  type="button"
-                                  className="pi-agent-small-btn is-primary"
-                                  disabled={busy}
-                                  onClick={() => void confirmProposal(prop.proposal_id)}
-                                >
-                                  {busy ? '执行中…' : '确认执行'}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="pi-agent-small-btn"
-                                  disabled={busy}
-                                  onClick={() => void dismissProposal(prop.proposal_id)}
-                                >
-                                  取消
-                                </button>
-                              </div>
-                            )}
+                            {prop.status === 'pending' &&
+                              prop.action_type !== 'fill_topic_frame' && (
+                                <div className="pi-agent-proposal-actions">
+                                  <button
+                                    type="button"
+                                    className="pi-agent-small-btn is-primary"
+                                    disabled={busy}
+                                    onClick={() => void confirmProposal(prop.proposal_id)}
+                                  >
+                                    {busy ? '执行中…' : '确认执行'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="pi-agent-small-btn"
+                                    disabled={busy}
+                                    onClick={() => void dismissProposal(prop.proposal_id)}
+                                  >
+                                    取消
+                                  </button>
+                                </div>
+                              )}
                           </div>
                         );
                       })}
@@ -1508,6 +1676,14 @@ export function PiAgentDrawer({
             当前阅读：{currentPaperTitle || currentPaperId}
           </div>
         )}
+        {fillFrame && (
+          <div className="pi-agent-context-pill is-fill" title={fillFrame.spaceTitle}>
+            <span>填框：{fillFrame.frameTitle}</span>
+            <button type="button" aria-label="不再填这个框" onClick={() => onDropFillFrame?.()}>
+              ×
+            </button>
+          </div>
+        )}
         {error && (
           <div className="pi-agent-error" role="alert">
             <span>{error}</span>
@@ -1523,6 +1699,7 @@ export function PiAgentDrawer({
         )}
         <div className="pi-agent-composer">
           <textarea
+            ref={inputRef}
             rows={2}
             value={input}
             placeholder="输入检索需求、分类整理目标或 arXiv 发现指令（Enter 发送）…"

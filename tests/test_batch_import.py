@@ -13,8 +13,9 @@ from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 
 from xuntu import main
+from xuntu.library import web_import_jobs
+from xuntu.parsing import doi_lookup
 from xuntu.parsing.web_snapshot import SSRFBlockedError, WebSnapshotError
-from xuntu.reader import web_reader
 
 
 def _make_pdf_bytes(marker: str) -> bytes:
@@ -51,30 +52,30 @@ def _mock_public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_parse_batch_import_line_formats(monkeypatch: pytest.MonkeyPatch) -> None:
     _mock_public_dns(monkeypatch)
-    d1 = web_reader.parse_batch_import_line("1. 10.1038/s41586-023-06185-3.")
+    d1 = doi_lookup.parse_batch_import_line("1. 10.1038/s41586-023-06185-3.")
     assert d1["kind"] == "doi"
     assert d1["doi"] == "10.1038/s41586-023-06185-3"
 
-    d2 = web_reader.parse_batch_import_line("doi: 10.1175/WAF-D-22-0123.1")
+    d2 = doi_lookup.parse_batch_import_line("doi: 10.1175/WAF-D-22-0123.1")
     assert d2["kind"] == "doi"
     assert d2["doi"] == "10.1175/WAF-D-22-0123.1"
 
-    d3 = web_reader.parse_batch_import_line("https://dx.doi.org/10.1038/s41586-023-06185-3")
+    d3 = doi_lookup.parse_batch_import_line("https://dx.doi.org/10.1038/s41586-023-06185-3")
     assert d3["dedupe_key"] == d1["dedupe_key"]
 
-    a1 = web_reader.parse_batch_import_line("- arXiv:2307.09288v2")
+    a1 = doi_lookup.parse_batch_import_line("- arXiv:2307.09288v2")
     assert a1["kind"] == "arxiv"
     assert a1["arxiv_id"] == "2307.09288v2"
     assert a1["dedupe_key"] == "arxiv:2307.09288"
 
-    p1 = web_reader.parse_batch_import_line("https://example.org/files/paper.pdf")
+    p1 = doi_lookup.parse_batch_import_line("https://example.org/files/paper.pdf")
     assert p1["kind"] == "pdf_url"
 
     with pytest.raises(SSRFBlockedError):
-        web_reader.parse_batch_import_line("http://127.0.0.1:8080/internal.pdf")
+        doi_lookup.parse_batch_import_line("http://127.0.0.1:8080/internal.pdf")
 
     with pytest.raises(WebSnapshotError):
-        web_reader.parse_batch_import_line("not a valid identifier")
+        doi_lookup.parse_batch_import_line("not a valid identifier")
 
 
 def test_batch_import_doi_oa_pdf_stub_attach_direct_pdf_and_collection(
@@ -119,7 +120,8 @@ def test_batch_import_doi_oa_pdf_stub_attach_direct_pdf_and_collection(
             return url, "application/pdf", direct_pdf
         raise WebSnapshotError(f"unexpected url {url}")
 
-    monkeypatch.setattr(web_reader, "fetch_safe_url", fake_fetch)
+    monkeypatch.setattr(web_import_jobs, "fetch_safe_url", fake_fetch)
+    monkeypatch.setattr(doi_lookup, "fetch_safe_url", fake_fetch)
 
     with TestClient(main.app) as client:
         org = client.post(
@@ -226,7 +228,8 @@ def test_doi_crossref_fallback_when_openalex_unavailable(
             return url, "application/json", body
         raise WebSnapshotError(f"unexpected url {url}")
 
-    monkeypatch.setattr(web_reader, "fetch_safe_url", fake_fetch)
+    monkeypatch.setattr(web_import_jobs, "fetch_safe_url", fake_fetch)
+    monkeypatch.setattr(doi_lookup, "fetch_safe_url", fake_fetch)
 
     with TestClient(main.app) as client:
         resp = client.post("/api/web/import-batch", json={"items": ["10.5555/cr.9"]})

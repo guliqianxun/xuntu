@@ -61,6 +61,7 @@ export function FigureEditorDialog({
   target,
   onClose,
   onSendToGuide,
+  onSendToCanvas,
   onSaved,
   onAdjustPdfBox,
   onAiRefinePdfBox,
@@ -69,6 +70,8 @@ export function FigureEditorDialog({
   target: FigureEditorTarget;
   onClose: () => void;
   onSendToGuide?: (summaryText: string) => void;
+  /** 「送入专题画布…」 (#54): what the picture is of, when it is a highlight or a figure entry. */
+  onSendToCanvas?: (from: Element) => void;
   onSaved?: (targetKey: string, overlay: ImageAnnotationOverlay) => void;
   onAdjustPdfBox?: () => void;
   onAiRefinePdfBox?: () => Promise<boolean | void> | void;
@@ -742,6 +745,15 @@ export function FigureEditorDialog({
                 onClick={() => onSendToGuide(buildAnnotationSummary())}
               >
                 关联到框架
+              </button>
+            )}
+            {onSendToCanvas && (
+              <button
+                type="button"
+                className="button small"
+                onClick={(event) => onSendToCanvas(event.currentTarget)}
+              >
+                送入专题画布…
               </button>
             )}
             <button type="button" className="button small" onClick={() => void copyAnnotatedPng()}>

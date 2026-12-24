@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 import time
@@ -11,12 +10,13 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from xuntu.core import reading_events, reading_time
+from xuntu.core import paper_records, reading_events, reading_time
+from xuntu.core.paper_types import PaperRecord
 from xuntu.library.metadata_extractor import format_paper_bibtex
-from xuntu.library.organization import bump_version, organization
+from xuntu.library.organization import bump_version, organization, wait_for_startup_sync
 from xuntu.library.paper_hierarchy import delete_paper_cascade
 from xuntu.library.paper_store import PaperStore
 
@@ -49,7 +49,7 @@ def create_paper_batch_router(
     *,
     data_root: Callable[[], Path],
     connect: Callable[[], sqlite3.Connection],
-    get_paper: Callable[[str], dict[str, Any]],
+    get_paper: Callable[[str], PaperRecord],
     cancel_parse: Callable[[str], Any] | None = None,
 ) -> APIRouter:
     """Create atomic batch action endpoints for the library contextual batch bar."""
@@ -62,10 +62,9 @@ def create_paper_batch_router(
         now = time.time()
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT payload FROM papers WHERE id = ?", (ident,)).fetchone()
-            if row is None:
+            paper = paper_records.load(db, ident)
+            if paper is None:
                 raise HTTPException(404, "论文不存在")
-            paper = json.loads(row["payload"])
             paper["last_opened_at"] = now
             PaperStore._save(db, paper)
         # Opening is reading (寻之's cart), once a day in the reader's own date. The document is
@@ -138,7 +137,7 @@ def create_paper_batch_router(
                 deleted_all.append(sid)
         return {"deleted_ids": list(dict.fromkeys(deleted_all))}
 
-    @router.post("/organization/batch-memberships")
+    @router.post("/organization/batch-memberships", dependencies=[Depends(wait_for_startup_sync)])
     def batch_memberships(body: BatchMembershipsBody) -> dict[str, Any]:
         unique_papers = list(dict.fromkeys(pid.strip() for pid in body.paper_ids if pid.strip()))
         unique_collections = list(

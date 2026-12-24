@@ -498,6 +498,7 @@ import {
       if (name === '../reader/ReaderIcon') return { ReaderIcon: 'icon-stub' };
       if (name === '../app/usage') return { track: () => {} };
       if (name === '../app/clipboard') return { copyTextToClipboard: async () => true };
+      if (name === '../app/SendToCanvas') return { askSendToCanvas: () => {} };
       throw new Error(`Unexpected dependency ${name}`);
     },
   });

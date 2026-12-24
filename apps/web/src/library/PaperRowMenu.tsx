@@ -8,6 +8,7 @@ import type { LibraryPaper, Organization } from './library-state';
 import { PaperFieldsDialog } from './PaperFieldsDialog';
 import { syncInboxPopoverPosition } from './popover-position';
 import { VerdictGradesDialog } from './VerdictGradesDialog';
+import '../ui/popover.css';
 
 export type RowMenuTarget = { paper: LibraryPaper; childCount: number };
 
@@ -82,6 +83,7 @@ export function PaperRowMenu({
   refresh,
   saveOrganization,
   expandItem,
+  onSendToCanvas,
 }: {
   menuTarget: RowMenuTarget | null;
   rowPopoverRef: RefObject<HTMLDivElement | null>;
@@ -99,6 +101,7 @@ export function PaperRowMenu({
   refresh: () => void;
   saveOrganization: (value: Organization) => void;
   expandItem: (paperId: string) => void;
+  onSendToCanvas: (paperIds: string[]) => void;
 }) {
   const [editingPaper, setEditingPaper] = useState<LibraryPaper | null>(null);
   const [attachingPaper, setAttachingPaper] = useState<LibraryPaper | null>(null);
@@ -193,6 +196,18 @@ export function PaperRowMenu({
               }}
             >
               <span>编辑字段…</span>
+            </button>
+            <button
+              type="button"
+              className="popover-menu-item"
+              role="menuitem"
+              onClick={() => {
+                const pid = menuTarget.paper.id;
+                hideRowMenu();
+                onSendToCanvas([pid]);
+              }}
+            >
+              <span>送入专题画布…</span>
             </button>
             {topLevelPapers.length > 1 && (
               <button

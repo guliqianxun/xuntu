@@ -15,7 +15,11 @@ import {
 /** How long a browser that has no place of its own waits for the library's before showing page 1. */
 const LIBRARY_WAIT_MS = 1000;
 
-// PaperReader mounts a separate instance for each PDF identity, including these timers/refs.
+/**
+ * Where a document is read, kept and handed back. A PDF moves to `navigation`'s page; a flowing
+ * document (`identity.blocks`) moves to its `block`, and reports where it is with that block.
+ */
+// Each reader mounts a separate instance for each document identity, including these timers/refs.
 export function useReadingProgress(identity: ReadingIdentity, active: boolean) {
   const [opened] = useState(identity);
   const [initial] = useState(() => readReadingProgress(identity));
@@ -39,6 +43,7 @@ export function useReadingProgress(identity: ReadingIdentity, active: boolean) {
   const [navigation, setNavigation] = useState({
     page,
     fraction: initial.progress?.fraction ?? 0,
+    block: initial.progress?.block_id ?? '',
     request: 0,
   });
   // False only while the first place to show is still being asked for.
@@ -52,12 +57,16 @@ export function useReadingProgress(identity: ReadingIdentity, active: boolean) {
   const here = useRef({ page, fraction: navigation.fraction });
   const current = useRef({ active, zoom, navigationRequest: navigation.request });
   current.current = { active, zoom, navigationRequest: navigation.request };
-  const moveTo = useCallback((next: number, fraction: number) => {
+  const moveTo = useCallback((next: number, fraction: number, block = '') => {
     const request = ++current.current.navigationRequest;
     here.current = { page: next, fraction };
     setPage(next);
-    setNavigation({ page: next, fraction, request });
+    setNavigation({ page: next, fraction, block, request });
     setPlaced(true);
+  }, []);
+  /** The reader moved on their own (a jump the reader makes itself): the library's place is late. */
+  const beginReading = useCallback(() => {
+    reading.current = true;
   }, []);
   const navigate = useCallback(
     (target: number, fraction = 0) => {
@@ -75,6 +84,13 @@ export function useReadingProgress(identity: ReadingIdentity, active: boolean) {
       const value = progressAtPosition(identity, position, current.current);
       if (!value) return;
       here.current = { page: value.page_index + 1, fraction: value.fraction };
+      // A flowing document is laid out again on its own (images, fonts, widths): until the reader
+      // does something, the place it came to rest at stays the one a move is measured from. A PDF
+      // keeps its layout, so a move there is reading.
+      if (identity.blocks && !reading.current) {
+        known.current ??= value;
+        return;
+      }
       const moved = known.current ? !samePlace(known.current, value) : reading.current;
       if (moved || !known.current) known.current = value;
       if (!moved) return;
@@ -95,7 +111,7 @@ export function useReadingProgress(identity: ReadingIdentity, active: boolean) {
         if (!local || !samePlace(local, stored)) {
           known.current = null;
           showZoom(stored.zoom);
-          moveTo(stored.page_index + 1, stored.fraction);
+          moveTo(stored.page_index + 1, stored.fraction, stored.block_id);
         }
         saveBrowserProgress(opened, stored);
       })
@@ -112,9 +128,13 @@ export function useReadingProgress(identity: ReadingIdentity, active: boolean) {
   }, [initial, moveTo, opened]);
   useEffect(() => {
     const flush = () => writers.forEach((writer) => writer.flush());
+    // Input counts once there is something to read: the PDF's pages, or the article.
     const onInput = (event: Event) => {
-      const pane = event.target instanceof Element && event.target.closest('.paper-reader-canvas');
-      if (pane && pane.querySelector('.continuous-pdf-pages')) reading.current = true;
+      const pane =
+        event.target instanceof Element &&
+        event.target.closest('.paper-reader-canvas, .web-reader-scroll');
+      if (pane && pane.querySelector('.continuous-pdf-pages, .web-article-canvas'))
+        reading.current = true;
     };
     const inputs = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const;
     for (const type of inputs)
@@ -138,6 +158,7 @@ export function useReadingProgress(identity: ReadingIdentity, active: boolean) {
     setZoom,
     placed,
     onReadingPosition,
+    beginReading,
     progressNotice: unavailable ? '本次阅读位置无法保存在此浏览器' : '',
   };
 }

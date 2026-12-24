@@ -26,6 +26,7 @@ from fastapi import APIRouter, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from xuntu.core import paper_records
 from xuntu.core.locale import tr
 from xuntu.core.paper_types import paper_media_kind
 
@@ -171,21 +172,15 @@ def collect_library_shape(db: sqlite3.Connection) -> dict[str, int]:
     web_papers = 0
     parsed_papers = 0
     if _table_exists(db, "papers"):
-        for (raw_payload,) in db.execute("SELECT payload FROM papers"):
-            try:
-                payload = json.loads(raw_payload)
-            except (TypeError, ValueError):
-                continue
-            if not isinstance(payload, dict):
-                continue
+        for paper in paper_records.load_all(db).values():
             total_papers += 1
-            kind = paper_media_kind(payload)
+            kind = paper_media_kind(paper)
             if kind == "web":
                 web_papers += 1
                 parsed_papers += 1
             else:
                 pdf_papers += 1
-                if payload.get("state") == "ready":
+                if paper.get("state") == "ready":
                     parsed_papers += 1
 
     return {

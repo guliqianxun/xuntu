@@ -6,15 +6,19 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent
 
-from xuntu.core.paper_types import PublicPaper
+from xuntu.agent.proposal_versions import version_of
+from xuntu.core.errors import Conflict
+from xuntu.core.paper_types import PaperRecord, PublicPaper
+
+if TYPE_CHECKING:
+    from pydantic_ai import Agent
 
 
 class ToolTraceItem(BaseModel):
@@ -76,6 +80,8 @@ class ActionProposal(BaseModel):
     resolved_at: float | None = None
     result: dict[str, Any] | None = None
     error: str | None = None
+    # What confirming would write over, as it was when this was proposed (`proposal_versions`).
+    base_version: str | None = None
 
 
 class ProposalExecutionResult(BaseModel):
@@ -107,12 +113,14 @@ class AgentTurnDeps:
     session_id: str
     connect: Callable[[], sqlite3.Connection]
     data_root: Callable[[], Path]
-    get_paper: Callable[[str], dict[str, Any]]
+    get_paper: Callable[[str], PaperRecord]
     public: PublicPaper
     web_importer: Any | None = None
     # What the user typed this turn: tools may only act on addresses the user supplied.
     user_prompt: str = ""
-    persist_proposal: Callable[[str, str, str, dict[str, Any]], ActionProposal] | None = None
+    # The canvas frame this turn was asked from (#57): what 寻之 fills, never named by the model.
+    topic_frame: dict[str, Any] | None = None
+    persist_proposal: Callable[[ActionProposal], None] | None = None
     trace: list[ToolTraceItem] = field(default_factory=list)
     cited_papers: dict[str, CitedPaperCard] = field(default_factory=dict)
     external_papers: list[ExternalPaperCard] = field(default_factory=list)
@@ -178,19 +186,19 @@ class AgentTurnDeps:
         summary: str,
         payload: dict[str, Any],
     ) -> ActionProposal:
+        proposal = ActionProposal(
+            proposal_id=f"prop_{uuid.uuid4().hex[:16]}",
+            session_id=self.session_id,
+            action_type=action_type,
+            title=title,
+            summary=summary,
+            payload=payload,
+            status="pending",
+            created_at=time.time(),
+            base_version=version_of(self.connect, action_type, payload),
+        )
         if self.persist_proposal is not None:
-            proposal = self.persist_proposal(action_type, title, summary, payload)
-        else:
-            proposal = ActionProposal(
-                proposal_id=f"prop_{uuid.uuid4().hex[:16]}",
-                session_id=self.session_id,
-                action_type=action_type,
-                title=title,
-                summary=summary,
-                payload=payload,
-                status="pending",
-                created_at=time.time(),
-            )
+            self.persist_proposal(proposal)
         with self._lock:
             self.proposals.append(proposal)
         return proposal
@@ -199,30 +207,58 @@ class AgentTurnDeps:
 class PiAgentRegistry:
     """Registry collecting AgentSkillPack modules bound onto each PI Agent run."""
 
-    def __init__(self) -> None:
+    def __init__(self, defaults: Callable[[], list[AgentSkillPack]] | None = None) -> None:
+        # Default packs import pydantic-ai, so they load on first use rather than at startup.
+        self._defaults = defaults
+        self._lock = threading.RLock()
         self._packs: dict[str, AgentSkillPack] = {}
         self._action_handlers: dict[
             str, Callable[[AgentTurnDeps, ActionProposal], ProposalExecutionResult]
         ] = {}
 
     def register(self, pack: AgentSkillPack) -> None:
-        self._packs[pack.pack_id] = pack
-        for action_type in pack.action_types:
-            self._action_handlers[action_type] = pack.execute_proposal
+        with self._lock:
+            self._packs[pack.pack_id] = pack
+            for action_type in pack.action_types:
+                self._action_handlers[action_type] = pack.execute_proposal
+
+    def _load_defaults(self) -> None:
+        with self._lock:
+            if self._defaults is None:
+                return
+            # Defaults first, then whatever was registered before they loaded (e.g. the Pro pack).
+            ordered = [*self._defaults(), *self._packs.values()]
+            self._packs.clear()
+            self._action_handlers.clear()
+            for pack in ordered:
+                self.register(pack)
+            self._defaults = None
 
     def packs(self) -> list[AgentSkillPack]:
-        return list(self._packs.values())
+        self._load_defaults()
+        with self._lock:
+            return list(self._packs.values())
 
-    def bind_tools(self, agent: Agent[AgentTurnDeps, str]) -> None:
-        for pack in self._packs.values():
-            pack.register_tools(agent)
+    def bind_tools(
+        self, agent: Agent[AgentTurnDeps, str], pack_ids: Collection[str] | None = None
+    ) -> None:
+        """Every pack's tools, or only those of `pack_ids` (a turn with one job, #57)."""
+        for pack in self.packs():
+            if pack_ids is None or pack.pack_id in pack_ids:
+                pack.register_tools(agent)
 
     def execute_proposal(
         self, deps: AgentTurnDeps, proposal: ActionProposal
     ) -> ProposalExecutionResult:
+        self._load_defaults()
         handler = self._action_handlers.get(proposal.action_type)
         if handler is None:
             raise ValueError(f"未注册的操作建议类型: {proposal.action_type}")
+        # ponytail: compared right before the write, not in its transaction, so what the reader
+        # changes in that instant is still written over. If it ever matters, compare in there too.
+        version = version_of(deps.connect, proposal.action_type, proposal.payload)
+        if version is not None and version != proposal.base_version:
+            raise Conflict("要改的内容和提出这条建议时对不上了，没有执行；请让寻之重新提一次")
         return handler(deps, proposal)
 
     def capabilities_payload(self) -> list[dict[str, Any]]:
@@ -234,5 +270,5 @@ class PiAgentRegistry:
                 "tool_names": list(pack.tool_names),
                 "action_types": list(pack.action_types),
             }
-            for pack in self._packs.values()
+            for pack in self.packs()
         ]

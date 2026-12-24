@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { copyTextToClipboard } from '../app/clipboard';
 import { citationPreview, type CitationPreview } from './citation-preview';
+import '../ui/popover.css';
 import './citation-hover.css';
 
 const ANCHOR = '--citation-hover-link';

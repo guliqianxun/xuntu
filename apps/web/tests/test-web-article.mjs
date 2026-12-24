@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { load, mount } from './react-stand-in.mjs';
 import {
+  blockAtTop,
   blockPlainText,
   buildWebOutline,
   codeLineTextRanges,
@@ -814,6 +817,229 @@ assert.equal(
   ).length,
   0,
 );
+
+// Where a flowing document is read: the block at the top of the pane and how far into it.
+{
+  const boxes = {
+    a: { top: -300, height: 200 },
+    b: { top: -100, height: 200 },
+    c: { top: 100, height: 50 },
+  };
+  const ids = ['a', 'b', 'c'];
+  assert.deepEqual(
+    blockAtTop(ids, (id) => boxes[id], 0),
+    { block: 'b', offset: 100, fraction: 0.5 },
+  );
+  assert.deepEqual(
+    blockAtTop(ids, (id) => boxes[id], -300),
+    { block: 'a', offset: 0, fraction: 0 },
+  );
+  assert.deepEqual(
+    blockAtTop(ids, (id) => boxes[id], -500),
+    { block: 'a', offset: -200, fraction: 0 },
+    'above the first block: its top',
+  );
+  assert.equal(
+    blockAtTop(ids, (id) => boxes[id], 150),
+    null,
+    'below the last block: nothing',
+  );
+  assert.equal(
+    blockAtTop([], () => undefined, 0),
+    null,
+  );
+  assert.deepEqual(
+    blockAtTop(['a', 'x', 'c'], (id) => boxes[id], 120),
+    { block: 'c', offset: 20, fraction: 0.4 },
+    'a block that is not on the page is passed over',
+  );
+  // …also when it lies at or after the top: what is below it does not hide what is above.
+  assert.equal(blockAtTop(['a', 'x', 'c'], (id) => boxes[id], -150)?.block, 'a');
+  const four = {
+    a: { top: -200, height: 100 },
+    b: { top: -100, height: 160 },
+    d: { top: 60, height: 80 },
+  };
+  assert.equal(blockAtTop(['a', 'b', 'x', 'd'], (id) => four[id], 0)?.block, 'b');
+  assert.equal(
+    blockAtTop(['a', 'b', 'x', 'y'], (id) => four[id], 70),
+    null,
+  );
+  assert.equal(blockAtTop(['x', 'y', 'd'], (id) => four[id], 0)?.block, 'd');
+  // …and when the blocks after it are missing too.
+  assert.equal(blockAtTop(['a', 'x'], (id) => boxes[id], -150)?.block, 'a');
+  assert.equal(blockAtTop(['a', 'x', 'y'], (id) => boxes[id], -150)?.block, 'a');
+  assert.equal(blockAtTop(['a', 'b', 'x', 'y'], (id) => four[id], 0)?.block, 'b');
+  const six = { ...four, c: { top: 60, height: 40 } };
+  assert.equal(blockAtTop(['a', 'b', 'c', 'x', 'y', 'z'], (id) => six[id], 70)?.block, 'c');
+  assert.deepEqual(
+    blockAtTop(['z'], () => ({ top: 10, height: 0 }), 0),
+    { block: 'z', offset: -10, fraction: 0 },
+    'an empty block below the top: its top',
+  );
+  // A long book: the pane's top is found without measuring every block.
+  const many = Array.from({ length: 4096 }, (_, index) => `b-${index}`);
+  let measured = 0;
+  const at = blockAtTop(
+    many,
+    (id) => {
+      measured += 1;
+      return { top: Number(id.slice(2)) * 40 - 100_000, height: 40 };
+    },
+    0,
+  );
+  assert.deepEqual(at, { block: 'b-2500', offset: 0, fraction: 0 });
+  assert.ok(measured <= 14, `measured ${measured} blocks`);
+}
+
+// The web reader keeps its place like a PDF: one progress engine, and an old jump on reopening
+// does not win over where reading went on.
+{
+  const reader = readFileSync(
+    new URL('../src/reader/WebArticleReader.tsx', import.meta.url),
+    'utf8',
+  );
+  const wired = (pattern, what) => assert.ok(pattern.test(reader), what);
+  wired(/\{ paperId, sourceSha256, pageCount: 1, blocks: true \}/, 'its places are blocks');
+  wired(/useReadingProgress\(identity, true\)/, 'one progress engine with the PDF');
+  wired(/useReadingPlace\(\{[^]*?resumes: true,[^]*?\}\);/, 'an old jump does not win');
+  wired(/^(?![^]*const \[zoom, setZoom\] = useState)/, 'zoom is kept with the place');
+}
+
+// The reader's side of keeping its place, run as a hook against a pane and its blocks.
+{
+  const frames = [];
+  const cancelled = [];
+  const { useFlowPlace } = load(
+    '../src/reader/useFlowPlace.ts',
+    { './web-article-state': { blockAtTop } },
+    {
+      requestAnimationFrame: (fn) => frames.push(fn),
+      cancelAnimationFrame: (id) => cancelled.push(id),
+    },
+  );
+  // The pane's top is 100 px down the window; the title takes 80 px before the first block.
+  let scale = 1;
+  const heights = { b0: 50, b1: 100, b2: 200, b3: 100, b4: 300 };
+  const ids = Object.keys(heights);
+  const docTop = (id) => {
+    let y = 80;
+    for (const other of ids) {
+      if (other === id) return y * scale;
+      y += heights[other];
+    }
+  };
+  const pane = {
+    scrollTop: 0,
+    listeners: new Map(),
+    getBoundingClientRect: () => ({ top: 100 }),
+    addEventListener(type, fn) {
+      this.listeners.set(type, fn);
+    },
+    removeEventListener(type, fn) {
+      if (this.listeners.get(type) === fn) this.listeners.delete(type);
+    },
+  };
+  const blocks = new Map(
+    ids.map((id) => [
+      id,
+      {
+        getBoundingClientRect: () => ({
+          top: 100 + docTop(id) - pane.scrollTop,
+          height: heights[id] * scale,
+        }),
+      },
+    ]),
+  );
+  const reported = [];
+  const shown = [];
+  let began = 0;
+  const flow = mount(useFlowPlace, {
+    pane: { current: pane },
+    blocks: { current: blocks },
+    ids,
+    zoom: 1,
+    navigation: { block: 'b2', fraction: 0.5, request: 0 },
+    onReadingPosition: (position) => reported.push(position),
+    beginReading: () => (began += 1),
+    showBlock: (block) => shown.push(block),
+  });
+  const last = () => {
+    const { block, anchor, navigationRequest } = reported.at(-1);
+    return [block, Math.round(anchor.fraction * 100) / 100, navigationRequest];
+  };
+  const rerender = (change) => {
+    flow.props = { ...flow.props, ...change };
+    return flow.render();
+  };
+
+  let api = flow.render();
+  assert.equal(pane.scrollTop, 330, 'opens halfway into the kept block');
+  assert.deepEqual(last(), ['b2', 0.5, 0], 'and says so, as where it came to rest');
+  rerender({});
+  assert.equal(pane.scrollTop, 330);
+  pane.scrollTop = 500;
+  pane.listeners.get('scroll')();
+  pane.listeners.get('scroll')();
+  assert.equal(frames.length, 1, 'one measurement per frame');
+  frames.shift()();
+  assert.deepEqual(last(), ['b3', 0.7, 0]);
+
+  // A new zoom: where reading is, said again at once, so the place is kept with the new zoom.
+  const before = reported.length;
+  rerender({ zoom: 1.3 });
+  assert.equal(reported.length, before + 1);
+  assert.deepEqual(last(), ['b3', 0.7, 0]);
+
+  // The library's later place, after the document is on screen.
+  rerender({ zoom: 1, navigation: { block: 'b4', fraction: 0.25, request: 1 } });
+  assert.equal(pane.scrollTop, 605);
+  assert.deepEqual(last(), ['b4', 0.25, 1]);
+  rerender({ navigation: { block: 'gone', fraction: 0.5, request: 2 } });
+  assert.equal(pane.scrollTop, 605, 'a block this document does not have: stays');
+  rerender({ navigation: { block: 'b0', fraction: 0, request: 3 } });
+  assert.equal(pane.scrollTop, 0, 'the start of the first block is the top, title and all');
+
+  // The library's place comes with another zoom while the text is on screen: the text eases to its
+  // new size after the place is taken (web-article-reader.css), so the place is taken again then.
+  rerender({ zoom: 1.3, navigation: { block: 'b2', fraction: 0.5, request: 4 } });
+  assert.equal(pane.scrollTop, 330, 'measured at the size the text still has');
+  scale = 1.3;
+  pane.listeners.get('transitionend')({ propertyName: 'max-width' });
+  assert.equal(pane.scrollTop, 330, 'the width easing is not the text');
+  pane.listeners.get('transitionend')({ propertyName: 'font-size' });
+  assert.equal(pane.scrollTop, 429, 'halfway into the block at its new size');
+  scale = 1;
+  rerender({ zoom: 1 });
+  assert.equal(pane.listeners.has('transitionend'), false, 'the next zoom is the reader’s own');
+  rerender({ navigation: { block: 'b0', fraction: 0, request: 5 } });
+  assert.equal(pane.listeners.has('transitionend'), false, 'a place at the same zoom: at once');
+
+  // The way back goes to blocks only, and a jump counts as reading.
+  assert.equal(api.go({ page: 2, fraction: 0 }), false);
+  assert.equal(api.go({ block: 'gone' }), false);
+  assert.equal(began, 0);
+  api = flow.render();
+  assert.equal(api.go({ block: 'b1' }), true);
+  assert.deepEqual([began, shown], [1, ['b1']]);
+  assert.equal(api.go({ block: 'b1', offset: 20 }), true);
+  assert.equal(pane.scrollTop, 150);
+  assert.deepEqual(api.placeAtTop(), { block: 'b1', offset: 20, fraction: 0.2 });
+
+  pane.listeners.get('scroll')();
+  flow.unmount();
+  assert.equal(pane.listeners.size, 0, 'the listener goes with the reader');
+  assert.deepEqual(cancelled.at(-1), 1, 'and so does a measurement still to come');
+}
+
+// One reader per document identity: a web version synced again starts its own place.
+{
+  const reader = readFileSync(
+    new URL('../src/reader/WebArticleReader.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.ok(reader.includes('<WebArticleDocument key={`${props.paperId}:${props.sourceSha256}`}'));
+}
 
 console.log(
   'Web article reader state: outline counts, web search, list/table/code/math highlight projection, materials index extraction/merge, 2D equation clustering, KaTeX validation, companion HTML fusion, selection alignment, area resize, and figure editor helpers passed.',

@@ -5,12 +5,18 @@ import { api } from './app/api';
 import { currentLocale, resolveLocale } from './app/i18n';
 import { track } from './app/usage';
 import { CRITIQUE_CHANGED, type CritiqueChangedDetail } from './critique/critique';
+import { Seal } from './critique/Seal';
+import { OPEN_TOPIC_CANVAS_EVENT } from './app/topic-spaces';
 import { LatexMacrosProvider } from './ui/latex-macros';
 // Ahead of the toolbar, so custom-fields.css keeps its place in the bundle (before app-toolbar.css).
 import { RuleConflicts } from './library/custom-fields/RuleDiff';
 import { AppToolbar } from './app/AppToolbar';
 import { RuleConflictsView } from './app/rule-conflicts';
 import { useXunzhiGrowth } from './app/useXunzhiGrowth';
+import { whyStay } from './app/leaving';
+import { LeavingDialog } from './app/LeavingDialog';
+import { SendToCanvasHost } from './app/SendToCanvas';
+import { onAskToFill, type FillFrame } from './app/xunzhi-fill';
 import { useReadingTime } from './reader/useReadingTime';
 import { NoticeBanner } from './ui';
 import {
@@ -41,6 +47,7 @@ import type { AnalyticsTab, LibraryHealthFilter } from './library/AnalyticsCente
 import type { WebImportJob } from './library/WebImportDialog';
 import { useWebImportJobs } from './library/useWebImportJobs';
 import { usePapers } from './library/useLibraryData';
+import { firstRead } from './library/bootstrap';
 import { DATA_MIGRATION_EVENT } from './library/library-state';
 import {
   goTo,
@@ -55,10 +62,14 @@ import './style.css';
 import './app/app-backdrop.css';
 
 /** The user's global and the paper's own formula macros, as the server merges them. */
-const loadLatexMacros = (paperId: string | null) =>
-  api<{ macros: Record<string, string> }>(
-    `/latex-macros/effective?paper_id=${encodeURIComponent(paperId ?? '')}`,
-  ).then((res) => res.macros);
+const loadLatexMacros = (paperId: string | null) => {
+  const own = () =>
+    api<{ macros: Record<string, string> }>(
+      `/latex-macros/effective?paper_id=${encodeURIComponent(paperId ?? '')}`,
+    ).then((res) => res.macros);
+  // The library home's come with its first read; a paper's own come with the paper.
+  return paperId ? own() : firstRead('latex_macros', own);
+};
 
 /** Which side of a PDF with an HTML companion shows a place: pages are the PDF's, blocks the HTML's. */
 const companionViewOf = (place?: ReadingPlace) => (place && 'block' in place ? 'html' : 'pdf');
@@ -77,6 +88,10 @@ const AnalyticsCenterDialog = lazy(() =>
 const PiAgentDrawer = lazy(() =>
   import('./agent/PiAgentDrawer').then((mod) => ({ default: mod.PiAgentDrawer })),
 );
+const TopicCanvasPage = lazy(() =>
+  import('./canvas/TopicCanvasPage').then((mod) => ({ default: mod.TopicCanvasPage })),
+);
+const canvasInUrl = () => new URLSearchParams(location.search).get('canvas');
 const OnboardingGuideDialog = lazy(() =>
   import('./app/OnboardingGuideDialog').then((mod) => ({ default: mod.OnboardingGuideDialog })),
 );
@@ -100,16 +115,32 @@ function App() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const autoOnboardingCheckedRef = useRef(false);
   const [paperId, setPaperId] = useState(new URLSearchParams(location.search).get('paper'));
+  /** A topic canvas on screen (#53): its own address, so Back from a paper comes back to it. */
+  const [canvasId, setCanvasId] = useState(() => (paperInUrl() ? null : canvasInUrl()));
   const [returnFocusPaperId, setReturnFocusPaperId] = useState<string | null>(() =>
     new URLSearchParams(location.search).get('paper'),
   );
   const savedScrollYRef = useRef<number>(0);
   const [error, setError] = useState('');
   const [navigationBlocked, setNavigationBlocked] = useState(false);
+  /** Leaving the canvas inside the app, held up by a question for the reader (#80 S4). */
+  const [leavingAsk, setLeavingAsk] = useState<{ why: string; go: () => void } | null>(null);
+  /** Back already answered with 「离开」: this once it is not asked again. */
+  const leftByBackRef = useRef(false);
   const [showAgent, setShowAgent] = useState(false);
   useEffect(() => {
     if (showAgent) track('agent.open');
   }, [showAgent]);
+  /** The canvas frame 寻之 is asked to fill from (#57); its drawer keeps it until the reader drops it. */
+  const [fillFrame, setFillFrame] = useState<FillFrame | null>(null);
+  useEffect(
+    () =>
+      onAskToFill((frame) => {
+        setFillFrame(frame);
+        setShowAgent(true);
+      }),
+    [],
+  );
   const [analyticsState, setAnalyticsState] = useState<{
     open: boolean;
     tab: AnalyticsTab;
@@ -253,6 +284,23 @@ function App() {
   }, [recordPaperOpened]);
   useEffect(() => {
     const onPop = () => {
+      // Back or Forward off the canvas, with something it cannot finish saving: back to the canvas
+      // first, and the reader is asked (#80 S4).
+      const offCanvas = canvasId && !paperId && (paperInUrl() || canvasInUrl() !== canvasId);
+      const why = offCanvas && !leftByBackRef.current ? whyStay() : null;
+      leftByBackRef.current = false;
+      if (why && canvasId) {
+        history.pushState({}, '', `?canvas=${encodeURIComponent(canvasId)}`);
+        setLeavingAsk({
+          why,
+          go: () => {
+            leftByBackRef.current = true;
+            history.back();
+          },
+        });
+        return;
+      }
+      setLeavingAsk(null); // a question left open over this one is no longer the reader's
       // Coming back is staying, also to or from a document with no reader on screen.
       settleHere();
       if (navigationBlocked) return;
@@ -263,17 +311,31 @@ function App() {
       const place = next ?? at;
       if (place || nextId !== paperId) setCompanionViewMode(companionViewOf(place));
       setPaperId(nextId);
+      setCanvasId(nextId ? null : canvasInUrl());
     };
     // Back pressed while a save held the page: follow it as soon as the save is done.
     if (paperInUrl() !== paperId) onPop();
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, [navigationBlocked, paperId, recordPaperOpened]);
+  }, [canvasId, navigationBlocked, paperId, recordPaperOpened]);
   const consumeScrollRestore = useCallback(() => {
     savedScrollYRef.current = 0;
   }, []);
+  /** Leaving the canvas on screen: asked first if it has changes it cannot finish saving (#80). */
+  function leaveCanvasFirst(go: () => void) {
+    const why = canvasId && !paperId ? whyStay() : null;
+    if (why) setLeavingAsk({ why, go });
+    else go();
+  }
   /** Open a document (null: the library), at a place in it if given; Back returns to this one. */
   function open(id: string | null, place?: ReadingPlace) {
+    leaveCanvasFirst(() => openNow(id, place));
+  }
+  function openNow(id: string | null, place?: ReadingPlace) {
+    if (id === null && canvasId && !paperId) {
+      leaveCanvasNow();
+      return;
+    }
     if (id === paperId && !place) return;
     const view = companionViewOf(place);
     const changesView = Boolean(place) && hasReadyCompanionHtml && view !== companionViewMode;
@@ -284,9 +346,37 @@ function App() {
     if (id && id !== paperId) recordPaperOpened(id);
     goTo(id, place);
     setPaperId(id);
+    setCanvasId(null);
     if (id !== paperId) setCompanionViewMode(view);
     else if (changesView) switchCompanionView(view);
   }
+  function openCanvas(id: string) {
+    if (navigationBlocked) return;
+    if (id === canvasId && !paperId) return;
+    leaveCanvasFirst(() => openCanvasNow(id));
+  }
+  function openCanvasNow(id: string) {
+    track('topic_canvas.open');
+    history.pushState({}, '', `?canvas=${encodeURIComponent(id)}`);
+    setPaperId(null);
+    setCanvasId(id);
+    setAnalyticsState((prev) => ({ ...prev, open: false }));
+  }
+  function leaveCanvas() {
+    leaveCanvasFirst(leaveCanvasNow);
+  }
+  function leaveCanvasNow() {
+    goTo(null);
+    setCanvasId(null);
+  }
+  const openCanvasRef = useRef(openCanvas);
+  openCanvasRef.current = openCanvas;
+  useEffect(() => {
+    const onOpenCanvas = (event: Event) =>
+      openCanvasRef.current((event as CustomEvent<{ id: string }>).detail.id);
+    window.addEventListener(OPEN_TOPIC_CANVAS_EVENT, onOpenCanvas);
+    return () => window.removeEventListener(OPEN_TOPIC_CANVAS_EVENT, onOpenCanvas);
+  }, []);
   useEffect(() => {
     const onGlobalKeyDown = (event: KeyboardEvent) => {
       if (
@@ -634,6 +724,33 @@ function App() {
                 ) : null}
               </main>
             </>
+          ) : canvasId ? (
+            <main className="topic-canvas-main">
+              <Suspense
+                fallback={
+                  <div className="workspace-loading" role="status">
+                    正在加载视图…
+                  </div>
+                }
+              >
+                <TopicCanvasPage
+                  key={canvasId}
+                  spaceId={canvasId}
+                  onOpenPaper={(id, place) => open(id, place)}
+                  papers={papers}
+                  onBack={leaveCanvas}
+                  onShowAllCanvases={() =>
+                    setAnalyticsState({ open: true, tab: 'canvases', comparisonIds: [] })
+                  }
+                  renderPaperMark={(id) => {
+                    const critique = papers.find((item) => item.id === id)?.critique;
+                    return critique?.grade ? (
+                      <Seal grade={critique.grade} reason={critique.reason} />
+                    ) : null;
+                  }}
+                />
+              </Suspense>
+            </main>
           ) : (
             <>
               {error && (
@@ -746,10 +863,24 @@ function App() {
                 onPapersChanged={() => void refresh()}
                 onWebJobQueued={webJobState.prependWebJob}
                 onClose={() => setShowAgent(false)}
+                fillFrame={fillFrame}
+                onDropFillFrame={() => setFillFrame(null)}
+                canvasOnScreen={paperId && activePaper ? null : canvasId}
                 xunzhiShown={preferences.showXunzhiGrowth}
                 onOpenFootprints={openFootprints}
               />
             </Suspense>
+          )}
+          <SendToCanvasHost />
+          {leavingAsk && (
+            <LeavingDialog
+              why={leavingAsk.why}
+              onStay={() => setLeavingAsk(null)}
+              onLeave={() => {
+                setLeavingAsk(null);
+                leavingAsk.go();
+              }}
+            />
           )}
           {showOnboarding && (
             <Suspense fallback={null}>

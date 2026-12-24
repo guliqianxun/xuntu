@@ -26,14 +26,23 @@ async def check():
             assert script, "Packaged homepage must reference a built JavaScript entry"
             asset = script.group(1)
             identity = await client.get(asset, headers={"Accept-Encoding": "identity"})
-            compressed = await client.get(asset, headers={"Accept-Encoding": "gzip"})
+            # This client is loopback (127.0.0.1): served as built, no gzip work (#50).
+            loopback = await client.get(asset, headers={"Accept-Encoding": "gzip"})
+            assert "content-encoding" not in loopback.headers
+            assert loopback.content == identity.content
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("192.168.1.20", 50000)),
+                base_url="http://test",
+                trust_env=False,
+            ) as lan:
+                compressed = await lan.get(asset, headers={"Accept-Encoding": "gzip"})
+                async with lan.stream("GET", asset, headers={"Accept-Encoding": "gzip"}) as stream:
+                    raw = b"".join([chunk async for chunk in stream.aiter_raw()])
             assert identity.status_code == compressed.status_code == 200
             assert "content-encoding" not in identity.headers
             assert compressed.headers["content-encoding"] == "gzip"
             assert "accept-encoding" in compressed.headers["vary"].lower()
             assert identity.content == compressed.content
-            async with client.stream("GET", asset, headers={"Accept-Encoding": "gzip"}) as stream:
-                raw = b"".join([chunk async for chunk in stream.aiter_raw()])
             assert len(raw) < len(identity.content)
             assert gzip.decompress(raw) == identity.content
             # Verify test hosts are rejected once test-host override is absent.

@@ -9,18 +9,17 @@ import {
   type ReactNode,
 } from 'react';
 import { MathView } from '../ui/MathView';
+import { boardBackground, withTransientPatch, type BoardCard } from '../ui/canvas-board';
+import { CanvasEdgeLayer, CanvasPorts, CanvasResizeHandle } from '../ui/CanvasEdgeLayer';
 import {
-  boxPortPoint,
-  CANVAS_PORT_SIDES,
-  clampCanvasCoord,
   clampCanvasPan,
   clampCanvasZoom,
-  cubicBezierEdgePath,
   fitCanvasBounds,
   screenToWorld,
   type CanvasPoint,
   type CanvasPortSide,
 } from '../ui/canvas-geometry';
+import { useCanvasBoard } from '../ui/useCanvasBoard';
 import { useCanvasCamera } from '../ui/useCanvasCamera';
 import { copyTextToClipboard } from '../app/clipboard';
 import { track } from '../app/usage';
@@ -83,40 +82,10 @@ export type InfiniteObjectCanvasProps = {
   renderMarkdown?: (md: string) => ReactNode;
 };
 
-type DragState =
-  | {
-      kind: 'pan';
-      pointerId: number;
-    }
-  | {
-      kind: 'move-node';
-      pointerId: number;
-      nodeId: string;
-      startClientX: number;
-      startClientY: number;
-      originX: number;
-      originY: number;
-      moved: boolean;
-    }
-  | {
-      kind: 'resize-node';
-      pointerId: number;
-      nodeId: string;
-      startClientX: number;
-      startClientY: number;
-      originW: number;
-      originH: number;
-    }
-  | {
-      kind: 'connect';
-      pointerId: number;
-      fromNodeId: string;
-      fromSide: CanvasPortSide;
-      startClientX: number;
-      startClientY: number;
-      cursorWorld: CanvasPoint;
-      hoverNodeId: string | null;
-    };
+/** A card as the shared board sees it: a box; group frames sit behind the cards on them. */
+function boardCard(node: ObjectCanvasNode): BoardCard {
+  return { id: node.id, ...nodeBox(node), behind: node.kind === 'group' };
+}
 
 function downloadTextFile(content: string, filename: string, mime: string) {
   const url = URL.createObjectURL(new Blob([content], { type: mime }));
@@ -196,19 +165,12 @@ function ObjectCanvasSurface({
   const exportPopoverRef = useRef<HTMLDivElement>(null);
 
   const [trayOpen, setTrayOpen] = useState(() => (isModal ? true : false));
-  const [spaceHeld, setSpaceHeld] = useState(false);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [editingTitleNodeId, setEditingTitleNodeId] = useState<string | null>(null);
   const [draftMarkdown, setDraftMarkdown] = useState('');
   const [draftTitle, setDraftTitle] = useState('');
   const [mentionState, setMentionState] = useState<{ start: number; query: string } | null>(null);
   const [statusHint, setStatusHint] = useState('');
-
-  const [drag, setDrag] = useState<DragState | null>(null);
-  const dragRef = useRef<DragState | null>(null);
-  dragRef.current = drag;
 
   const canvasRef = useRef<ObjectCanvasState>(canvas);
   canvasRef.current = canvas;
@@ -228,43 +190,33 @@ function ObjectCanvasSurface({
 
   const skipNextBlurCommitRef = useRef(false);
 
+  const boardCards = useMemo(() => canvas.nodes.map(boardCard), [canvas.nodes]);
+  const board = useCanvasBoard({
+    camera,
+    cards: boardCards,
+    disabled,
+    editingCardId: editingNodeId,
+    onMoveCard: (id, { x, y }) => onCanvasChange(updateCanvasNode(canvasRef.current, id, { x, y })),
+    onResizeCard: (id, { width, height }) =>
+      onCanvasChange(updateCanvasNode(canvasRef.current, id, { width, height })),
+    onConnect: connectCards,
+    onConnectToEmpty: connectToNewNote,
+    onDeleteCard: (id) => onCanvasChange(deleteCanvasNode(canvasRef.current, id)),
+    onDeleteEdge: (id) => onCanvasChange(deleteCanvasEdge(canvasRef.current, id)),
+    onCommitViewport: (viewport) => onCanvasChange({ ...canvasRef.current, viewport }),
+    onInteractionActiveChange,
+  });
+  const { drag, spaceHeld, selectedCardId: selectedNodeId } = board;
+  const { setSelectedCardId: setSelectedNodeId, setSelectedEdgeId } = board;
+
   // Sync external viewport updates when idle
   useEffect(() => {
-    if (dragRef.current || isSettling()) return;
+    if (board.isDragging() || isSettling()) return;
     if (canvas.viewport) {
       setLiveViewport(canvas.viewport);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- compares the viewport by value, not by object identity
   }, [canvas.viewport?.panX, canvas.viewport?.panY, canvas.viewport?.zoom]);
-
-  // Clean up the interaction flag on unmount (Lifecycle Symmetry)
-  useEffect(() => {
-    return () => onInteractionActiveChange?.(false);
-  }, [onInteractionActiveChange]);
-
-  // Spacebar hand-pan listener scoped to window with clean teardown
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== 'Space' || event.repeat) return;
-      const target = event.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-      if (viewportElRef.current && viewportElRef.current.offsetParent !== null) {
-        setSpaceHeld(true);
-      }
-    };
-    const release = () => setSpaceHeld(false);
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (event.code === 'Space') release();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', release);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', release);
-    };
-  }, [viewportElRef]);
 
   // Auto-fit on initial inline mount when nodes exist without an explicit saved viewport
   const didInitialAutoFitRef = useRef(false);
@@ -322,6 +274,7 @@ function ObjectCanvasSurface({
     canvas.viewport,
     liveViewportRef,
     setLiveViewport,
+    setSelectedNodeId,
     viewportElRef,
   ]);
 
@@ -345,20 +298,10 @@ function ObjectCanvasSurface({
     return set;
   }, [canvas.nodes]);
 
-  const [transientNodePatch, setTransientNodePatch] = useState<{
-    id: string;
-    x?: number;
-    y?: number;
-    width?: number;
-    height?: number;
-  } | null>(null);
-
-  const renderedNodes = useMemo(() => {
-    if (!transientNodePatch) return canvas.nodes;
-    return canvas.nodes.map((n) =>
-      n.id === transientNodePatch.id ? { ...n, ...transientNodePatch } : n,
-    );
-  }, [canvas.nodes, transientNodePatch]);
+  const renderedNodes = useMemo(
+    () => withTransientPatch(canvas.nodes, board.transient),
+    [canvas.nodes, board.transient],
+  );
 
   const nodeById = useMemo(
     () => new Map(renderedNodes.map((node) => [node.id, node])),
@@ -372,54 +315,12 @@ function ObjectCanvasSurface({
     return screenToWorld({ x: w / 2 - 136, y: h / 2 - 84 }, liveViewportRef.current);
   }
 
-  function clientToWorld(clientX: number, clientY: number): CanvasPoint {
-    const el = viewportElRef.current;
-    if (!el) return { x: 0, y: 0 };
-    const rect = el.getBoundingClientRect();
-    return screenToWorld(
-      { x: clientX - rect.left, y: clientY - rect.top },
-      liveViewportRef.current,
-    );
-  }
-
-  function findNodeAtWorldPoint(world: CanvasPoint, excludeId?: string): ObjectCanvasNode | null {
-    // Prefer non-group cards over group frames when hit-testing drop target
-    const candidates = [...renderedNodes].sort((a, b) => {
-      if (a.kind === 'group' && b.kind !== 'group') return 1;
-      if (a.kind !== 'group' && b.kind === 'group') return -1;
-      return 0;
-    });
-    for (const node of candidates) {
-      if (node.id === excludeId) continue;
-      const dim = defaultNodeDimensions(node);
-      if (
-        world.x >= node.x &&
-        world.x <= node.x + dim.width &&
-        world.y >= node.y &&
-        world.y <= node.y + dim.height
-      ) {
-        return node;
-      }
-    }
-    return null;
-  }
-
   function applyViewport(nextVp: ObjectCanvasViewport) {
     setLiveViewport(nextVp);
     onCanvasChange({
       ...canvasRef.current,
       viewport: nextVp,
     });
-  }
-
-  function handleFitAll() {
-    const el = viewportElRef.current;
-    const nextVp = fitCanvasBounds(
-      canvasRef.current.nodes.map(nodeBox),
-      el?.clientWidth || 800,
-      el?.clientHeight || 560,
-    );
-    applyViewport(nextVp);
   }
 
   function handleAutoLayout() {
@@ -551,170 +452,46 @@ function ObjectCanvasSurface({
     }
   }
 
-  // Unified pointer move / up handlers on viewport
-  function handleViewportPointerMove(event: React.PointerEvent<HTMLDivElement>) {
-    const active = dragRef.current;
-    if (!active || active.pointerId !== event.pointerId || camera.isPinching()) return;
-
-    if (active.kind === 'pan') {
-      camera.movePan(event);
-      return;
-    }
-
-    if (active.kind === 'move-node') {
-      const z = clampCanvasZoom(liveViewportRef.current.zoom);
-      const dx = (event.clientX - active.startClientX) / z;
-      const dy = (event.clientY - active.startClientY) / z;
-      const moved = active.moved || Math.hypot(dx, dy) > 3;
-      if (moved !== active.moved) {
-        const updated = { ...active, moved };
-        dragRef.current = updated;
-        setDrag(updated);
-      }
-      if (moved) {
-        setTransientNodePatch({
-          id: active.nodeId,
-          x: clampCanvasCoord(active.originX + dx),
-          y: clampCanvasCoord(active.originY + dy),
-        });
-      }
-      return;
-    }
-
-    if (active.kind === 'resize-node') {
-      const z = clampCanvasZoom(liveViewportRef.current.zoom);
-      const dw = (event.clientX - active.startClientX) / z;
-      const dh = (event.clientY - active.startClientY) / z;
-      setTransientNodePatch({
-        id: active.nodeId,
-        width: Math.min(2400, Math.max(150, Math.round(active.originW + dw))),
-        height: Math.min(2400, Math.max(80, Math.round(active.originH + dh))),
-      });
-      return;
-    }
-
-    if (active.kind === 'connect') {
-      const cursorWorld = clientToWorld(event.clientX, event.clientY);
-      const hitEl = document
-        .elementFromPoint(event.clientX, event.clientY)
-        ?.closest('[data-canvas-node-id]');
-      const domNodeId = hitEl?.getAttribute('data-canvas-node-id') || null;
-      const hitNode =
-        domNodeId && domNodeId !== active.fromNodeId
-          ? nodeById.get(domNodeId) || null
-          : findNodeAtWorldPoint(cursorWorld, active.fromNodeId);
-      const updated: DragState = {
-        ...active,
-        cursorWorld,
-        hoverNodeId: hitNode ? hitNode.id : null,
-      };
-      dragRef.current = updated;
-      setDrag(updated);
-    }
+  function connectCards(fromId: string, fromSide: CanvasPortSide, toId: string) {
+    const fromNode = canvasRef.current.nodes.find((n) => n.id === fromId);
+    const toNode = canvasRef.current.nodes.find((n) => n.id === toId);
+    const inferred = fromNode && toNode ? inferBestPortSides(fromNode, toNode) : undefined;
+    onCanvasChange(
+      connectCanvasNodes(canvasRef.current, {
+        fromNode: fromId,
+        toNode: toId,
+        fromSide,
+        toSide: inferred?.toSide,
+        kind: 'supports',
+      }),
+    );
+    setStatusHint('已建立连线（点击关系胶囊可切换类型或补充标签）。');
   }
 
-  function finishPointerInteraction(event: React.PointerEvent<HTMLDivElement>, cancelled = false) {
-    const active = dragRef.current;
-    if (!active || active.pointerId !== event.pointerId) return;
-    try {
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      }
-    } catch {
-      // Ignore already-released capture.
-    }
-
-    dragRef.current = null;
-    setDrag(null);
-    onInteractionActiveChange?.(false);
-
-    if (cancelled) {
-      setTransientNodePatch(null);
-      return;
-    }
-
-    if (active.kind === 'pan') {
-      camera.endPan();
-      return;
-    }
-
-    if (active.kind === 'move-node') {
-      const patch = transientNodePatch;
-      setTransientNodePatch(null);
-      if (active.moved && patch && patch.id === active.nodeId) {
-        onCanvasChange(
-          updateCanvasNode(canvasRef.current, active.nodeId, {
-            x: patch.x,
-            y: patch.y,
-          }),
-        );
-      }
-      return;
-    }
-
-    if (active.kind === 'resize-node') {
-      const patch = transientNodePatch;
-      setTransientNodePatch(null);
-      if (patch && patch.id === active.nodeId) {
-        onCanvasChange(
-          updateCanvasNode(canvasRef.current, active.nodeId, {
-            width: patch.width,
-            height: patch.height,
-          }),
-        );
-      }
-      return;
-    }
-
-    if (active.kind === 'connect') {
-      const pixelDist = Math.hypot(
-        event.clientX - active.startClientX,
-        event.clientY - active.startClientY,
-      );
-      if (pixelDist < 14) return;
-
-      const dropWorld = clientToWorld(event.clientX, event.clientY);
-      const targetId = active.hoverNodeId || findNodeAtWorldPoint(dropWorld, active.fromNodeId)?.id;
-      if (targetId && targetId !== active.fromNodeId) {
-        const fromNode = canvasRef.current.nodes.find((n) => n.id === active.fromNodeId);
-        const toNode = canvasRef.current.nodes.find((n) => n.id === targetId);
-        const inferred = fromNode && toNode ? inferBestPortSides(fromNode, toNode) : undefined;
-        onCanvasChange(
-          connectCanvasNodes(canvasRef.current, {
-            fromNode: active.fromNodeId,
-            toNode: targetId,
-            fromSide: active.fromSide,
-            toSide: inferred?.toSide,
-            kind: 'supports',
-          }),
-        );
-        setStatusHint('已建立连线（点击关系胶囊可切换类型或补充标签）。');
-      } else {
-        // Drag onto empty canvas space -> create brand-new Note card AND connect automatically!
-        const newNote = createCanvasNoteNode({
-          position: { x: dropWorld.x - 136, y: dropWorld.y - 40 },
-          title: '延伸思考',
-          markdown: '',
-          color: 'teal',
-          source: currentPage >= 1 ? { page: currentPage } : undefined,
-        });
-        let next = addCanvasNode(canvasRef.current, newNote);
-        const fromNode = next.nodes.find((n) => n.id === active.fromNodeId);
-        const sides = fromNode ? inferBestPortSides(fromNode, newNote) : undefined;
-        next = connectCanvasNodes(next, {
-          fromNode: active.fromNodeId,
-          toNode: newNote.id,
-          fromSide: active.fromSide,
-          toSide: sides?.toSide,
-          kind: 'supports',
-        });
-        onCanvasChange(next);
-        setSelectedNodeId(newNote.id);
-        setEditingNodeId(newNote.id);
-        setDraftMarkdown('');
-        setStatusHint('已在落点新建笔记并自动连线。');
-      }
-    }
+  // A connection dropped on empty board makes a new note there, already connected.
+  function connectToNewNote(fromId: string, fromSide: CanvasPortSide, dropWorld: CanvasPoint) {
+    const newNote = createCanvasNoteNode({
+      position: { x: dropWorld.x - 136, y: dropWorld.y - 40 },
+      title: '延伸思考',
+      markdown: '',
+      color: 'teal',
+      source: currentPage >= 1 ? { page: currentPage } : undefined,
+    });
+    let next = addCanvasNode(canvasRef.current, newNote);
+    const fromNode = next.nodes.find((n) => n.id === fromId);
+    const sides = fromNode ? inferBestPortSides(fromNode, newNote) : undefined;
+    next = connectCanvasNodes(next, {
+      fromNode: fromId,
+      toNode: newNote.id,
+      fromSide,
+      toSide: sides?.toSide,
+      kind: 'supports',
+    });
+    onCanvasChange(next);
+    setSelectedNodeId(newNote.id);
+    setEditingNodeId(newNote.id);
+    setDraftMarkdown('');
+    setStatusHint('已在落点新建笔记并自动连线。');
   }
 
   const mentionCandidates = useMemo(() => {
@@ -726,8 +503,6 @@ function ObjectCanvasSurface({
   }, [materials, mentionState]);
 
   const gridSpacing = Math.max(10, 24 * liveViewport.zoom);
-  const arrowMarkerId = `canvas-arrow-${markerUid}`;
-  const arrowSelectedMarkerId = `canvas-arrow-sel-${markerUid}`;
 
   function flushWheelViewportBeforeToggle() {
     camera.flush();
@@ -1033,7 +808,7 @@ function ObjectCanvasSurface({
             event.preventDefault();
             try {
               const parsed = JSON.parse(raw) as { kind: 'material' | 'highlight'; id: string };
-              const world = clientToWorld(event.clientX, event.clientY);
+              const world = board.clientToWorld(event.clientX, event.clientY);
               const centered = { x: world.x - 140, y: world.y - 80 };
               if (parsed.kind === 'material') {
                 const item = materialById.get(parsed.id);
@@ -1046,40 +821,11 @@ function ObjectCanvasSurface({
               // Ignore malformed drag payload.
             }
           }}
-          onPointerDown={(event) => {
-            const target = event.target as HTMLElement;
-            const isMiddle = event.button === 1;
-            const isBackground =
-              event.button === 0 &&
-              (spaceHeld ||
-                (!target.closest('.object-canvas-node') &&
-                  !target.closest('.object-canvas-edge-pill-wrap') &&
-                  !target.closest('.object-canvas-hud')));
-            if (!isMiddle && !isBackground) return;
-            event.preventDefault();
-            setSelectedNodeId(null);
-            setSelectedEdgeId(null);
-            event.currentTarget.setPointerCapture(event.pointerId);
-            camera.startPan(event);
-            const nextDrag: DragState = { kind: 'pan', pointerId: event.pointerId };
-            dragRef.current = nextDrag;
-            setDrag(nextDrag);
-            onInteractionActiveChange?.(true);
-          }}
-          onPointerMove={handleViewportPointerMove}
-          onPointerUp={(event) => finishPointerInteraction(event, false)}
-          onPointerCancel={(event) => finishPointerInteraction(event, true)}
+          {...board.viewportProps}
           onDoubleClick={(event) => {
             if (disabled) return;
-            const target = event.target as HTMLElement;
-            if (
-              target.closest('.object-canvas-node') ||
-              target.closest('.object-canvas-edge-pill-wrap') ||
-              target.closest('.object-canvas-hud')
-            ) {
-              return;
-            }
-            const drop = clientToWorld(event.clientX, event.clientY);
+            if (!boardBackground(event.target as HTMLElement)) return;
+            const drop = board.clientToWorld(event.clientX, event.clientY);
             const note = createCanvasNoteNode({
               position: { x: drop.x - 136, y: drop.y - 60 },
               title: '随手笔记',
@@ -1091,24 +837,6 @@ function ObjectCanvasSurface({
             setSelectedNodeId(note.id);
             setEditingNodeId(note.id);
             setDraftMarkdown('');
-          }}
-          onKeyDown={(event) => {
-            const target = event.target as HTMLElement;
-            if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-            if ((event.key === 'Delete' || event.key === 'Backspace') && !disabled) {
-              if (selectedEdgeId) {
-                event.preventDefault();
-                onCanvasChange(deleteCanvasEdge(canvasRef.current, selectedEdgeId));
-                setSelectedEdgeId(null);
-              } else if (selectedNodeId && editingNodeId !== selectedNodeId) {
-                event.preventDefault();
-                onCanvasChange(deleteCanvasNode(canvasRef.current, selectedNodeId));
-                setSelectedNodeId(null);
-              }
-            } else if (event.key === '0') {
-              event.preventDefault();
-              handleFitAll();
-            }
           }}
         >
           {renderedNodes.length === 0 && (
@@ -1127,123 +855,15 @@ function ObjectCanvasSurface({
               transform: `translate3d(${liveViewport.panX}px, ${liveViewport.panY}px, 0) scale(${liveViewport.zoom})`,
             }}
           >
-            {/* SVG Cubic Bezier Edges + Arrowheads */}
-            <svg className="object-canvas-edges" aria-label="卡片之间的连线">
-              <defs>
-                <marker
-                  id={arrowMarkerId}
-                  markerWidth="9"
-                  markerHeight="9"
-                  refX="7.5"
-                  refY="4.5"
-                  orient="auto"
-                >
-                  <path d="M 0 0.8 L 8.2 4.5 L 0 8.2 Z" style={{ fill: 'var(--accent)' }} />
-                </marker>
-                <marker
-                  id={arrowSelectedMarkerId}
-                  markerWidth="9"
-                  markerHeight="9"
-                  refX="7.5"
-                  refY="4.5"
-                  orient="auto"
-                >
-                  <path d="M 0 0.8 L 8.2 4.5 L 0 8.2 Z" style={{ fill: 'var(--brand-spark)' }} />
-                </marker>
-              </defs>
-
-              {canvas.edges.map((edge) => {
-                const src = nodeById.get(edge.fromNode);
-                const dst = nodeById.get(edge.toNode);
-                if (!src || !dst) return null;
-                const fallbackSides = inferBestPortSides(src, dst);
-                const fromSide = edge.fromSide ?? fallbackSides.fromSide;
-                const toSide = edge.toSide ?? fallbackSides.toSide;
-                const p1 = boxPortPoint(nodeBox(src), fromSide);
-                const p2 = boxPortPoint(nodeBox(dst), toSide);
-                const { path } = cubicBezierEdgePath(p1, fromSide, p2, toSide);
-                const isSelected = selectedEdgeId === edge.id;
-                return (
-                  <g key={edge.id}>
-                    <path
-                      d={path}
-                      fill="none"
-                      style={{ stroke: isSelected ? 'var(--brand-spark)' : 'var(--accent)' }}
-                      strokeWidth={isSelected ? 2.6 : 1.9}
-                      markerEnd={`url(#${isSelected ? arrowSelectedMarkerId : arrowMarkerId})`}
-                    />
-                    <path
-                      d={path}
-                      fill="none"
-                      stroke="transparent"
-                      strokeWidth={16}
-                      className="object-canvas-edge-hit"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setSelectedEdgeId(edge.id);
-                        setSelectedNodeId(null);
-                      }}
-                    />
-                  </g>
-                );
-              })}
-
-              {drag?.kind === 'connect' &&
-                (() => {
-                  const src = nodeById.get(drag.fromNodeId);
-                  if (!src) return null;
-                  const startPt = boxPortPoint(nodeBox(src), drag.fromSide);
-                  const hoverNode = drag.hoverNodeId ? nodeById.get(drag.hoverNodeId) : null;
-                  const toSide: CanvasPortSide = hoverNode
-                    ? inferBestPortSides(src, hoverNode).toSide
-                    : drag.fromSide === 'left'
-                      ? 'right'
-                      : drag.fromSide === 'right'
-                        ? 'left'
-                        : drag.fromSide === 'top'
-                          ? 'bottom'
-                          : 'top';
-                  const endPt = hoverNode
-                    ? boxPortPoint(nodeBox(hoverNode), toSide)
-                    : drag.cursorWorld;
-                  const { path } = cubicBezierEdgePath(startPt, drag.fromSide, endPt, toSide);
-                  return (
-                    <path
-                      d={path}
-                      fill="none"
-                      style={{ stroke: 'var(--accent)' }}
-                      strokeWidth={2}
-                      strokeDasharray="6 4"
-                      markerEnd={`url(#${arrowMarkerId})`}
-                    />
-                  );
-                })()}
-            </svg>
-
-            {/* Interactive Edge Relation Pills */}
-            {canvas.edges.map((edge) => {
-              const src = nodeById.get(edge.fromNode);
-              const dst = nodeById.get(edge.toNode);
-              if (!src || !dst) return null;
-              const fallbackSides = inferBestPortSides(src, dst);
-              const fromSide = edge.fromSide ?? fallbackSides.fromSide;
-              const toSide = edge.toSide ?? fallbackSides.toSide;
-              const { midX, midY } = cubicBezierEdgePath(
-                boxPortPoint(nodeBox(src), fromSide),
-                fromSide,
-                boxPortPoint(nodeBox(dst), toSide),
-                toSide,
-              );
-              const isSelected = selectedEdgeId === edge.id;
-              const kindText = OBJECT_CANVAS_EDGE_LABELS[edge.kind];
-
-              return (
-                <div
-                  key={`pill-${edge.id}`}
-                  className="object-canvas-edge-pill-wrap"
-                  style={{ left: midX, top: midY }}
-                  onPointerDown={(e) => e.stopPropagation()}
-                >
+            <CanvasEdgeLayer
+              board={board}
+              edges={canvas.edges}
+              boxOf={(id) => {
+                const node = nodeById.get(id);
+                return node ? nodeBox(node) : undefined;
+              }}
+              renderLabel={(edge, isSelected) => (
+                <>
                   <button
                     type="button"
                     className={`object-canvas-edge-pill ${isSelected ? 'is-selected' : ''}`}
@@ -1257,12 +877,11 @@ function ObjectCanvasSurface({
                           }),
                         );
                       } else {
-                        setSelectedEdgeId(edge.id);
-                        setSelectedNodeId(null);
+                        board.selectEdge(edge.id);
                       }
                     }}
                   >
-                    <span>{kindText}</span>
+                    <span>{OBJECT_CANVAS_EDGE_LABELS[edge.kind]}</span>
                     {edge.label.trim() && <span>· {edge.label.trim()}</span>}
                   </button>
 
@@ -1305,9 +924,9 @@ function ObjectCanvasSurface({
                       </button>
                     </div>
                   )}
-                </div>
-              );
-            })}
+                </>
+              )}
+            />
 
             {/* Canvas Nodes (Groups, Materials, Notes) */}
             {renderedNodes.map((node) => {
@@ -1333,74 +952,19 @@ function ObjectCanvasSurface({
                     width: dim.width,
                     height: dim.height,
                   }}
-                  onPointerDown={(event) => {
-                    if (spaceHeld || event.button === 1) return;
-                    setSelectedNodeId(node.id);
-                    setSelectedEdgeId(null);
-                  }}
+                  onPointerDown={(event) => board.pressCard(event, node.id)}
                 >
                   {/* 4-Side Port Dots */}
-                  {!disabled &&
-                    CANVAS_PORT_SIDES.map((side) => (
-                      <button
-                        key={side}
-                        type="button"
-                        aria-label={`从${side}端口拖出连线`}
-                        title="拖到另一张卡片建立连线；拖到空白处自动新建关联笔记"
-                        className={`object-canvas-port side-${side}`}
-                        onPointerDown={(event) => {
-                          if (event.button !== 0 || disabled) return;
-                          event.preventDefault();
-                          event.stopPropagation();
-                          viewportElRef.current?.setPointerCapture(event.pointerId);
-                          const startWorld = boxPortPoint(nodeBox(node), side);
-                          const nextDrag: DragState = {
-                            kind: 'connect',
-                            pointerId: event.pointerId,
-                            fromNodeId: node.id,
-                            fromSide: side,
-                            startClientX: event.clientX,
-                            startClientY: event.clientY,
-                            cursorWorld: startWorld,
-                            hoverNodeId: null,
-                          };
-                          dragRef.current = nextDrag;
-                          setDrag(nextDrag);
-                          onInteractionActiveChange?.(true);
-                        }}
-                      />
-                    ))}
+                  <CanvasPorts
+                    board={board}
+                    cardId={node.id}
+                    box={nodeBox(node)}
+                    title="拖到另一张卡片建立连线；拖到空白处自动新建关联笔记"
+                  />
 
                   <header
                     className="object-canvas-node-header"
-                    onPointerDown={(event) => {
-                      if (
-                        event.button !== 0 ||
-                        disabled ||
-                        spaceHeld ||
-                        (event.target as HTMLElement).closest('button, input')
-                      ) {
-                        return;
-                      }
-                      event.preventDefault();
-                      event.stopPropagation();
-                      setSelectedNodeId(node.id);
-                      setSelectedEdgeId(null);
-                      viewportElRef.current?.setPointerCapture(event.pointerId);
-                      const nextDrag: DragState = {
-                        kind: 'move-node',
-                        pointerId: event.pointerId,
-                        nodeId: node.id,
-                        startClientX: event.clientX,
-                        startClientY: event.clientY,
-                        originX: node.x,
-                        originY: node.y,
-                        moved: false,
-                      };
-                      dragRef.current = nextDrag;
-                      setDrag(nextDrag);
-                      onInteractionActiveChange?.(true);
-                    }}
+                    onPointerDown={(event) => board.startMove(event, node.id, node)}
                     onDoubleClick={(event) => {
                       if (disabled) return;
                       event.stopPropagation();
@@ -1644,30 +1208,7 @@ function ObjectCanvasSurface({
                     </footer>
                   )}
 
-                  {!disabled && (
-                    <div
-                      className="object-canvas-resize-handle"
-                      title="拖拽调整卡片尺寸"
-                      onPointerDown={(event) => {
-                        if (event.button !== 0 || disabled) return;
-                        event.preventDefault();
-                        event.stopPropagation();
-                        viewportElRef.current?.setPointerCapture(event.pointerId);
-                        const nextDrag: DragState = {
-                          kind: 'resize-node',
-                          pointerId: event.pointerId,
-                          nodeId: node.id,
-                          startClientX: event.clientX,
-                          startClientY: event.clientY,
-                          originW: dim.width,
-                          originH: dim.height,
-                        };
-                        dragRef.current = nextDrag;
-                        setDrag(nextDrag);
-                        onInteractionActiveChange?.(true);
-                      }}
-                    />
-                  )}
+                  <CanvasResizeHandle board={board} cardId={node.id} size={dim} />
                 </article>
               );
             })}
@@ -1693,7 +1234,7 @@ function ObjectCanvasSurface({
               type="button"
               className="object-canvas-btn"
               title="点击适应全部卡片（快捷键 0）"
-              onClick={handleFitAll}
+              onClick={board.fitAll}
             >
               {Math.round(liveViewport.zoom * 100)}% · {isModal ? '适应全部' : '适应'}
             </button>

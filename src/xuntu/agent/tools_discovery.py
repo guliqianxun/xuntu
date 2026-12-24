@@ -23,6 +23,7 @@ from xuntu.agent.registry import (
     ExternalPaperCard,
     ProposalExecutionResult,
 )
+from xuntu.core import paper_records
 from xuntu.core.paper_types import paper_origin_url
 from xuntu.library.paper_hierarchy import table_exists
 from xuntu.library.scholarly_sources import (
@@ -34,12 +35,13 @@ from xuntu.library.scholarly_sources import (
     parse_openalex_works,
     with_openalex_key,
 )
+from xuntu.library.web_papers import find_duplicate_web_papers
+from xuntu.parsing.doi_lookup import normalize_exact_url
 from xuntu.parsing.web_snapshot import (
     SSRFBlockedError,
     WebSnapshotError,
     validate_public_url,
 )
-from xuntu.reader.web_reader import find_duplicate_web_papers, normalize_exact_url
 
 ARXIV_API_URL = "https://export.arxiv.org/api/query"
 ARXIV_MIN_INTERVAL_SECONDS = 3.0
@@ -86,9 +88,7 @@ def _local_library_index(
     with closing(deps.connect()) as db:
         if not table_exists(db, "papers"):
             return url_to_id, arxiv_to_id, title_to_id
-        for row in db.execute("SELECT id, payload FROM papers"):
-            paper = json.loads(row["payload"])
-            pid = str(paper["id"])
+        for pid, paper in paper_records.load_all(db).items():
             raw_aid = str(paper.get("arxiv_id") or "").strip()
             if raw_aid:
                 direct_aid = _extract_arxiv_id(raw_aid) or raw_aid

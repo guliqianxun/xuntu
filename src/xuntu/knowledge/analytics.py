@@ -13,14 +13,15 @@ from typing import Any
 
 from fastapi import APIRouter, Query
 
-from xuntu.core.paper_types import paper_media_kind
+from xuntu.core import paper_records
+from xuntu.core.paper_types import PaperRecord, paper_media_kind
 from xuntu.knowledge.footprints import build_footprints, read_library
 from xuntu.library.custom_fields import paper_tags, project_papers
 from xuntu.library.paper_critique import flagged_paper_ids
 from xuntu.library.paper_hierarchy import table_exists
 
 
-def is_incomplete_paper_metadata(paper: dict[str, Any]) -> bool:
+def is_incomplete_paper_metadata(paper: PaperRecord) -> bool:
     """Return True when a paper lacks author, publication year, or DOI/arXiv identifier (for PDFs)."""
     has_author = bool(
         str(paper.get("author") or "").strip()
@@ -48,7 +49,7 @@ def _extract_guide_insights(
     *,
     paper_id: str,
     paper_title: str,
-    year: str | None,
+    year: str | int | None,
     guide: dict[str, Any],
     open_questions: list[dict[str, Any]],
     boundaries_and_premises: list[dict[str, Any]],
@@ -174,21 +175,13 @@ def build_analytics_overview(
     db: sqlite3.Connection,
 ) -> dict[str, Any]:
     """Aggregate library statistics, reading funnel, health issues, and insights in one pass."""
-    papers_by_id: dict[str, dict[str, Any]] = {}
-    if table_exists(db, "papers"):
-        for row in db.execute("SELECT id, payload FROM papers"):
-            try:
-                payload = json.loads(row["payload"])
-            except ValueError:
-                continue
-            if isinstance(payload, dict) and isinstance(payload.get("id"), str):
-                papers_by_id[payload["id"]] = payload
+    papers_by_id = paper_records.load_all(db) if table_exists(db, "papers") else {}
 
     # Given a problem grade: still counted in totals, kept out of cross-paper insights.
     flagged = flagged_paper_ids(db)
 
-    top_level_papers: list[dict[str, Any]] = []
-    children_by_parent: dict[str, list[dict[str, Any]]] = {}
+    top_level_papers: list[PaperRecord] = []
+    children_by_parent: dict[str, list[PaperRecord]] = {}
     for paper in papers_by_id.values():
         parent_id = paper.get("parent_paper_id")
         if (

@@ -11,18 +11,19 @@ import uuid
 from contextlib import closing
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent, ModelSettings, PromptedOutput
-from pydantic_ai.models import Model
 
 from xuntu.core.ai_provider import (
+    READY_MADE,
     AIProviderError,
+    ModelConnection,
     build_pydantic_ai_model,
     resolve_role_model_config,
 )
 from xuntu.core.locale import answer_in_locale
+from xuntu.core.paper_types import PaperRecord
 from xuntu.knowledge.workbench_store import snapshot_id_for
 from xuntu.parsing.parse_artifacts import CANONICAL_PROVIDERS, load_verified_parse
 from xuntu.parsing.web_snapshot import (
@@ -30,6 +31,9 @@ from xuntu.parsing.web_snapshot import (
     block_searchable_text,
     load_verified_web_snapshot,
 )
+
+if TYPE_CHECKING:  # pydantic-ai loads on the first model call, not at startup.
+    from pydantic_ai.models import Model
 
 MAX_SYNTHESIS_UNITS = 80
 MAX_UNIT_CHARS = 900
@@ -162,7 +166,7 @@ def _reindex_units(
 
 
 def load_highlight_synthesis_sources(
-    data_root: Path, paper: dict[str, Any]
+    data_root: Path, paper: PaperRecord
 ) -> list[IndexedSourceUnit]:
     """Load user PDF annotations or web highlights into IndexedSourceUnit objects with exact anchors."""
     paper_id = str(paper.get("id") or "")
@@ -312,7 +316,7 @@ def load_highlight_synthesis_sources(
 
 def load_synthesis_sources(
     data_root: Path,
-    paper: dict[str, Any],
+    paper: PaperRecord,
     *,
     mode: Literal["auto", "highlights_only"] = "auto",
     max_units: int = MAX_SYNTHESIS_UNITS,
@@ -433,16 +437,13 @@ def load_synthesis_sources(
     return _reindex_units(combined, max_units)
 
 
-def _resolve_synthesis_model_config(settings: dict[str, Any]) -> dict[str, Any]:
+def _resolve_synthesis_model_config(settings: dict[str, Any]) -> ModelConnection:
     """Resolve synthesis model config via shared role resolution."""
     try:
         resolved = resolve_role_model_config(settings, "synthesis")
     except AIProviderError as error:
         raise GraphSynthesisError(str(error)) from error
-    return {
-        **resolved,
-        "max_output_tokens": max(int(resolved.get("max_output_tokens", 4096)), 4096),
-    }
+    return replace(resolved, max_output_tokens=max(resolved.max_output_tokens, 4096))
 
 
 def blank_guide(source_sha256: str) -> dict[str, Any]:
@@ -610,25 +611,18 @@ async def _run_synthesis_agent(
     *,
     paper_title: str,
     units: list[IndexedSourceUnit],
-    model_cfg: dict[str, Any],
+    model_cfg: ModelConnection,
     model_override: Model | None = None,
 ) -> tuple[SynthesizedGraphOutput, dict[str, Any]]:
+    from pydantic_ai import Agent, ModelSettings, PromptedOutput
+
     http_client = None
     if model_override is not None:
         model = model_override
-        meta = {"provider": model_cfg["provider"], "model": model_cfg["model_name"]}
+        meta = {"provider": model_cfg.provider, "model": model_cfg.model_name}
     else:
         try:
-            model, http_client, meta = build_pydantic_ai_model(
-                provider=model_cfg["provider"],
-                model_name=model_cfg["model_name"],
-                base_url=model_cfg["base_url"],
-                timeout=model_cfg["timeout"],
-                use_proxy=model_cfg["use_proxy"],
-                scope=model_cfg["scope"],
-                role="synthesis",
-                profile_id=model_cfg.get("profile_id"),
-            )
+            model, http_client, meta = build_pydantic_ai_model(model_cfg)
         except AIProviderError as error:
             raise GraphSynthesisError(str(error)) from error
 
@@ -637,7 +631,7 @@ async def _run_synthesis_agent(
         output_type=PromptedOutput(SynthesizedGraphOutput),
         instructions=answer_in_locale(SYNTHESIS_SYSTEM_PROMPT),
         model_settings=ModelSettings(
-            max_tokens=model_cfg["max_output_tokens"],
+            max_tokens=model_cfg.max_output_tokens,
             temperature=0.1,
         ),
         retries=1,
@@ -663,7 +657,7 @@ async def _run_synthesis_agent(
 def synthesize_reading_guide(
     *,
     data_root: Path,
-    paper: dict[str, Any],
+    paper: PaperRecord,
     settings: dict[str, Any],
     existing_guide: dict[str, Any] | None,
     mode: Literal["auto", "highlights_only"] = "auto",
@@ -672,17 +666,7 @@ def synthesize_reading_guide(
     """Run Pydantic AI synthesis and return (merged_guide, stats)."""
     units = load_synthesis_sources(data_root, paper, mode=mode)
     model_cfg = (
-        {
-            "provider": "openai_compatible",
-            "base_url": "override",
-            "model_name": "override",
-            "timeout": 60,
-            "max_output_tokens": 4096,
-            "use_proxy": False,
-            "scope": "vlm",
-        }
-        if model_override is not None
-        else _resolve_synthesis_model_config(settings)
+        READY_MADE if model_override is not None else _resolve_synthesis_model_config(settings)
     )
     output, meta = asyncio.run(
         _run_synthesis_agent(

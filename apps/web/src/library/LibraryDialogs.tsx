@@ -10,6 +10,7 @@ import {
   type LibraryPaper,
   type Organization,
 } from './library-state';
+import './library-dialogs.css';
 
 export { LibraryDialog };
 

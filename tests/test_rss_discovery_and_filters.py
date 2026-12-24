@@ -18,7 +18,9 @@ from fastapi.testclient import TestClient
 
 from xuntu import main
 from xuntu.core.errors import Invalid
-from xuntu.library import rss_adapters, rss_feeds
+from xuntu.library import rss_adapters
+from xuntu.library.rss import discover, fetch, parse, schedule, store
+from xuntu.parsing import web_snapshot
 
 FIXTURES = Path(__file__).parent / "fixtures" / "rss"
 
@@ -99,7 +101,7 @@ class FakeWeb:
 def _install(monkeypatch: pytest.MonkeyPatch, routes: dict[str, Any]) -> FakeWeb:
     _dns(monkeypatch)
     web = FakeWeb(routes)
-    monkeypatch.setattr(rss_feeds, "build_pinned_opener", web.opener)
+    monkeypatch.setattr(fetch, "build_pinned_opener", web.opener)
     return web
 
 
@@ -221,23 +223,23 @@ def test_github_org_feed_304_detail_and_rate_limit(
     api = "https://api.github.com/users/deepseek-ai/repos?sort=created&direction=desc&per_page=30"
     body = (FIXTURES / "github_org_repos.json").read_bytes()
     web = _install(monkeypatch, {api: (200, {"ETag": 'W/"v1"'}, body)})
-    sub = rss_feeds.subscribe_feed(connect, feed_url=api)
+    sub = schedule.subscribe_feed(connect, feed_url=api)
     feed = sub["feed"]
     assert feed["source_kind"] == "github_org"
     assert feed["title"] == "GitHub · deepseek-ai"
-    items = rss_feeds.list_entries(connect, feed_id=feed["id"], view="all")["items"]
+    items = store.list_entries(connect, feed_id=feed["id"], view="all")["items"]
     assert {i["title"] for i in items} >= {"deepseek-ai/chat-demo"}
     assert all(i["link_only"] and i["can_detail"] for i in items)
 
     web.routes[api] = (304, {"ETag": 'W/"v1"'}, b"")
-    again = rss_feeds.refresh_feed(connect, feed["id"])
+    again = schedule.refresh_feed(connect, feed["id"])
     assert again["not_modified"] is True
     assert web.calls[-1][1].get("if-none-match") == 'W/"v1"'
 
     web.routes[api] = (403, {"X-RateLimit-Remaining": "0"}, b"{}")
     with pytest.raises(Invalid, match="GitHub"):
-        rss_feeds.refresh_feed(connect, feed["id"])
-    row = next(f for f in rss_feeds.list_feeds(connect)["feeds"] if f["id"] == feed["id"])
+        schedule.refresh_feed(connect, feed["id"])
+    row = next(f for f in store.list_feeds(connect)["feeds"] if f["id"] == feed["id"])
     assert "额度" in row["last_error"]
 
 
@@ -245,18 +247,18 @@ def test_github_org_feed_304_detail_and_rate_limit(
 
 
 def test_parse_keywords_limits() -> None:
-    assert rss_feeds.parse_keywords("DeepSeek, Anthropic，deepseek\nMoE ") == [
+    assert parse.parse_keywords("DeepSeek, Anthropic，deepseek\nMoE ") == [
         "deepseek",
         "anthropic",
         "moe",
     ]
-    assert rss_feeds.parse_keywords("") == []
+    assert parse.parse_keywords("") == []
     with pytest.raises(Invalid):
-        rss_feeds.parse_keywords(",".join(f"w{i}" for i in range(21)))
+        parse.parse_keywords(",".join(f"w{i}" for i in range(21)))
     with pytest.raises(Invalid):
-        rss_feeds.parse_keywords("x" * 65)
+        parse.parse_keywords("x" * 65)
     with pytest.raises(Invalid):
-        rss_feeds.parse_keywords("a," * 260)
+        parse.parse_keywords("a," * 260)
 
 
 def test_keyword_filter_before_insert_preview_and_curated_kept(
@@ -267,8 +269,8 @@ def test_keyword_filter_before_insert_preview_and_curated_kept(
     _install(monkeypatch, {url: (200, {"Content-Type": "application/rss+xml"}, RSS_BODY)})
 
     # Unfiltered first, so preview has a sample to work with.
-    feed = rss_feeds.subscribe_feed(connect, feed_url=url)["feed"]
-    preview = rss_feeds.preview_feed_filter(
+    feed = schedule.subscribe_feed(connect, feed_url=url)["feed"]
+    preview = store.preview_feed_filter(
         connect, feed["id"], include_keywords="DeepSeek, Anthropic", exclude_keywords="survey"
     )
     assert preview["total"] == 4
@@ -280,31 +282,31 @@ def test_keyword_filter_before_insert_preview_and_curated_kept(
     }
 
     # Star one entry that the new rules would drop, then wipe the rest and refresh with rules.
-    items = rss_feeds.list_entries(connect, feed_id=feed["id"], view="all")["items"]
+    items = store.list_entries(connect, feed_id=feed["id"], view="all")["items"]
     weather = next(i for i in items if i["title"] == "Weather nowcasting notes")
-    rss_feeds.update_rss_entry(connect, weather["id"], is_starred=True)
+    store.update_rss_entry(connect, weather["id"], is_starred=True)
     with closing(connect()) as db, db:
         db.execute("DELETE FROM rss_entries WHERE is_starred = 0")
-    rss_feeds.update_feed_config(
+    schedule.update_feed_config(
         connect, feed["id"], include_keywords="DeepSeek, Anthropic", exclude_keywords="survey"
     )
-    res = rss_feeds.refresh_feed(connect, feed["id"])
+    res = schedule.refresh_feed(connect, feed["id"])
     assert res["added_entries"] == 2
     assert res["filtered_out"] == 1  # the survey; the starred weather entry already exists
     titles = {
-        i["title"] for i in rss_feeds.list_entries(connect, feed_id=feed["id"], view="all")["items"]
+        i["title"] for i in store.list_entries(connect, feed_id=feed["id"], view="all")["items"]
     }
     assert titles == {
         "DeepSeek releases a new MoE report",
         "Constitutional classifiers",
         "Weather nowcasting notes",
     }
-    listed = next(f for f in rss_feeds.list_feeds(connect)["feeds"] if f["id"] == feed["id"])
+    listed = next(f for f in store.list_feeds(connect)["feeds"] if f["id"] == feed["id"])
     assert listed["include_keywords"] == "deepseek,anthropic"
     assert listed["exclude_keywords"] == "survey"
 
     with pytest.raises(Invalid):
-        rss_feeds.update_feed_config(connect, feed["id"], include_keywords="x" * 501)
+        schedule.update_feed_config(connect, feed["id"], include_keywords="x" * 501)
 
 
 # --- S1: discovery ----------------------------------------------------------------------------
@@ -313,7 +315,7 @@ def test_keyword_filter_before_insert_preview_and_curated_kept(
 def test_discover_direct_feed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     url = "https://lab.example.com/rss.xml"
     web = _install(monkeypatch, {url: (200, {"Content-Type": "application/rss+xml"}, RSS_BODY)})
-    res = rss_feeds.discover_feeds(_connect_factory(tmp_path), url)
+    res = discover.discover_feeds(_connect_factory(tmp_path), url)
     assert [c["feed_url"] for c in res["candidates"]] == [url]
     assert res["candidates"][0]["title"] == "Lab Blog"
     assert len(web.calls) == 1
@@ -322,7 +324,7 @@ def test_discover_direct_feed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
 def test_discover_html_link_alternate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     page = "https://lab.example.com/blog/"
     web = _install(monkeypatch, {page: (200, {"Content-Type": "text/html"}, BLOG_HTML)})
-    res = rss_feeds.discover_feeds(_connect_factory(tmp_path), page)
+    res = discover.discover_feeds(_connect_factory(tmp_path), page)
     assert [c["feed_url"] for c in res["candidates"]] == [
         "https://lab.example.com/blog/rss.xml",
         "https://lab.example.com/atom.xml",
@@ -340,13 +342,13 @@ def test_discover_probes_common_paths(tmp_path: Path, monkeypatch: pytest.Monkey
             "https://lab.example.com/rss.xml": (200, {}, RSS_BODY),
         },
     )
-    res = rss_feeds.discover_feeds(_connect_factory(tmp_path), page)
+    res = discover.discover_feeds(_connect_factory(tmp_path), page)
     assert [c["feed_url"] for c in res["candidates"]] == ["https://lab.example.com/rss.xml"]
     assert len(web.calls) <= 5
 
     web.routes.pop("https://lab.example.com/rss.xml")
     web.calls.clear()
-    empty = rss_feeds.discover_feeds(_connect_factory(tmp_path), page)
+    empty = discover.discover_feeds(_connect_factory(tmp_path), page)
     assert empty["candidates"] == []
     assert "RSSHub" in (empty["hint"] or "")
     assert len(web.calls) == 5
@@ -357,20 +359,20 @@ def test_discover_github_and_hf_without_network(
 ) -> None:
     web = _install(monkeypatch, {})
     connect = _connect_factory(tmp_path)
-    repo = rss_feeds.discover_feeds(connect, "https://github.com/deepseek-ai/DeepSeek-V3")
+    repo = discover.discover_feeds(connect, "https://github.com/deepseek-ai/DeepSeek-V3")
     assert [c["feed_url"] for c in repo["candidates"]] == [
         "https://github.com/deepseek-ai/DeepSeek-V3/releases.atom",
         "https://github.com/deepseek-ai/DeepSeek-V3/commits.atom",
     ]
-    org = rss_feeds.discover_feeds(connect, "https://github.com/deepseek-ai")
+    org = discover.discover_feeds(connect, "https://github.com/deepseek-ai")
     assert org["candidates"][0]["source_kind"] == "github_org"
     assert org["candidates"][0]["feed_url"].startswith(
         "https://api.github.com/users/deepseek-ai/repos"
     )
-    hf = rss_feeds.discover_feeds(connect, "https://huggingface.co/deepseek-ai")
+    hf = discover.discover_feeds(connect, "https://huggingface.co/deepseek-ai")
     assert hf["candidates"][0]["source_kind"] == "hf_models"
     assert "author=deepseek-ai" in hf["candidates"][0]["feed_url"]
-    papers = rss_feeds.discover_feeds(connect, "https://huggingface.co/papers")
+    papers = discover.discover_feeds(connect, "https://huggingface.co/papers")
     assert papers["candidates"][0]["source_kind"] == "hf_papers"
     assert web.calls == []
 
@@ -388,9 +390,9 @@ def test_discover_blocks_private_targets(tmp_path: Path, monkeypatch: pytest.Mon
         "https://intranet.example.com/",
     ):
         with pytest.raises(Invalid, match="安全边界"):
-            rss_feeds.discover_feeds(connect, bad)
+            discover.discover_feeds(connect, bad)
     with pytest.raises(Invalid, match="安全边界"):
-        rss_feeds.discover_feeds(connect, page)
+        discover.discover_feeds(connect, page)
     assert [u for u, _h in web.calls] == [page]
 
 
@@ -402,7 +404,7 @@ def test_rsshub_unconfigured_and_route_injection(
 ) -> None:
     _install(monkeypatch, {})
     with pytest.raises(Invalid, match="RSSHub"):
-        rss_feeds.subscribe_feed(
+        schedule.subscribe_feed(
             _connect_factory(tmp_path), feed_url="rsshub://anthropic/news", fetch_now=False
         )
     base = "http://192.168.1.10:1200"
@@ -417,9 +419,9 @@ def test_rsshub_unconfigured_and_route_injection(
         "rsshub://http://evil.com/",
     ):
         with pytest.raises(Invalid):
-            rss_feeds.resolve_rsshub_url(bad, base)
+            fetch.resolve_rsshub_url(bad, base)
     assert (
-        rss_feeds.resolve_rsshub_url("rsshub://anthropic/news?limit=5", base)
+        fetch.resolve_rsshub_url("rsshub://anthropic/news?limit=5", base)
         == "http://192.168.1.10:1200/anthropic/news?limit=5"
     )
 
@@ -436,22 +438,22 @@ def test_rsshub_lan_fetch_and_cross_host_redirect(
             f"{base}/evil": (302, {"Location": "http://169.254.169.254/latest/meta-data/"}, b""),
         },
     )
-    feed = rss_feeds.subscribe_feed(connect, feed_url="rsshub://anthropic/news")["feed"]
+    feed = schedule.subscribe_feed(connect, feed_url="rsshub://anthropic/news")["feed"]
     assert feed["feed_url"] == "rsshub://anthropic/news"
     assert feed["source_kind"] == "rss"
     assert web.calls[-1][0] == f"{base}/anthropic/news"
-    assert rss_feeds.list_feeds(connect)["feeds"][0]["total_count"] == 4
+    assert store.list_feeds(connect)["feeds"][0]["total_count"] == 4
 
-    evil = rss_feeds.subscribe_feed(connect, feed_url="rsshub://evil", fetch_now=False)["feed"]
+    evil = schedule.subscribe_feed(connect, feed_url="rsshub://evil", fetch_now=False)["feed"]
     with pytest.raises(Invalid, match="安全边界"):
-        rss_feeds.refresh_feed(connect, evil["id"])
+        schedule.refresh_feed(connect, evil["id"])
 
     # A plain URL to the same LAN host is still refused.
     with pytest.raises(Invalid, match="安全边界"):
-        rss_feeds.subscribe_feed(connect, feed_url=f"{base}/anthropic/news")
+        schedule.subscribe_feed(connect, feed_url=f"{base}/anthropic/news")
 
     # OPML export keeps the route, never the LAN base.
-    opml = rss_feeds.export_opml_xml(rss_feeds.list_feeds(connect)["feeds"])
+    opml = parse.export_opml_xml(store.list_feeds(connect)["feeds"])
     assert "rsshub://anthropic/news" in opml and "192.168" not in opml
 
 
@@ -586,7 +588,7 @@ def test_migration_merges_filters_and_rsshub_and_accepts_old_bundles(tmp_path: P
     (tmp_path / "a").mkdir()
     src = _connect_factory(tmp_path / "a")
     with closing(src()) as db, db:
-        rss_feeds.ensure_rss_schema(db)
+        store.ensure_rss_schema(db)
         for fid, url, inc in (
             ("f1", "rsshub://anthropic/news", "deepseek, anthropic"),
             ("f2", "https://api.github.com/users/deepseek-ai/repos", ""),
@@ -612,10 +614,10 @@ def test_migration_merges_filters_and_rsshub_and_accepts_old_bundles(tmp_path: P
     (tmp_path / "b").mkdir()
     dst = _connect_factory(tmp_path / "b")
     with closing(dst()) as db, db:
-        rss_feeds.ensure_rss_schema(db)
+        store.ensure_rss_schema(db)
         _merge_rss_tables_in_tx(db, tables=tables, valid_paper_ids=set())
         _merge_rss_tables_in_tx(db, tables=legacy, valid_paper_ids=set())
-    feeds = {f["id"]: f for f in rss_feeds.list_feeds(dst)["feeds"]}
+    feeds = {f["id"]: f for f in store.list_feeds(dst)["feeds"]}
     assert set(feeds) == {"f1", "f2", "old"}
     assert feeds["f1"]["feed_url"] == "rsshub://anthropic/news"
     assert feeds["f1"]["include_keywords"] == "deepseek,anthropic"
@@ -634,12 +636,12 @@ def test_r1_long_valid_keyword_list_never_bricks_a_feed(
     url = "https://lab.example.com/rss.xml"
     _install(monkeypatch, {url: (200, {"Content-Type": "application/rss+xml"}, RSS_BODY)})
     raw = ",".join(f"term{i:02d}" + "x" * 18 for i in range(20))[:499]
-    assert len(raw) <= 500 and len(rss_feeds.parse_keywords(raw)) == 20
-    feed = rss_feeds.subscribe_feed(connect, feed_url=url, exclude_keywords=raw)["feed"]
+    assert len(raw) <= 500 and len(parse.parse_keywords(raw)) == 20
+    feed = schedule.subscribe_feed(connect, feed_url=url, exclude_keywords=raw)["feed"]
     assert len(feed["exclude_keywords"]) <= 500
-    rss_feeds.refresh_feed(connect, feed["id"])
+    schedule.refresh_feed(connect, feed["id"])
     # What the editor shows can be saved back unchanged.
-    rss_feeds.update_feed_config(connect, feed["id"], exclude_keywords=feed["exclude_keywords"])
+    schedule.update_feed_config(connect, feed["id"], exclude_keywords=feed["exclude_keywords"])
 
 
 def test_r1_github_atom_urls_are_fetched_not_rewritten(
@@ -656,12 +658,12 @@ def test_r1_github_atom_urls_are_fetched_not_rewritten(
     )
     connect = _connect_factory(tmp_path)
     for url in (tags, user):
-        res = rss_feeds.discover_feeds(connect, url)
+        res = discover.discover_feeds(connect, url)
         assert [c["feed_url"] for c in res["candidates"]] == [url]
         assert res["input_url"] == url
     assert [u for u, _ in web.calls] == [tags, user]
     web.calls.clear()
-    odd = rss_feeds.discover_feeds(connect, "https://github.com/foo.bar")
+    odd = discover.discover_feeds(connect, "https://github.com/foo.bar")
     assert all(c["source_kind"] != "github_org" for c in odd["candidates"])
     assert web.calls  # not a GitHub login, so it is treated as an ordinary page
 
@@ -672,7 +674,7 @@ def test_r1_hf_org_guard_is_case_insensitive_and_rejects_injection(
     _install(monkeypatch, {})
     connect = _connect_factory(tmp_path)
     for url in ("https://huggingface.co/Datasets", "https://huggingface.co/deepseek-ai&limit=1"):
-        res = rss_feeds.discover_feeds(connect, url)
+        res = discover.discover_feeds(connect, url)
         assert all(c["reason"] != "hf_org" for c in res["candidates"]), url
 
 
@@ -685,9 +687,9 @@ def test_r1_rsshub_site_address_never_reaches_opml(
         b"<link>https://lab.example.com/</link>", f"<link>{base}/anthropic/news</link>".encode()
     )
     _install(monkeypatch, {f"{base}/anthropic/news": (200, {}, body)})
-    feed = rss_feeds.subscribe_feed(connect, feed_url="rsshub://anthropic/news")["feed"]
+    feed = schedule.subscribe_feed(connect, feed_url="rsshub://anthropic/news")["feed"]
     assert feed["site_url"] == ""
-    assert "192.168" not in rss_feeds.export_opml_xml(rss_feeds.list_feeds(connect)["feeds"])
+    assert "192.168" not in parse.export_opml_xml(store.list_feeds(connect)["feeds"])
 
 
 def test_r1_discovery_request_budget_includes_redirects(
@@ -700,11 +702,11 @@ def test_r1_discovery_request_budget_includes_redirects(
     loop.update(
         {
             f"https://a.example.com{p}": (301, {"Location": f"https://a.example.com{p}/x"}, b"")
-            for p in rss_feeds.DISCOVERY_PROBE_PATHS
+            for p in discover.DISCOVERY_PROBE_PATHS
         }
     )
     web = _install(monkeypatch, loop)
-    res = rss_feeds.discover_feeds(_connect_factory(tmp_path), "https://a.example.com/0")
+    res = discover.discover_feeds(_connect_factory(tmp_path), "https://a.example.com/0")
     assert res["candidates"] == []
     assert len(web.calls) <= 5
 
@@ -720,7 +722,7 @@ def test_r1_discovery_request_budget_includes_redirects(
             "https://new.example.com/feed.xml": (200, {}, RSS_BODY),
         },
     )
-    res = rss_feeds.discover_feeds(_connect_factory(tmp_path), "https://old.example.com/blog")
+    res = discover.discover_feeds(_connect_factory(tmp_path), "https://old.example.com/blog")
     assert [c["feed_url"] for c in res["candidates"]] == ["https://new.example.com/feed.xml"]
 
 
@@ -736,25 +738,25 @@ def test_r1_trusted_base_is_origin_path_and_no_userinfo(
     }
     _install(monkeypatch, routes)
     for path in ("a", "c"):
-        with pytest.raises(rss_feeds.WebSnapshotError):
-            rss_feeds.fetch_rss_conditional(f"{base}/{path}", trusted_base=base)
+        with pytest.raises(web_snapshot.WebSnapshotError):
+            fetch.fetch_rss_conditional(f"{base}/{path}", trusted_base=base)
     assert (
-        rss_feeds.fetch_rss_conditional(f"{base}/ok", trusted_base=base)["final_url"]
+        fetch.fetch_rss_conditional(f"{base}/ok", trusted_base=base)["final_url"]
         == f"{base}/final"
     )
     assert (
-        rss_feeds.resolve_rsshub_url("rsshub://x", "http://192.168.1.10:80")
+        fetch.resolve_rsshub_url("rsshub://x", "http://192.168.1.10:80")
         == "http://192.168.1.10:80/x"
     )
-    assert rss_feeds._within_base("http://192.168.1.10/x", "http://192.168.1.10:80")
+    assert fetch._within_base("http://192.168.1.10/x", "http://192.168.1.10:80")
 
 
 def test_r1_route_edge_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for bad in ("rsshub://a/%252e%252e/b", "rsshub://a/%7f", "http://evil.com/a/b"):
         with pytest.raises(Invalid):
-            rss_feeds.normalize_rsshub_route(bad)
+            parse.normalize_rsshub_route(bad)
     _install(monkeypatch, {})
-    res = rss_feeds.discover_feeds(
+    res = discover.discover_feeds(
         _connect_factory(tmp_path, "http://192.168.1.10:1200"), "RSSHUB://anthropic/news"
     )
     assert res["input_url"] == res["candidates"][0]["feed_url"] == "rsshub://anthropic/news"
@@ -792,9 +794,9 @@ def test_r1_migration_cleans_each_filter_column_on_its_own(tmp_path: Path) -> No
         },
     ]
     with closing(connect()) as db, db:
-        rss_feeds.ensure_rss_schema(db)
+        store.ensure_rss_schema(db)
         _merge_rss_tables_in_tx(db, tables={"rss_feeds": rows}, valid_paper_ids=set())
-    feeds = {f["id"]: f for f in rss_feeds.list_feeds(connect)["feeds"]}
+    feeds = {f["id"]: f for f in store.list_feeds(connect)["feeds"]}
     assert feeds["a"]["include_keywords"] == "" and feeds["a"]["exclude_keywords"] == "x"
     assert feeds["b"]["include_keywords"] == "keep"
     assert feeds["b"]["exclude_keywords"].split(",") == [f"w{i}" for i in range(20)]
@@ -812,15 +814,15 @@ def test_r2_trusted_base_decoded_path_userinfo_and_port() -> None:
         "http://@192.168.1.10:1200/rsshub/admin",
         "http://192.168.1.10:0/rsshub/secret",
     ):
-        assert not rss_feeds._within_base(url, base), url
-    assert rss_feeds._within_base(f"{base}/anthropic/news", base)
-    assert rss_feeds._within_base("http://192.168.1.10/x", "http://192.168.1.10:80")
+        assert not fetch._within_base(url, base), url
+    assert fetch._within_base(f"{base}/anthropic/news", base)
+    assert fetch._within_base("http://192.168.1.10/x", "http://192.168.1.10:80")
 
 
 def test_r2_dot_repo_names_and_opml_site_address(tmp_path: Path) -> None:
     for name in (".", ".."):
-        assert rss_feeds._known_candidates(f"https://github.com/deepseek-ai/{name}") is None
-    opml = rss_feeds.export_opml_xml(
+        assert discover._known_candidates(f"https://github.com/deepseek-ai/{name}") is None
+    opml = parse.export_opml_xml(
         [
             {
                 "title": "r",
@@ -851,8 +853,8 @@ def test_r2_migration_caps_total_keyword_length(tmp_path: Path) -> None:
         }
     ]
     with closing(connect()) as db, db:
-        rss_feeds.ensure_rss_schema(db)
+        store.ensure_rss_schema(db)
         _merge_rss_tables_in_tx(db, tables={"rss_feeds": rows}, valid_paper_ids=set())
-    stored = rss_feeds.list_feeds(connect)["feeds"][0]["include_keywords"]
+    stored = store.list_feeds(connect)["feeds"][0]["include_keywords"]
     assert 0 < len(stored) <= 500
-    rss_feeds.preview_feed_filter(connect, "a", include_keywords=stored, exclude_keywords="")
+    store.preview_feed_filter(connect, "a", include_keywords=stored, exclude_keywords="")

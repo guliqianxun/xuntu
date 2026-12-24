@@ -138,6 +138,14 @@
   width: min(760px, calc(100% - 32px));
   height: min(680px, 86dvh);
 }
+.extraction-format {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  background: var(--surface);
+}
 .app-dialog .extraction-format {
   width: 100%;
   height: 36px;
@@ -630,7 +638,9 @@
   font-weight: 600;
 }
 .ai-role-row-meta .is-warn,
-.ai-model-card-meta .is-warn {
+.ai-model-card-meta .is-warn,
+.service-vlm-binding-summary .is-warn,
+.app-field > .is-warn {
   color: var(--status-warn-ink);
   font-weight: 600;
 }
@@ -1170,6 +1180,14 @@
   padding: 10px 12px;
   font-size: var(--text-ui);
   color: var(--status-ok-ink);
+}
+.migration-result-box.is-warn {
+  border-color: var(--status-warn-border);
+  background: var(--status-warn-bg);
+  color: var(--status-warn-ink);
+}
+.migration-result-box ul + .migration-card-actions {
+  margin-top: 10px;
 }
 .migration-result-box strong {
   display: block;

@@ -27,6 +27,7 @@ import {
   type RssFilterPreview,
   type RssSchedulerStatus,
 } from './rss-types';
+import './rss-manage.css';
 
 const DISCOVER_REASON: Record<RssDiscoverCandidate['reason'], string> = {
   feed: '订阅源本身',

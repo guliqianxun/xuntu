@@ -39,6 +39,10 @@ const ENGLISH = {
     'The service exited unexpectedly ({0}). Check the data folder lock or the log file desktop-sidecar.log.',
   '后端服务意外退出，请检查数据目录锁或日志文件 desktop-sidecar.log。':
     'The service exited unexpectedly. Check the data folder lock or the log file desktop-sidecar.log.',
+  留下: 'Stay',
+  离开: 'Leave',
+  还有改动没存下: 'Some changes are not saved yet',
+  '离开的话，这些改动可能会丢。': 'If you leave, these changes may be lost.',
 };
 
 const JAPANESE = {
@@ -78,6 +82,10 @@ const JAPANESE = {
     'サービスが予期せず終了しました（{0}）。データフォルダーのロックかログ desktop-sidecar.log を確認してください。',
   '后端服务意外退出，请检查数据目录锁或日志文件 desktop-sidecar.log。':
     'サービスが予期せず終了しました。データフォルダーのロックかログ desktop-sidecar.log を確認してください。',
+  留下: 'とどまる',
+  离开: '離れる',
+  还有改动没存下: 'まだ保存されていない変更があります',
+  '离开的话，这些改动可能会丢。': '離れると、これらの変更は失われる可能性があります。',
 };
 
 /** `text` in the language `locale` names (Chinese as written, otherwise Japanese or English). */

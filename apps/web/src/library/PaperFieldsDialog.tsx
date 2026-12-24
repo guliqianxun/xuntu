@@ -13,6 +13,7 @@ import {
 } from './custom-fields';
 import { LibraryDialog } from './LibraryDialog';
 import type { LibraryPaper } from './library-state';
+import './paper-fields-dialog.css';
 
 const blank = (value: unknown) =>
   value == null || value === '' || (Array.isArray(value) && value.length === 0);

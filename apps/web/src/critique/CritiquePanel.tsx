@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { askSendToCanvas } from '../app/SendToCanvas';
 import { Seal } from './Seal';
 import {
   KIND_LABELS,
@@ -170,6 +171,20 @@ export function CritiquePanel({
                   ))}
                 </select>
                 {problem.location && <span>{problem.location}</span>}
+                <button
+                  type="button"
+                  className="critique-item-send"
+                  title="把这条朱批送入专题画布"
+                  onClick={(event) =>
+                    askSendToCanvas(event.currentTarget, async () => ({
+                      kind: 'problem',
+                      paperId,
+                      objectId: problem.id,
+                    }))
+                  }
+                >
+                  送入专题画布…
+                </button>
                 <button
                   type="button"
                   className="critique-item-delete"

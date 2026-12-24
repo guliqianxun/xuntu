@@ -357,12 +357,25 @@ a {
   min-width: 0;
   min-height: 0;
 }
+.workspace-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 32px;
+  color: var(--ink-muted);
+  font-size: var(--text-body);
+}
 .library-home {
   /* Wide enough that the sidebar sits at the window's left edge on a desktop screen. */
   max-width: 1720px;
   margin: auto;
   padding: 18px calc(24px + var(--safe-right)) calc(70px + var(--safe-bottom))
     calc(24px + var(--safe-left));
+}
+/* 寻之's growth notice: the one line above the library, on the library home only. */
+.xunzhi-growth-notice {
+  margin-bottom: 14px;
 }
 .library-actions {
   display: flex;
@@ -472,6 +485,16 @@ a {
   border-radius: 6px;
   padding: 11px 7px;
   flex: none;
+}
+.paper-icon.is-mini {
+  width: 34px;
+  height: 24px;
+  font-size: var(--text-aux);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
 }
 .import-list {
   overflow: auto;

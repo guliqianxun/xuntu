@@ -50,9 +50,11 @@ function normalizeReleaseNotes(raw) {
 
 /**
  * Nothing is downloaded or installed unless the user asks for it; only the version check is automatic.
- * `stopBackend` must finish before the installer starts, or the sidecar's files stay locked.
+ * Installing is a quit that ends differently: `install` quits the usual way (every page leaves, and
+ * asks where it asks), and `installIfAsked` starts the installer once the backend has stopped, so
+ * the sidecar's files are no longer locked. Phase 'installing' is what marks such a quit.
  */
-function createUpdater({ autoUpdater, mode, stopBackend, relaunch, notify }) {
+function createUpdater({ autoUpdater, mode, quit, relaunch, notify }) {
   let state = {
     mode,
     phase: 'idle',
@@ -136,11 +138,26 @@ function createUpdater({ autoUpdater, mode, stopBackend, relaunch, notify }) {
       }
     },
 
-    async install() {
+    install() {
       if (mode !== 'auto' || state.phase !== 'ready') return;
       set({ phase: 'installing' });
-      await stopBackend();
-      autoUpdater.quitAndInstall(true, true);
+      quit();
+    },
+
+    /** A page kept its window, which calls off the quit, and the install with it. */
+    stayed() {
+      if (state.phase === 'installing') set({ phase: 'ready' });
+    },
+
+    /** The backend has stopped and the app is about to exit. */
+    installIfAsked() {
+      if (state.phase !== 'installing') return;
+      try {
+        autoUpdater.quitAndInstall(true, true);
+      } catch (error) {
+        console.error('XUNTU_UPDATE_ERR', error?.message || error);
+        relaunch();
+      }
     },
   };
 }

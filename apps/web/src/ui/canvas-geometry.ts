@@ -77,6 +77,8 @@ export function fitCanvasBounds(
   containerWidth: number,
   containerHeight: number,
   padding = 56,
+  /** No closer than this. */
+  maxZoom = 1.2,
 ): CanvasViewport {
   const cw = Math.max(
     1,
@@ -113,7 +115,7 @@ export function fitCanvasBounds(
   const boundsH = Math.max(1, maxY - minY);
   const availW = Math.max(80, cw - padding * 2);
   const availH = Math.max(80, ch - padding * 2);
-  const zoom = clampCanvasZoom(Math.min(availW / boundsW, availH / boundsH, 1.2));
+  const zoom = clampCanvasZoom(Math.min(availW / boundsW, availH / boundsH, maxZoom));
   const centerX = (minX + maxX) / 2;
   const centerY = (minY + maxY) / 2;
 

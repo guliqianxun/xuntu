@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const {
+  SIDECAR_CSP,
   classifyNavigation,
   resolveDataRoots,
   resolveSidecarBinary,
@@ -130,5 +131,17 @@ test('every shell text has an English and a Japanese version', () => {
   assert.equal(
     shellText('fr', '启动后端进程失败：{0}', 'EACCES $&'),
     'The service could not be started: EACCES $&',
+  );
+});
+
+test('SIDECAR_CSP keeps every script directive to same-origin files only (#32)', () => {
+  // CSP is case-insensitive; script-src-elem / -attr override script-src, and with
+  // script-src present default-src never applies to scripts.
+  const directives = SIDECAR_CSP.toLowerCase()
+    .split(';')
+    .map((part) => part.trim().split(/\s+/));
+  assert.deepEqual(
+    directives.filter(([name]) => name.startsWith('script-src')),
+    [['script-src', "'self'"]],
   );
 });

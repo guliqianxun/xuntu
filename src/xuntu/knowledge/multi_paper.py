@@ -10,21 +10,24 @@ import time
 import uuid
 from collections.abc import Callable
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field
-from pydantic_ai import Agent, ModelSettings, PromptedOutput
-from pydantic_ai.models import Model
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
+from xuntu.core import paper_records
 from xuntu.core.ai_provider import (
+    READY_MADE,
     AIProviderError,
+    ModelConnection,
     build_pydantic_ai_model,
     resolve_role_model_config,
 )
 from xuntu.core.locale import answer_in_locale, tr
+from xuntu.core.paper_types import PaperRecord
 from xuntu.knowledge.graph_synthesis import load_highlight_synthesis_sources
 from xuntu.library.metadata_extractor import format_paper_bibtex
 from xuntu.library.paper_hierarchy import table_exists
@@ -35,6 +38,9 @@ from xuntu.parsing.web_snapshot import (
     block_searchable_text,
     load_verified_web_snapshot,
 )
+
+if TYPE_CHECKING:  # pydantic-ai loads on the first model call, not at startup.
+    from pydantic_ai.models import Model
 
 COMPARISON_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS comparison_matrices (
@@ -96,6 +102,26 @@ class SynthesizedComparisonOutput(BaseModel):
     synthesis_markdown: str = ""
 
 
+class MatrixColumn(BaseModel):
+    key: str = Field(min_length=1)
+
+
+class MatrixCell(BaseModel):
+    summary: str
+    evidence_refs: list[dict[str, Any]]
+
+
+class MatrixRow(BaseModel):
+    paper_id: str
+    cells: dict[str, MatrixCell]
+
+
+#: The shape of a stored matrix's columns and rows that the reader and the Markdown export rely
+#: on; a matrix taken from a bundle must have it (#39).
+STORED_COLUMNS = TypeAdapter(list[MatrixColumn])
+STORED_ROWS = TypeAdapter(list[MatrixRow])
+
+
 class CreateComparisonBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     paper_ids: list[str] = Field(min_length=2, max_length=20)
@@ -108,7 +134,7 @@ def ensure_comparison_schema(db: sqlite3.Connection) -> None:
     db.executescript(COMPARISON_SCHEMA_SQL)
 
 
-def _paper_citation_key(paper: dict[str, Any]) -> str:
+def _paper_citation_key(paper: PaperRecord) -> str:
     authors = list(paper.get("authors") or [])
     if not authors and paper.get("author"):
         authors = [a.strip() for a in str(paper["author"]).split(";") if a.strip()]
@@ -164,32 +190,29 @@ def _dedupe_refs(refs: list[dict[str, Any]], limit: int = 4) -> list[dict[str, A
     return out
 
 
-def _load_sorted_papers(db: sqlite3.Connection, paper_ids: list[str]) -> list[dict[str, Any]]:
+def _load_sorted_papers(db: sqlite3.Connection, paper_ids: list[str]) -> list[PaperRecord]:
     unique_ids = list(dict.fromkeys(str(pid).strip() for pid in paper_ids if str(pid).strip()))
     if len(unique_ids) < 2 or len(unique_ids) > 20:
         raise MultiPaperComparisonError("请选择 2 至 20 篇文献进行跨篇对比")
     if not table_exists(db, "papers"):
         raise MultiPaperComparisonError("文献库尚未初始化")
-    loaded: list[dict[str, Any]] = []
-    for pid in unique_ids:
-        row = db.execute("SELECT payload FROM papers WHERE id = ?", (pid,)).fetchone()
-        if row is None:
-            raise MultiPaperComparisonError(f"文献不存在: {pid}")
-        loaded.append(json.loads(row["payload"]))
-    loaded.sort(
+    papers = paper_records.load_all(db, unique_ids)
+    if missing := [pid for pid in unique_ids if pid not in papers]:
+        raise MultiPaperComparisonError(f"文献不存在: {missing[0]}")
+    return sorted(
+        papers.values(),
         key=lambda p: (
             str(p.get("year") or "9999"),
             str(p.get("title") or p.get("filename") or "").casefold(),
             str(p["id"]),
-        )
+        ),
     )
-    return loaded
 
 
 def _build_paper_row(
     db: sqlite3.Connection,
     data_root: Path,
-    paper: dict[str, Any],
+    paper: PaperRecord,
 ) -> tuple[dict[str, Any], dict[str, Any] | None, list[Any]]:
     pid = str(paper["id"])
     ck = _paper_citation_key(paper)
@@ -375,7 +398,7 @@ def build_comparison_matrix(
 def _collect_verified_evidence_pool(
     db: sqlite3.Connection,
     data_root: Path,
-    papers: list[dict[str, Any]],
+    papers: list[PaperRecord],
 ) -> list[dict[str, Any]]:
     pool: list[dict[str, Any]] = []
     for paper in papers:
@@ -464,24 +487,19 @@ async def _run_comparison_agent(
     focus: str,
     rows: list[dict[str, Any]],
     pool: list[dict[str, Any]],
-    model_cfg: dict[str, Any],
+    model_cfg: ModelConnection,
     model_override: Model | None = None,
 ) -> tuple[SynthesizedComparisonOutput, dict[str, Any]]:
+    from pydantic_ai import Agent, ModelSettings, PromptedOutput
+
     http_client = None
     if model_override is not None:
         model = model_override
-        meta = {"provider": model_cfg["provider"], "model": model_cfg["model_name"]}
+        meta = {"provider": model_cfg.provider, "model": model_cfg.model_name}
     else:
         try:
             model, http_client, meta = build_pydantic_ai_model(
-                provider=model_cfg["provider"],
-                model_name=model_cfg["model_name"],
-                base_url=model_cfg["base_url"],
-                timeout=min(int(model_cfg.get("timeout", 120)), 180),
-                use_proxy=bool(model_cfg.get("use_proxy", False)),
-                scope=model_cfg["scope"],
-                role="synthesis",
-                profile_id=model_cfg.get("profile_id"),
+                replace(model_cfg, timeout=min(model_cfg.timeout, 180))
             )
         except AIProviderError as error:
             raise MultiPaperComparisonError(str(error)) from error
@@ -491,7 +509,7 @@ async def _run_comparison_agent(
         output_type=PromptedOutput(SynthesizedComparisonOutput),
         instructions=answer_in_locale(MULTI_PAPER_PROMPT),
         model_settings=ModelSettings(
-            max_tokens=max(int(model_cfg.get("max_output_tokens", 4096)), 4096),
+            max_tokens=max(model_cfg.max_output_tokens, 4096),
             temperature=0.1,
         ),
         retries=1,
@@ -546,17 +564,8 @@ def synthesize_comparison_matrix(
     base = build_comparison_matrix(db, data_root, paper_ids, title=title, focus=focus)
     pool = _collect_verified_evidence_pool(db, data_root, sorted_papers)
 
-    if model_override is not None:
-        model_cfg: dict[str, Any] = {
-            "provider": "openai_compatible",
-            "base_url": "override",
-            "model_name": "override",
-            "timeout": 60,
-            "max_output_tokens": 4096,
-            "use_proxy": False,
-            "scope": "model",
-        }
-    else:
+    model_cfg = READY_MADE
+    if model_override is None:
         try:
             model_cfg = resolve_role_model_config(settings, "synthesis")
         except AIProviderError as error:
@@ -698,7 +707,7 @@ def _md_escape_cell(text: str) -> str:
 
 
 def export_comparison_markdown_bundle(
-    matrix: dict[str, Any], papers_by_id: dict[str, dict[str, Any]]
+    matrix: dict[str, Any], papers_by_id: dict[str, PaperRecord]
 ) -> str:
     """Export comparison matrix table, prose synthesis, and BibTeX bibliography entries."""
     lines: list[str] = [f"# {matrix.get('title') or tr('跨文献对比矩阵')}", ""]
@@ -745,7 +754,7 @@ def export_comparison_markdown_bundle(
         if paper is not None:
             bib_entries.append(format_paper_bibtex(paper).strip())
         else:
-            fallback_paper = {
+            fallback_paper: PaperRecord = {
                 "id": row["paper_id"],
                 "title": row.get("title"),
                 "authors": row.get("authors") or [],
@@ -824,10 +833,7 @@ def create_comparison_router(
             item = get_comparison_matrix(db, matrix_id)
             if item is None:
                 raise HTTPException(404, "对比矩阵不存在")
-            papers_by_id: dict[str, dict[str, Any]] = {}
-            if table_exists(db, "papers"):
-                for row in db.execute("SELECT id, payload FROM papers"):
-                    papers_by_id[row["id"]] = json.loads(row["payload"])
+            papers_by_id = paper_records.load_all(db) if table_exists(db, "papers") else {}
         bundle = export_comparison_markdown_bundle(item, papers_by_id)
         return Response(
             content=bundle,

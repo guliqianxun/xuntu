@@ -144,7 +144,7 @@ def test_exact_url_duplicate_check_and_replace_on_import(tmp_path, monkeypatch):
         ).encode("utf-8")
         return url, "text/html; charset=utf-8", html
 
-    monkeypatch.setattr("xuntu.reader.web_reader.fetch_safe_url", _fake_fetch)
+    monkeypatch.setattr("xuntu.library.web_import_jobs.fetch_safe_url", _fake_fetch)
 
     with TestClient(main.app) as client:
         # First import.

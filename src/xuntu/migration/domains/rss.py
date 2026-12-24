@@ -13,17 +13,16 @@ from typing import Any, get_args
 from urllib.parse import urlsplit
 
 from xuntu.core.errors import Invalid
-from xuntu.library.rss_adapters import SourceKind
-from xuntu.library.rss_feeds import (
-    DEFAULT_INTERVAL_MINUTES,
+from xuntu.library.rss.parse import (
     MAX_KEYWORD_LEN,
     MAX_KEYWORD_TERMS,
     MAX_KEYWORDS_CHARS,
     RSSHUB_SCHEME,
-    ensure_rss_schema,
     keyword_terms,
     normalize_rsshub_route,
 )
+from xuntu.library.rss.store import DEFAULT_INTERVAL_MINUTES, ensure_rss_schema
+from xuntu.library.rss_adapters import SourceKind
 from xuntu.migration.common import Export, Merge, fetch_dicts
 
 TABLES = ("rss_feeds", "rss_scheduler_state", "rss_entries")

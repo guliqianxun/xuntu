@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../app/api';
 import { useLatestGate } from '../ui/async-latest';
+import { firstRead, keepPapers, savedPapers } from './bootstrap';
 import {
   getCachedOrganization,
   setCachedOrganization,
@@ -10,19 +11,23 @@ import {
 } from './library-state';
 import { RSS_CHANGED_EVENT, type RssFeedsResponse } from './rss-types';
 
-/** The library's documents; `refresh` reads them again (a late, older read never lands). */
+/**
+ * The library's documents; `refresh` reads them again (a late, older read never lands). Until the
+ * first read lands, the list this library's last page kept is shown, and `papersLoaded` is false.
+ */
 export function usePapers(onError: (message: string) => void) {
-  const [papers, setPapers] = useState<LibraryPaper[]>([]);
+  const [papers, setPapers] = useState<LibraryPaper[]>(() => savedPapers() ?? []);
   const [papersLoaded, setPapersLoaded] = useState(false);
   const gate = useLatestGate();
 
   const refresh = useCallback(() => {
     const current = gate.take();
-    return api<LibraryPaper[]>('/papers')
+    return firstRead('papers', () => api<LibraryPaper[]>('/papers'))
       .then((items) => {
         if (!current()) return;
         setPapers(items);
         setPapersLoaded(true);
+        keepPapers(items);
       })
       .catch((failure) => {
         if (current()) onError((failure as Error).message);
@@ -45,7 +50,7 @@ export function useOrganization(refreshKey: number, onError: (message: string) =
 
   const refresh = useCallback(() => {
     const current = gate.take();
-    api<Organization>('/organization')
+    firstRead('organization', () => api<Organization>('/organization'))
       .then((value) => {
         if (!current()) return;
         setCachedOrganization(value);
@@ -74,17 +79,21 @@ export function useOrganization(refreshKey: number, onError: (message: string) =
   return { organization, refresh, saveOrganization };
 }
 
-/** The subscriptions with their unread counts, read again whenever they change. */
+/**
+ * The subscriptions with their unread counts, read again whenever they change. `rssAnswered` once
+ * the first read is over, also when it failed: then `rssSummary` has no `scheduler`.
+ */
 export function useRssSummary() {
   const [rssSummary, setRssSummary] = useState<RssFeedsResponse>({
     feeds: [],
     total_unread: 0,
   });
+  const [rssAnswered, setRssAnswered] = useState(false);
   const gate = useLatestGate();
 
   const refreshRssFeeds = useCallback(() => {
     const current = gate.take();
-    api<RssFeedsResponse>('/rss/feeds')
+    firstRead('rss_summary', () => api<RssFeedsResponse>('/rss/feeds'))
       .then((value) => {
         if (!current()) return;
         setRssSummary({
@@ -95,7 +104,8 @@ export function useRssSummary() {
       })
       .catch(() => {
         // Ignore transient RSS fetch failure during startup.
-      });
+      })
+      .finally(() => current() && setRssAnswered(true));
   }, [gate]);
 
   useEffect(() => {
@@ -104,7 +114,7 @@ export function useRssSummary() {
     return () => window.removeEventListener(RSS_CHANGED_EVENT, refreshRssFeeds);
   }, [refreshRssFeeds]);
 
-  return { rssSummary, refreshRssFeeds };
+  return { rssSummary, rssAnswered, refreshRssFeeds };
 }
 
 /** Which rows are unfolded, and the parsed assets and attachments each unfolded row shows. */

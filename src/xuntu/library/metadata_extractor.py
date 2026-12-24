@@ -13,33 +13,36 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
-from pydantic_ai import Agent, BinaryContent, ModelSettings, PromptedOutput
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
+from xuntu.core import paper_records
 from xuntu.core.ai_provider import (
     AIProviderError,
+    ModelConnection,
     build_pydantic_ai_model,
     resolve_role_model_config,
 )
-from xuntu.core.paper_types import PublicPaper
-from xuntu.library.custom_fields import (
+from xuntu.core.paper_types import PaperRecord, PublicPaper
+from xuntu.library.custom_fields import MAX_TAGS, paper_extras, set_paper_tags
+from xuntu.library.paper_store import PaperStore, open_verified_pdf, source_pdf_path
+from xuntu.library.scholarly_sources import parse_arxiv_atom
+from xuntu.library.zotero_library import build_citation_key
+from xuntu.parsing.doi_lookup import (
     ISSN_SPLIT,
-    MAX_TAGS,
+    crossref_issns,
     normalize_issn,
     normalize_issns,
-    paper_extras,
-    set_paper_tags,
+    openalex_issns,
+    reconstruct_openalex_abstract,
 )
-from xuntu.library.paper_store import PaperStore, open_verified_pdf, source_pdf_path
-from xuntu.library.scholarly_sources import parse_arxiv_atom, reconstruct_openalex_abstract
-from xuntu.library.zotero_library import build_citation_key
 from xuntu.parsing.source_builder import render_pdf_page_png
 
 logger = logging.getLogger(__name__)
@@ -176,20 +179,6 @@ def _default_http_get(url: str) -> str:
         return resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
 
 
-def _listed(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else [value]
-
-
-def crossref_issns(message: dict[str, Any]) -> list[str]:
-    typed = [item.get("value") for item in message.get("issn-type") or [] if isinstance(item, dict)]
-    return normalize_issns([*_listed(message.get("ISSN")), *typed])
-
-
-def openalex_issns(work: dict[str, Any]) -> list[str]:
-    source = (work.get("primary_location") or {}).get("source") or {}
-    return normalize_issns([source.get("issn_l"), *_listed(source.get("issn"))])
-
-
 def _lookup_doi_metadata(
     doi: str,
     http_get: Callable[[str], str],
@@ -299,10 +288,11 @@ def _lookup_arxiv_metadata(
         return None
 
 
-def _resolve_fallback_model_cfg(settings_values: dict[str, Any]) -> dict[str, Any] | None:
+def _resolve_fallback_model_cfg(settings_values: dict[str, Any]) -> ModelConnection | None:
     for role in ("synthesis", "agent", "vlm"):
         try:
-            return resolve_role_model_config(settings_values, role)
+            # Asked as synthesis whichever model it borrows: the cloud gateway goes by the role.
+            return replace(resolve_role_model_config(settings_values, role), role="synthesis")
         except AIProviderError:
             continue
     return None
@@ -315,6 +305,8 @@ async def _extract_via_ai(
     settings_values: dict[str, Any],
     model_override: Any = None,
 ) -> dict[str, Any] | None:
+    from pydantic_ai import Agent, BinaryContent, ModelSettings, PromptedOutput
+
     http_client = None
     if model_override is not None:
         model = model_override
@@ -322,16 +314,7 @@ async def _extract_via_ai(
         cfg = _resolve_fallback_model_cfg(settings_values)
         if cfg is None:
             return None
-        model, http_client, _ = build_pydantic_ai_model(
-            provider=cfg["provider"],
-            model_name=cfg["model_name"],
-            base_url=cfg["base_url"],
-            timeout=cfg["timeout"],
-            use_proxy=cfg["use_proxy"],
-            scope=cfg["scope"],
-            role="synthesis",
-            profile_id=cfg.get("profile_id"),
-        )
+        model, http_client, _ = build_pydantic_ai_model(cfg)
     agent = Agent(
         model=model,
         output_type=PromptedOutput(ExtractedMetadataModel),
@@ -372,12 +355,12 @@ async def _extract_via_ai(
 def enrich_paper_metadata(
     *,
     pdf_path: Path,
-    paper: dict[str, Any],
+    paper: PaperRecord,
     settings_values: dict[str, Any],
     http_get: Callable[[str], str] | None = None,
     model_override: Any = None,
     automatic: bool = False,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[PaperRecord, dict[str, Any]]:
     """Run three-tier bibliographic extraction: local IDs -> Crossref/arXiv -> AI fallback.
 
     `automatic`: nobody asked for it or is looking at the result. No model is called, a record is only
@@ -431,7 +414,7 @@ def enrich_paper_metadata(
     if not enriched:
         enriched = {k: v for k, v in local.items() if v}
 
-    merged = dict(paper)
+    merged = paper.copy()
     as_imported = {**local, "title": local.get("title") or Path(str(paper.get("filename"))).stem}
     for key in (
         "title",
@@ -456,8 +439,8 @@ def enrich_paper_metadata(
         merged["doi"] = doi
     if arxiv_id and not merged.get("arxiv_id"):
         merged["arxiv_id"] = arxiv_id
-    if merged.get("authors") and not merged.get("author"):
-        merged["author"] = "; ".join(merged["authors"])
+    if (authors := merged.get("authors")) and not merged.get("author"):
+        merged["author"] = "; ".join(authors)
 
     old_auto_ck = build_citation_key(
         list(paper.get("authors") or []),
@@ -480,7 +463,7 @@ def enrich_paper_metadata(
     }
 
 
-def format_paper_bibtex(paper: dict[str, Any]) -> str:
+def format_paper_bibtex(paper: PaperRecord) -> str:
     """Format a standard BibTeX entry from paper bibliographic fields."""
     authors = paper.get("authors") or (
         [a.strip() for a in str(paper.get("author") or "").split(";") if a.strip()]
@@ -549,7 +532,7 @@ def create_metadata_router(
     *,
     data_root: Callable[[], Path],
     connect: Callable[[], Any],
-    get_paper: Callable[[str], dict[str, Any]],
+    get_paper: Callable[[str], PaperRecord],
     public: PublicPaper,
     settings: Any,
 ) -> APIRouter:
@@ -564,27 +547,28 @@ def create_metadata_router(
         with open_verified_pdf(root, paper):
             pass
         pdf_path = source_pdf_path(root, ident)
-        merged, info = enrich_paper_metadata(
-            pdf_path=pdf_path,
-            paper=paper,
-            settings_values=settings.read()["values"],
-            automatic=automatic,
-        )
+        try:
+            merged, info = enrich_paper_metadata(
+                pdf_path=pdf_path,
+                paper=paper,
+                settings_values=settings.read()["values"],
+                automatic=automatic,
+            )
+        except AIProviderError as error:
+            raise HTTPException(409, str(error)) from error
         # The lookup took seconds. Only what it found is written, and only where nothing else changed
         # meanwhile: the paper may have been opened, parsed or renamed since it was read.
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT payload FROM papers WHERE id=?", (ident,)).fetchone()
-            if row is None:
+            saved = paper_records.load(db, ident)
+            if saved is None:
                 raise HTTPException(404, "文献已被删除")
-            saved = json.loads(row["payload"])
-            saved.update(
-                {
-                    key: value
-                    for key, value in merged.items()
-                    if value != paper.get(key) and saved.get(key) == paper.get(key)
-                }
-            )
+            found = {
+                key: value
+                for key, value in merged.items()
+                if value != paper.get(key) and saved.get(key) == paper.get(key)
+            }
+            saved.update(cast(PaperRecord, found))
             saved["updated_at"] = time.time()
             PaperStore._save(db, saved)
             extras = paper_extras(db, [saved])[ident]
@@ -596,26 +580,27 @@ def create_metadata_router(
         updates = body.model_dump(exclude_unset=True)
         replace_tags = "tags" in updates
         tags = updates.pop("tags", None) or []
-        merged = dict(paper)
+        changes: dict[str, Any] = {}
         for key, value in updates.items():
             if key == "authors" and isinstance(value, list):
                 cleaned = [a.strip() for a in value if a.strip()][:32]
-                merged["authors"] = cleaned
+                changes["authors"] = cleaned
                 if "author" not in updates:
-                    merged["author"] = "; ".join(cleaned) if cleaned else None
+                    changes["author"] = "; ".join(cleaned) if cleaned else None
             elif key == "issn":
                 parts = [part for item in value or [] for part in ISSN_SPLIT.split(item) if part]
                 if bad := [part for part in parts if not normalize_issn(part)]:
                     raise HTTPException(422, f"ISSN「{bad[0]}」格式不正确")
-                merged["issn"] = normalize_issns(parts)
+                changes["issn"] = normalize_issns(parts)
             elif key == "title":
                 if value is not None and value.strip():
-                    merged["title"] = value.strip()
+                    changes["title"] = value.strip()
             elif isinstance(value, str):
-                merged[key] = value.strip() or None
+                changes[key] = value.strip() or None
             else:
-                merged[key] = value
-        merged["updated_at"] = time.time()
+                changes[key] = value
+        merged = paper.copy()
+        merged.update(cast(PaperRecord, {**changes, "updated_at": time.time()}))
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if replace_tags:  # the system field, replaced; `_save` would only add to it

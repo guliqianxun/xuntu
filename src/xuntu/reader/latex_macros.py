@@ -21,7 +21,8 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from xuntu.core.paper_types import is_web_paper, paper_origin_url
+from xuntu.core import paper_records
+from xuntu.core.paper_types import PaperRecord, is_web_paper, paper_origin_url
 from xuntu.library.scholarly_sources import _extract_arxiv_id
 from xuntu.parsing.parse_artifacts import CANONICAL_PROVIDERS, load_verified_parse
 from xuntu.parsing.web_snapshot import (
@@ -231,7 +232,7 @@ def arxiv_source_macros(
     return macros
 
 
-def paper_arxiv_id(paper: dict[str, Any]) -> str | None:
+def paper_arxiv_id(paper: PaperRecord) -> str | None:
     raw = str(paper.get("arxiv_id") or "").strip()
     if re.fullmatch(r"\d{4}\.\d{4,5}(?:v\d+)?|[a-z\-]+/\d{7}(?:v\d+)?", raw, re.IGNORECASE):
         return raw
@@ -252,7 +253,7 @@ def _strings(value: Any) -> Iterator[str]:
 _INLINE_MATH_RE = re.compile(r"(?<!\\)\$([^$\n]+?)(?<!\\)\$")
 
 
-def paper_formulas(data_root: Path, paper: dict[str, Any]) -> list[str]:
+def paper_formulas(data_root: Path, paper: PaperRecord) -> list[str]:
     """Every formula the reader renders for this paper: display blocks and inline `$...$`.
 
     Raises WebSnapshotError / OSError / ValueError when the stored document cannot be read."""
@@ -311,10 +312,20 @@ def save_macros(
         )
 
 
+def effective_macros(db: sqlite3.Connection, paper_id: str) -> dict[str, str]:
+    """Name → definition for rendering: global macros, overridden by the paper's own."""
+    rows = db.execute(
+        "SELECT name, definition FROM latex_macros WHERE paper_id IN ('', ?) "
+        "ORDER BY paper_id = '' DESC",
+        (paper_id,),
+    ).fetchall()
+    return {row["name"]: row["definition"] for row in rows}
+
+
 def create_latex_macros_router(
     *,
     connect: Callable[[], sqlite3.Connection],
-    get_paper: Callable[[str], dict[str, Any]],
+    get_paper: Callable[[str], PaperRecord],
 ) -> APIRouter:
     router = APIRouter(prefix="/api/latex-macros")
 
@@ -322,25 +333,17 @@ def create_latex_macros_router(
     def list_macros():
         with closing(connect()) as db:
             rows = db.execute(
-                """
-                SELECT m.paper_id, m.name, m.definition, m.source, m.evidence, m.updated_at,
-                       json_extract(p.payload, '$.title') AS paper_title
-                FROM latex_macros m LEFT JOIN papers p ON p.id = m.paper_id
-                ORDER BY m.paper_id, m.name
-                """
+                "SELECT paper_id, name, definition, source, evidence, updated_at"
+                " FROM latex_macros ORDER BY paper_id, name"
             ).fetchall()
-        return {"items": [dict(row) for row in rows]}
+            papers = paper_records.load_all(db, {row["paper_id"] for row in rows})
+        titles = {ident: paper.get("title") for ident, paper in papers.items()}
+        return {"items": [{**row, "paper_title": titles.get(row["paper_id"])} for row in rows]}
 
     @router.get("/effective")
-    def effective_macros(paper_id: str = Query(default="", max_length=128)):
-        """Name → definition for rendering: global macros, overridden by the paper's own."""
+    def get_effective_macros(paper_id: str = Query(default="", max_length=128)):
         with closing(connect()) as db:
-            rows = db.execute(
-                "SELECT name, definition FROM latex_macros WHERE paper_id IN ('', ?) "
-                "ORDER BY paper_id = '' DESC",
-                (paper_id,),
-            ).fetchall()
-        return {"macros": {row["name"]: row["definition"] for row in rows}}
+            return {"macros": effective_macros(db, paper_id)}
 
     @router.put("")
     def put_macro(body: MacroBody):

@@ -1,0 +1,100 @@
+.button.danger-solid {
+  background: var(--status-danger-solid);
+  border-color: var(--status-danger-solid);
+  color: var(--ink-on-accent);
+}
+.button.danger-solid:hover:not(:disabled) {
+  background: var(--status-danger-solid-hover);
+  border-color: var(--status-danger-solid-hover);
+}
+.source-classifications {
+  font-size: var(--text-aux);
+  color: var(--ink-secondary);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  padding: 12px;
+}
+.source-classifications p {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+.membership-options {
+  max-height: 36dvh;
+  overflow: auto;
+}
+.membership-options label {
+  display: flex;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 4px;
+  font-size: var(--text-ui);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.membership-options input {
+  accent-color: var(--accent);
+  margin-top: 4px;
+}
+.organization-reload {
+  padding: 12px;
+  background: var(--status-warn-bg);
+  color: var(--status-warn-ink);
+  border: 1px solid var(--status-warn-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-ui);
+  line-height: 1.6;
+}
+.organization-reload p {
+  margin: 0 0 8px;
+}
+.batch-delete-preview {
+  margin: 10px 0 0;
+  padding: 10px 12px 10px 26px;
+  border-radius: 8px;
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
+  font-size: var(--text-ui);
+  color: var(--status-danger-ink);
+  display: grid;
+  gap: 4px;
+}
+.quick-create-collection-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+.quick-create-collection-row input {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-ui);
+}
+.quick-create-collection-row select {
+  flex: 0 1 140px;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-ui);
+  background: var(--surface);
+  color: var(--ink);
+}
+.quick-create-collection-row button {
+  flex: none;
+  white-space: nowrap;
+}
+.collection-filter-input {
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-ui);
+}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
@@ -200,6 +200,7 @@ const dialogs = load('../src/library/PaperFieldsDialog.tsx', {
     useCustomFieldSchema: () => schema,
   },
   './LibraryDialog': { LibraryDialog: 'dialog-stub' },
+  './paper-fields-dialog.css': {},
 });
 
 function openPaperDialog(target = paper) {
@@ -618,6 +619,7 @@ function loadSchemaHook() {
         return Promise.resolve(schema);
       },
     },
+    './bootstrap.ts': { firstRead: (_part, own) => own() }, // every load is the schema's own
     './library-state.ts': libraryState,
   });
   const Probe = () => ({ type: 'probe', props: { schema: hookModule.useCustomFieldSchema() } });
@@ -660,6 +662,8 @@ await finding('FL-1 / FL-6 (retry)', async () => {
 const menus = load('../src/library/LibraryFieldMenus.tsx', {
   './custom-fields': realFields,
   './popover-position': { syncInboxPopoverPosition() {} },
+  '../ui/popover.css': {},
+  './library-field-menus.css': {},
 });
 {
   const changes = [];
@@ -831,7 +835,11 @@ const library = [
 ]
   .map((file) => read(`../src/library/${file}`))
   .join('\n');
-const css = read('../src/library/paper-library.css');
+// The library stylesheets (paper-library.css and those split out of it in #38), read as one.
+const css = readdirSync(new URL('../src/library/', import.meta.url))
+  .filter((file) => file.endsWith('.css'))
+  .map((file) => read(`../src/library/${file}`))
+  .join('\n');
 const mainTsx = read('../src/main.tsx');
 
 assert.match(library, /<LibraryFilterMenu[\s\S]*?<LibraryGroupMenu/, '筛选 ▾ and 分组 ▾ menus');

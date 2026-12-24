@@ -21,6 +21,7 @@ services:
       XUNTU_MODEL_BASE_URL: ${XUNTU_MODEL_BASE_URL:-}
       XUNTU_MODEL: ${XUNTU_MODEL:-}
       XUNTU_MODEL_API_KEY: ${XUNTU_MODEL_API_KEY:-}
+      XUNTU_MODEL_ALLOWED_ORIGINS: ${XUNTU_MODEL_ALLOWED_ORIGINS:-}
     volumes:
       - type: bind
         source: ${XUNTU_LIBRARY:-./library}

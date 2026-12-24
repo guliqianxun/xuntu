@@ -11,6 +11,11 @@ from __future__ import annotations
 class DomainError(Exception):
     status = 400
 
+    def __init__(self, *args: object, **more: object) -> None:
+        """`more`: what the answer carries besides `detail`, for a page to act on."""
+        super().__init__(*args)
+        self.more = more
+
 
 class NotFound(DomainError):
     status = 404

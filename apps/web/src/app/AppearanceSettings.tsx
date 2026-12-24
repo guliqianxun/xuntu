@@ -32,6 +32,24 @@ export type AppearanceSettingsProps = {
   onChange: (next: ThemeSpec) => void;
 };
 
+const ACCENT_NAMES: Record<AccentPresetOption['id'], string> = {
+  default: '寻途墨绿',
+  indigo: '青黛靛蓝',
+  'slate-blue': '松烟石青',
+  ochre: '赭石暖棕',
+  plum: '绛梅紫',
+  'amber-bronze': '琥珀铜',
+  burgundy: '海棠绛',
+  'ink-gray': '墨灰',
+};
+
+const BACKGROUND_NAMES: Record<(typeof BACKGROUND_PRESETS)[number]['id'], string> = {
+  dots: '点阵稿纸',
+  grid: '方格稿纸',
+  glow: '晨光柔晕',
+  mist: '远山薄雾',
+};
+
 const BACKGROUND_MODE_OPTIONS: readonly ChoiceCardOption<BackgroundMode>[] = [
   { value: 'default', label: '默认纯色' },
   { value: 'preset', label: '质感预设' },
@@ -207,7 +225,7 @@ function BackgroundSection({ theme, onChange }: AppearanceSettingsProps) {
                 onClick={() => onChange({ ...theme, backgroundPreset: preset.id })}
               >
                 <span className={`appearance-preset-tile is-${preset.id}`} aria-hidden="true" />
-                <span className="appearance-accent-label">{preset.label}</span>
+                <span className="appearance-accent-label">{BACKGROUND_NAMES[preset.id]}</span>
               </button>
             );
           })}
@@ -569,7 +587,7 @@ function AccentSection({ theme, onChange }: AppearanceSettingsProps) {
               >
                 {selected ? '✓' : null}
               </span>
-              <span className="appearance-accent-label">{preset.label}</span>
+              <span className="appearance-accent-label">{ACCENT_NAMES[preset.id]}</span>
             </button>
           );
         })}

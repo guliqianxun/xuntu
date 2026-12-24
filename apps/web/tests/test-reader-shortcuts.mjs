@@ -86,9 +86,13 @@ console.log(
   'Reader shortcuts: selection, save, edit, deletion, color 1-5 and notes toggle guards passed',
 );
 
-// Execute the real reader binding, so guard wiring and dispatch are verified too.
+// Execute the real shared ReaderShell binding + PaperReader wiring (#73 Phase 2), so guard wiring
+// and dispatch are verified across both readers.
 const ts = await import('typescript');
 const { runInNewContext } = await import('node:vm');
+const { load, mount } = await import('./react-stand-in.mjs');
+const { HIGHLIGHT_COLORS } = await import('../src/reader/highlight-editor-state.ts');
+
 const source = readFileSync(new URL('../src/reader/PaperReader.tsx', import.meta.url), 'utf8');
 const file = ts.createSourceFile(
   'PaperReader.tsx',
@@ -97,23 +101,12 @@ const file = ts.createSourceFile(
   true,
   ts.ScriptKind.TSX,
 );
-let handler;
 let focusEffect;
-let pointerHandler;
+let shortcutsProp;
 function visit(node) {
-  if (
-    ts.isJsxAttribute(node) &&
-    node.name.getText(file) === 'onPointerDown' &&
-    node.getText(file).includes('preventScroll')
-  )
-    pointerHandler = node.initializer.expression.getText(file);
-
-  if (
-    ts.isJsxAttribute(node) &&
-    node.name.getText(file) === 'onKeyDown' &&
-    node.getText(file).includes('readerShortcutAction')
-  )
-    handler = node.initializer.expression.getText(file);
+  if (ts.isJsxAttribute(node) && node.name.getText(file) === 'shortcuts') {
+    shortcutsProp = node.initializer.expression.getText(file);
+  }
   if (
     ts.isCallExpression(node) &&
     node.expression.getText(file) === 'useLayoutEffect' &&
@@ -123,15 +116,42 @@ function visit(node) {
   ts.forEachChild(node, visit);
 }
 visit(file);
-assert.ok(handler);
+assert.ok(shortcutsProp, 'PaperReader must pass unified shortcuts wiring to ReaderShell');
 assert.ok(focusEffect);
+
+class Element {
+  constructor(editing = false, interactive = false) {
+    this.editing = editing;
+    this.interactive = interactive;
+  }
+  closest(selector) {
+    if (selector.includes('input') && this.editing) return this;
+    if (selector.includes('button') && this.interactive) return this;
+    if (selector.includes('.paper-reader-canvas')) return this;
+    return null;
+  }
+}
+
+const { ReaderShell, focusReaderPane } = load(
+  '../src/reader/ReaderShell.tsx',
+  {
+    './ReaderSplitLayout': {
+      ReaderSplitLayout: function ReaderSplitLayout(props) {
+        return { type: 'div', props };
+      },
+    },
+    './reader-shortcuts': { readerShortcutAction },
+    './highlight-editor-state': { HIGHLIGHT_COLORS },
+  },
+  {
+    HTMLElement: Element,
+    window: Object.assign(new EventTarget(), { innerWidth: 1280 }),
+    document: { body: {}, documentElement: {}, querySelector: () => null },
+  },
+);
+
 function runBinding(key, overrides = {}, eventOverrides = {}) {
   const calls = [];
-  class Element {
-    closest(selector) {
-      return selector.startsWith('input') && overrides.editing ? this : null;
-    }
-  }
   const selection = {
     isCollapsed: overrides.selectionCollapsed ?? true,
     anchorNode: {},
@@ -140,7 +160,6 @@ function runBinding(key, overrides = {}, eventOverrides = {}) {
   const context = {
     HTMLElement: Element,
     window: { getSelection: () => selection },
-    readerShortcutAction,
     active: true,
     workspace: {},
     dirty: true,
@@ -152,48 +171,62 @@ function runBinding(key, overrides = {}, eventOverrides = {}) {
     selectedPolicy: { readOnlyReason: null, deleteDisabledReason: null },
     areaMode: true,
     notesOpen: true,
+    ink: { open: false, close: () => calls.push('ink:close') },
     pane: { current: { contains: () => true, querySelector: () => null } },
-    HIGHLIGHT_COLORS: [
-      { color: '#ffd400' },
-      { color: '#ff6666' },
-      { color: '#5fb236' },
-      { color: '#2ea8e5' },
-      { color: '#a28ae5' },
-    ],
+    HIGHLIGHT_COLORS,
     saveAnnotations: () => {
       calls.push('save');
       return Promise.resolve();
     },
     createHighlight: (color) =>
-      calls.push(color === '#ffd400' ? 'highlight' : `highlight:${color}`),
+      calls.push(color === HIGHLIGHT_COLORS[0].color ? 'highlight' : `highlight:${color}`),
     deleteHighlight: (id) => calls.push(`delete:${id}`),
     setNotesOpen: (v) => calls.push(`notes:${v}`),
     commentSelection: () => calls.push('comment'),
     openNote: (id) => calls.push(`note:${id}`),
     setAreaMode: () => {},
     materialCapture: null,
-    cancelMaterialCapture: () => calls.push(`materialCapture:null`),
+    cancelMaterialCapture: () => calls.push('materialCapture:null'),
     setExcerpt: () => {},
     setSelectionPlacement: () => {},
     setMessage: () => {},
-    gloss: null,
+    canKeepGloss: false,
     translateExcerpt: () => calls.push('translate'),
     lookupExcerpt: () => calls.push('lookup'),
     keepGloss: () => calls.push('keep-gloss'),
     ...overrides,
   };
-  const fn = runInNewContext(
-    ts.transpile(`(${handler})`, { target: ts.ScriptTarget.ES2022 }),
+  const shortcuts = runInNewContext(
+    ts.transpile(`(${shortcutsProp})`, { target: ts.ScriptTarget.ES2022 }),
     context,
   );
-  fn({
+  const shell = mount(ReaderShell, {
+    paperId: 'p1',
+    label: '原文阅读',
+    sidebarLabel: '文档研读与笔记侧栏',
+    notesOpen: context.notesOpen,
+    onCloseNotes: () => {},
+    shortcuts,
+    toolbar: null,
+    sidebar: null,
+    children: null,
+  });
+  const tree = shell.render();
+  tree.props.onKeyDown({
     key,
-    target: new Element(),
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    repeat: false,
+    defaultPrevented: false,
+    target: new Element(Boolean(overrides.editing), Boolean(overrides.interactive)),
     currentTarget: { contains: () => true },
     nativeEvent: {},
     preventDefault: () => calls.push('prevent'),
     ...eventOverrides,
   });
+  shell.unmount();
   return calls;
 }
 // Neither way of writing a note opens the sidebar or switches its tab.
@@ -206,7 +239,10 @@ assert.deepEqual(runBinding('Escape', { areaMode: false, materialCapture: { mode
 ]);
 assert.deepEqual(runBinding('['), ['prevent', 'notes:false']);
 assert.deepEqual(runBinding(']', { notesOpen: false }), ['prevent', 'notes:true']);
-assert.deepEqual(runBinding('2', { selectionCollapsed: false }), ['prevent', 'highlight:#ff6666']);
+assert.deepEqual(runBinding('2', { selectionCollapsed: false }), [
+  'prevent',
+  `highlight:${HIGHLIGHT_COLORS[1].color}`,
+]);
 assert.deepEqual(runBinding('Delete'), ['prevent', 'delete:a']);
 assert.deepEqual(runBinding('s', { editing: true }, { ctrlKey: true }), ['prevent', 'save']);
 for (const blocked of [
@@ -230,23 +266,11 @@ assert.equal(focused, 1);
 assert.match(source, /commentRef=\{commentInput\}/);
 console.log('Reader binding: real handler guards, dispatch and comment focus passed');
 
-assert.ok(pointerHandler);
 let pointerFocused = 0;
-class PointerTarget {
-  constructor(interactive) {
-    this.interactive = interactive;
-  }
-  closest() {
-    return this.interactive ? this : null;
-  }
-}
-const pointer = runInNewContext(
-  ts.transpile(`(${pointerHandler})`, { target: ts.ScriptTarget.ES2022 }),
-  { HTMLElement: PointerTarget },
-);
 for (const interactive of [false, true])
-  pointer({
-    target: new PointerTarget(interactive),
+  focusReaderPane({
+    button: 0,
+    target: new Element(false, interactive),
     currentTarget: {
       focus: (options) => {
         assert.equal(options.preventScroll, true);
@@ -256,5 +280,5 @@ for (const interactive of [false, true])
   });
 assert.equal(pointerFocused, 1);
 console.log(
-  'Reader pointer scope: PDF focuses before drag selection; interactive controls retain focus',
+  'Reader pointer scope: reader pane focuses before drag selection; interactive controls retain focus',
 );

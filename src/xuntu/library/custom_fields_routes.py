@@ -23,8 +23,11 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from xuntu.core import paper_records
+from xuntu.core.paper_types import PaperRecord
 from xuntu.core.schema_migrations import TAGS_FIELD_KEY
 from xuntu.library import custom_fields as cf
+from xuntu.library.answers import DisplayMode, RuleMode, ValueType
 from xuntu.library.custom_fields import (
     MAX_ALIASES,
     MAX_BATCH,
@@ -34,6 +37,7 @@ from xuntu.library.custom_fields import (
     MAX_POSITION,
     MAX_RULES,
     MAX_UPLOAD_BYTES,
+    NO_VALUE,
     PACK_SCHEMA,
     ROW_MODES,
     SELECT_TYPES,
@@ -41,12 +45,10 @@ from xuntu.library.custom_fields import (
     SYSTEM_EDITABLE,
     VERSION_CONFLICT,
     AliasRow,
-    DisplayMode,
     OptionIn,
     Probe,
+    Probes,
     RuleIn,
-    RuleMode,
-    ValueType,
     _alias_csv_rows,
     _aliases,
     _bad,
@@ -78,7 +80,6 @@ from xuntu.library.custom_fields import (
     clean_options,
     current_version,
     load_projection_inputs,
-    normalize_issns,
     normalize_venue,
     paper_tags,
     parse_rules,
@@ -87,6 +88,7 @@ from xuntu.library.custom_fields import (
     schema_payload,
     validate_value,
 )
+from xuntu.parsing.doi_lookup import normalize_issns
 
 M = TypeVar("M", bound=BaseModel)
 T = TypeVar("T")
@@ -438,7 +440,7 @@ def _plan_pack(db: sqlite3.Connection, pack: FieldPack) -> dict[str, Any]:
 def create_custom_fields_router(
     *,
     connect: Callable[[], sqlite3.Connection],
-    get_paper: Callable[[str], dict[str, Any]],
+    get_paper: Callable[[str], PaperRecord],
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
 
@@ -656,11 +658,7 @@ def create_custom_fields_router(
             field = known(active_fields(db), body.field_key)
             if body.mode in ("add", "remove") and field["value_type"] != "multi_select":
                 raise _bad("只有多选字段可以批量添加或移除")
-            rows = db.execute(
-                "SELECT id, payload FROM papers WHERE id IN (SELECT value FROM json_each(?))",
-                (json.dumps(ids),),
-            )
-            papers = {str(row[0]): json.loads(row[1]) for row in rows}
+            papers = paper_records.load_all(db, ids)
             if missing := [pid for pid in ids if pid not in papers]:
                 raise HTTPException(404, f"论文不存在：{missing[0]}")
             if body.mode == "reset":
@@ -676,7 +674,7 @@ def create_custom_fields_router(
             projection = project_papers(db, papers.values())
             updated = 0
             for pid in ids:
-                base = (projection[pid].get(body.field_key) or {}).get("value") or []
+                base: Any = projection[pid].get(body.field_key, NO_VALUE)["value"] or []
                 after = (
                     list(dict.fromkeys([*base, *items]))
                     if body.mode == "add"
@@ -804,7 +802,7 @@ def create_custom_fields_router(
         with closing(connect()) as db:
             field = _lookup_field(db, key)
             _, aliases, rules, manual_rows = load_projection_inputs(db)
-            papers = [json.loads(row[0]) for row in db.execute("SELECT payload FROM papers")]
+            papers = list(paper_records.load_all(db).values())
         current = rules.get(key, {})
         invalid: list[dict[str, Any]] = []
         candidate = current
@@ -822,7 +820,7 @@ def create_custom_fields_router(
         manual = {paper_id for paper_id, field_key in manual_rows if field_key == key}
         counts = Counter[str]()
         unmatched: dict[str, dict[str, Any]] = {}
-        cache: dict[str, list[tuple[Probe, str]]] = {}
+        cache: dict[str, Probes] = {}
         for paper in papers:
             probes = _probes(paper, aliases, cache)
             new = _rule_hit(probes, candidate)
@@ -835,7 +833,7 @@ def create_custom_fields_router(
                 counts["unchanged" if old is not None and old[0] == new[0] else "changed"] += 1
                 continue
             counts["changed"] += old is not None
-            venue = paper.get("venue") if isinstance(paper.get("venue"), str) else ""
+            venue = paper.get("venue") or ""
             issns = normalize_issns(paper.get("issn"))
             norm = normalize_venue(venue)
             if not norm and not issns:
@@ -938,7 +936,7 @@ def create_custom_fields_router(
                         for probe, (pattern, value) in local_rules[field["key"]].items()
                     }
             _, _, all_rules, manual_rows = load_projection_inputs(db)
-            papers = [json.loads(row[0]) for row in db.execute("SELECT payload FROM papers")]
+            papers = list(paper_records.load_all(db).values())
         local_groups, local_fields = plan["local_groups"], plan["local_fields"]
         groups = []
         for group in plan["groups"]:
@@ -1010,7 +1008,7 @@ def create_custom_fields_router(
             )
             # Rule hits only, as the rule preview counts 命中: a manual value is no match.
             estimated[key] = sum(
-                1 for values in projected.values() if values.get(key, {}).get("source") == "rule"
+                1 for values in projected.values() if values.get(key, NO_VALUE)["source"] == "rule"
             )
         return {
             "meta": plan["meta"] or pack.meta.model_dump(),  # as sent when it has errors

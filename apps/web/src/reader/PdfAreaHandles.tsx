@@ -30,6 +30,7 @@ export function PdfAreaHandles({
   onResizeRect,
   onEditImage,
   onSendToGuide,
+  onSendToCanvas,
 }: {
   annotation: NativeAnnotation;
   rect: PdfRect;
@@ -39,6 +40,8 @@ export function PdfAreaHandles({
   onResizeRect: (annotationId: string, nextRect: PdfRect) => void;
   onEditImage?: (annotation: NativeAnnotation, rect: PdfRect) => void;
   onSendToGuide?: (annotation: NativeAnnotation) => void;
+  /** 「送入专题画布…」 (#54). */
+  onSendToCanvas?: (from: Element, annotation: NativeAnnotation) => void;
 }) {
   const dragRef = useRef<DragState | null>(null);
   const [dragBox, setDragBox] = useState<{
@@ -178,7 +181,16 @@ export function PdfAreaHandles({
         className={`pdf-area-action-chip ${placeBarBelow ? 'is-below' : ''}`}
         role="toolbar"
         aria-label="区域框操作"
-        onPointerDown={(event) => event.stopPropagation()}
+        onPointerDown={(event) => {
+          event.stopPropagation();
+          // Taking the caret from an open note box closes it and deselects the area: these buttons
+          // would be gone before the click.
+          event.preventDefault();
+        }}
+        // After the button's own click: now the note box is closed and its words are saved.
+        onClick={(event) =>
+          (event.target as HTMLElement).closest('button')?.focus({ preventScroll: true })
+        }
       >
         {onEditImage && (
           <button
@@ -196,6 +208,15 @@ export function PdfAreaHandles({
             onClick={() => onSendToGuide(annotation)}
           >
             关联到框架
+          </button>
+        )}
+        {onSendToCanvas && (
+          <button
+            type="button"
+            className="pdf-area-chip-btn"
+            onClick={(event) => onSendToCanvas(event.currentTarget, annotation)}
+          >
+            送入专题画布…
           </button>
         )}
       </div>

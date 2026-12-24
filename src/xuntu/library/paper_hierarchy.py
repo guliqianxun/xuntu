@@ -15,7 +15,8 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from xuntu.core.paper_types import PublicPaper
+from xuntu.core import paper_records
+from xuntu.core.paper_types import PaperRecord, PublicPaper
 from xuntu.parsing.arxiv_companion import (
     load_or_build_companion_materials,
     normalize_material_key,
@@ -92,25 +93,11 @@ def delete_single_paper_in_tx(db: sqlite3.Connection, paper_id: str) -> None:
         )
 
 
-def all_papers_in_tx(db: sqlite3.Connection) -> dict[str, dict[str, Any]]:
-    rows = db.execute("SELECT id, payload FROM papers").fetchall()
-    return {str(row["id"]): json.loads(row["payload"]) for row in rows}
-
-
-def save_paper_in_tx(db: sqlite3.Connection, paper: dict[str, Any]) -> None:
-    db.execute(
-        "UPDATE papers SET payload = ? WHERE id = ?",
-        (json.dumps(paper, ensure_ascii=False), paper["id"]),
-    )
-
-
 # Backward-compatible private aliases for existing callers/tests.
 _table_exists = table_exists
 _bump_org_version = bump_org_version
 _safe_remove_paper_dir = safe_remove_paper_dir
 _delete_single_paper_in_tx = delete_single_paper_in_tx
-_all_papers_in_tx = all_papers_in_tx
-_save_paper_in_tx = save_paper_in_tx
 
 
 def delete_paper_cascade(
@@ -126,7 +113,7 @@ def delete_paper_cascade(
     pre_targets: list[str] = [paper_id]
     if cascade:
         with closing(connect()) as db:
-            all_items = _all_papers_in_tx(db)
+            all_items = paper_records.load_all(db)
             if paper_id not in all_items:
                 raise HTTPException(404, "论文不存在")
             pre_targets.extend(
@@ -144,7 +131,7 @@ def delete_paper_cascade(
 
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        all_items = _all_papers_in_tx(db)
+        all_items = paper_records.load_all(db)
         target = all_items.get(paper_id)
         if target is None:
             raise HTTPException(404, "论文不存在")
@@ -158,16 +145,16 @@ def delete_paper_cascade(
         else:
             to_remove = [paper_id]
             if children:
-                new_parent = dict(children[0])
+                new_parent = children[0].copy()
                 new_parent["parent_paper_id"] = None
                 new_parent["updated_at"] = time.time()
-                _save_paper_in_tx(db, new_parent)
+                paper_records.save(db, new_parent)
                 promoted_parent_id = new_parent["id"]
                 for sibling in children[1:]:
-                    updated = dict(sibling)
+                    updated = sibling.copy()
                     updated["parent_paper_id"] = promoted_parent_id
                     updated["updated_at"] = time.time()
-                    _save_paper_in_tx(db, updated)
+                    paper_records.save(db, updated)
 
         for pid in to_remove:
             _delete_single_paper_in_tx(db, pid)
@@ -194,7 +181,7 @@ def attach_paper_to_parent(
 
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        all_items = _all_papers_in_tx(db)
+        all_items = paper_records.load_all(db)
         child = all_items.get(paper_id)
         target = all_items.get(target_parent_id)
         if child is None or target is None:
@@ -206,19 +193,19 @@ def attach_paper_to_parent(
             raise HTTPException(422, "目标主体无效或存在循环引用")
 
         now = time.time()
-        updated_child = dict(child)
+        updated_child = child.copy()
         updated_child["parent_paper_id"] = resolved_parent_id
         updated_child["updated_at"] = now
-        _save_paper_in_tx(db, updated_child)
+        paper_records.save(db, updated_child)
 
         # Re-parent any existing children of `paper_id` directly under `resolved_parent_id`.
         reparented: list[str] = []
         for item in all_items.values():
             if item.get("parent_paper_id") == paper_id:
-                moved = dict(item)
+                moved = item.copy()
                 moved["parent_paper_id"] = resolved_parent_id
                 moved["updated_at"] = now
-                _save_paper_in_tx(db, moved)
+                paper_records.save(db, moved)
                 reparented.append(moved["id"])
 
         # Copy local collection memberships up to the parent item so organization stays intact.
@@ -246,18 +233,18 @@ def detach_paper_from_parent(
     *,
     connect: Callable[[], sqlite3.Connection],
     paper_id: str,
-) -> dict[str, Any]:
+) -> PaperRecord:
     """Promote an attached child paper back to an independent top-level item."""
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        all_items = _all_papers_in_tx(db)
+        all_items = paper_records.load_all(db)
         item = all_items.get(paper_id)
         if item is None:
             raise HTTPException(404, "文献不存在")
-        updated = dict(item)
+        updated = item.copy()
         updated["parent_paper_id"] = None
         updated["updated_at"] = time.time()
-        _save_paper_in_tx(db, updated)
+        paper_records.save(db, updated)
     return updated
 
 
@@ -265,7 +252,7 @@ def _extract_single_paper_assets(
     *,
     data_root: Path,
     db: sqlite3.Connection,
-    paper: dict[str, Any],
+    paper: PaperRecord,
 ) -> dict[str, Any]:
     paper_id = str(paper["id"])
     media_kind = str(paper.get("media_kind") or "pdf")
@@ -488,7 +475,7 @@ def create_paper_hierarchy_router(
     *,
     data_root: Callable[[], Path],
     connect: Callable[[], sqlite3.Connection],
-    get_paper: Callable[[str], dict[str, Any]],
+    get_paper: Callable[[str], PaperRecord],
     public: PublicPaper,
     cancel_parse: Callable[[str], Any] | None = None,
 ) -> APIRouter:
@@ -530,7 +517,7 @@ def create_paper_hierarchy_router(
         paper = get_paper(ident)
         with closing(connect()) as db:
             primary = _extract_single_paper_assets(data_root=data_root(), db=db, paper=paper)
-            all_items = _all_papers_in_tx(db)
+            all_items = paper_records.load_all(db)
             children = sorted(
                 (item for item in all_items.values() if item.get("parent_paper_id") == ident),
                 key=lambda item: float(item.get("created_at") or 0.0),

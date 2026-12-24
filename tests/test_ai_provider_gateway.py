@@ -9,9 +9,9 @@ from pydantic_ai.models.openai import OpenAIChatModel
 
 from xuntu import main
 from xuntu.core.ai_provider import (
-    DEFAULT_XUNTU_CLOUD_ORIGIN,
     PROFILE_ORIGIN_MISMATCH_MESSAGE,
     AIProviderError,
+    ModelConnection,
     ai_credential_status,
     build_pydantic_ai_model,
     check_ai_connection,
@@ -156,13 +156,12 @@ def test_profile_key_origin_binding_blocks_url_mismatch_and_unsaved_probe(tmp_pa
         assert "安全边界拦截" in attack_unsaved.json()["detail"]
         assert outbound_calls == []
 
-        # Direct helper enforcement also rejects mismatched bound_profile_origin.
+        # The key itself knows its address: the caller has nothing to pass, and nothing to forget.
         with pytest.raises(AIProviderError, match=PROFILE_ORIGIN_MISMATCH_MESSAGE):
             resolve_ai_api_key(
                 "openai_compatible",
                 "https://attacker.evil.example/v1",
                 profile_id="p_bound",
-                bound_profile_origin="https://trusted.example.com/v1",
             )
 
 
@@ -176,6 +175,7 @@ def test_xuntu_cloud_subpackaging_proxy_headers_auto_models_and_env_isolation(
 
     # Set XUNTU_VLM_API_KEY to verify xuntu_cloud never consumes non-cloud keys.
     monkeypatch.setenv("XUNTU_VLM_API_KEY", "sk-non-cloud-vlm-key")
+    monkeypatch.setenv("XUNTU_CLOUD_BASE_URL", "https://cloud.xuntu.example")
     with pytest.raises(AIProviderError, match="XUNTU_CLOUD_API_KEY"):
         import asyncio
 
@@ -186,7 +186,7 @@ def test_xuntu_cloud_subpackaging_proxy_headers_auto_models_and_env_isolation(
     secret_file.write_text("sk-cloud-file-secret-5555\n", encoding="utf-8")
     monkeypatch.setenv("XUNTU_CLOUD_API_KEY_FILE", str(secret_file))
     monkeypatch.setenv(
-        "XUNTU_CLOUD_ALLOWED_ORIGINS", "https://api.xuntu.io,https://gw.xuntu.example"
+        "XUNTU_CLOUD_ALLOWED_ORIGINS", "https://cloud.xuntu.example,https://gw.xuntu.example"
     )
 
     status = ai_credential_status()
@@ -196,7 +196,7 @@ def test_xuntu_cloud_subpackaging_proxy_headers_auto_models_and_env_isolation(
         resolve_ai_api_key("xuntu_cloud", "https://rogue.example.com/v1")
 
     assert (
-        resolve_ai_api_key("xuntu_cloud", f"{DEFAULT_XUNTU_CLOUD_ORIGIN}/v1")
+        resolve_ai_api_key("xuntu_cloud", "https://cloud.xuntu.example/v1")
         == "sk-cloud-file-secret-5555"
     )
 
@@ -205,7 +205,7 @@ def test_xuntu_cloud_subpackaging_proxy_headers_auto_models_and_env_isolation(
 
     async def verify_models():
         for role_name, expected_model, expected_origin, raw_base in (
-            ("vlm", "xuntu-vlm-auto", "https://api.xuntu.io:443", ""),
+            ("vlm", "xuntu-vlm-auto", "https://cloud.xuntu.example:443", ""),
             (
                 "agent",
                 "xuntu-agent-auto",
@@ -220,11 +220,13 @@ def test_xuntu_cloud_subpackaging_proxy_headers_auto_models_and_env_isolation(
             ),
         ):
             model, client, meta = build_pydantic_ai_model(
-                provider="xuntu_cloud",
-                model_name="",
-                base_url=raw_base,
-                role=role_name,  # type: ignore[arg-type]
-                scope="vlm" if role_name == "vlm" else "model",
+                ModelConnection(
+                    provider="xuntu_cloud",
+                    model_name="",
+                    base_url=raw_base,
+                    role=role_name,  # type: ignore[arg-type]
+                    scope="vlm" if role_name == "vlm" else "model",
+                )
             )
             try:
                 assert isinstance(model, OpenAIChatModel)
@@ -257,11 +259,10 @@ def test_xuntu_cloud_subpackaging_proxy_headers_auto_models_and_env_isolation(
         ],
         "ai_roles": {"vlm_profile_id": "xc_main"},
     }
-    assert resolve_role_model_config(settings_values, "vlm")["model_name"] == "xuntu-vlm-auto"
-    assert resolve_role_model_config(settings_values, "agent")["model_name"] == "xuntu-agent-auto"
+    assert resolve_role_model_config(settings_values, "vlm").model_name == "xuntu-vlm-auto"
+    assert resolve_role_model_config(settings_values, "agent").model_name == "xuntu-agent-auto"
     assert (
-        resolve_role_model_config(settings_values, "synthesis")["model_name"]
-        == "xuntu-synthesis-auto"
+        resolve_role_model_config(settings_values, "synthesis").model_name == "xuntu-synthesis-auto"
     )
 
     # Probe endpoints attach X-Xuntu-Role and X-Xuntu-Client.
@@ -288,19 +289,21 @@ def test_xuntu_cloud_subpackaging_proxy_headers_auto_models_and_env_isolation(
             return ProbeResp()
 
     monkeypatch.setattr(httpx2, "Client", ProbeClient)
-    listed = list_ai_models(provider="xuntu_cloud", role="agent", scope="model")
+    listed = list_ai_models(ModelConnection(provider="xuntu_cloud", role="agent", scope="model"))
     assert listed["count"] == 2
-    assert probe_requests[0][0] == "https://api.xuntu.io/v1/models"
+    assert probe_requests[0][0] == "https://cloud.xuntu.example/v1/models"
     assert probe_requests[0][1]["X-Xuntu-Role"] == "agent"
     assert probe_requests[0][1]["X-Xuntu-Client"] == "xuntu/0.2.0"
     assert probe_requests[0][1]["Authorization"] == "Bearer sk-cloud-file-secret-5555"
 
-    checked = check_ai_connection(provider="xuntu_cloud", model_name="", role="vlm", scope="vlm")
+    checked = check_ai_connection(
+        ModelConnection(provider="xuntu_cloud", model_name="", role="vlm", scope="vlm")
+    )
     assert checked["compatible"] is True
     assert checked["version"] == "xuntu-vlm-auto"
     assert checked["model_found"] is True
 
 
 async def _build_and_close(**kwargs):
-    _, client, _ = build_pydantic_ai_model(**kwargs)
+    _, client, _ = build_pydantic_ai_model(ModelConnection(**kwargs))
     await client.aclose()

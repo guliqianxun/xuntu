@@ -1,12 +1,5 @@
-import { useState } from 'react';
 import { NoticeBanner, RichMarkdownView, SectionBlock, SurfaceCard } from '../ui';
-import {
-  SITE_URL,
-  desktopUpdates,
-  hasUnsavedWork,
-  useDesktopUpdate,
-  type UpdateState,
-} from './desktop-updates';
+import { SITE_URL, desktopUpdates, useDesktopUpdate, type UpdateState } from './desktop-updates';
 
 function statusText({ phase, version, percent, mode }: UpdateState): string {
   switch (phase) {
@@ -32,7 +25,6 @@ function statusText({ phase, version, percent, mode }: UpdateState): string {
 /** Renders nothing outside the desktop shell. */
 export function UpdatePanel() {
   const state = useDesktopUpdate();
-  const [unsaved, setUnsaved] = useState(false);
   const updates = desktopUpdates();
   if (!state || !updates || state.mode === 'off') return null;
   const { phase, mode } = state;
@@ -63,11 +55,7 @@ export function UpdatePanel() {
           <button
             type="button"
             className="button small primary"
-            onClick={() => {
-              const blocked = hasUnsavedWork();
-              setUnsaved(blocked);
-              if (!blocked) void updates.install();
-            }}
+            onClick={() => void updates.install()}
           >
             重启并安装
           </button>
@@ -102,11 +90,6 @@ export function UpdatePanel() {
           </div>
         )}
       </SurfaceCard>
-      {unsaved && phase === 'ready' && (
-        <NoticeBanner tone="warn">
-          当前文档还有没保存的内容。先关掉设置把它保存好，再回来安装。
-        </NoticeBanner>
-      )}
       {state.error && (
         <NoticeBanner tone="danger">
           {state.error === 'check'

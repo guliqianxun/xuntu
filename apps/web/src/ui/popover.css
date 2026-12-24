@@ -1,0 +1,93 @@
+/* Anchored popover menus (library menus, the reading guide's arrange menu, reader toolbars, citation
+   hover). Each component that renders one imports this file before its own stylesheet, so its own
+   `[popover]` rule of equal specificity comes later and wins. Not in primitives.css: style.css is
+   imported last in main.tsx, which would put this base after every override. */
+.anchored-popover[popover] {
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  color: var(--ink);
+  box-shadow: var(--shadow-popover);
+  min-width: 196px;
+  max-width: min(320px, calc(100vw - 16px));
+}
+@supports (anchor-name: --x) and (position-area: bottom span-left) {
+  .anchored-popover[popover] {
+    position-anchor: var(--target-anchor, --library-import-trigger);
+    position-area: bottom span-left;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
+    margin: 6px 0 0;
+  }
+}
+@supports not ((anchor-name: --x) and (position-area: bottom span-left)) {
+  .anchored-popover[popover] {
+    position: fixed;
+    inset: auto;
+    top: var(--popover-top, 120px);
+    left: var(--popover-left, 120px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .anchored-popover[popover] {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+    transition:
+      opacity 0.12s ease,
+      transform 0.12s ease,
+      overlay 0.12s allow-discrete,
+      display 0.12s allow-discrete;
+  }
+  .anchored-popover[popover]:popover-open {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.98);
+    }
+  }
+}
+.popover-menu-item {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-ui);
+  text-align: left;
+}
+.popover-menu-item:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.popover-menu-item strong {
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+.popover-menu-item small {
+  font-size: var(--text-ui);
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+.popover-menu-item.is-secondary {
+  color: var(--ink-muted);
+  font-size: var(--text-ui);
+}
+.popover-menu-item.is-secondary:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.popover-menu-item.is-danger {
+  color: var(--status-danger-ink);
+}
+.popover-menu-item.is-danger:hover:not(:disabled) {
+  background: var(--status-danger-bg);
+  color: var(--status-danger-ink);
+}

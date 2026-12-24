@@ -49,14 +49,14 @@ function setup({ mode = 'auto', available = true } = {}) {
   const updater = createUpdater({
     autoUpdater,
     mode,
-    stopBackend: async () => log.push('stop'),
+    quit: () => log.push('quit'),
     relaunch: () => log.push('relaunch'),
     notify: () => {},
   });
   return { autoUpdater, log, updater };
 }
 
-test('checking never downloads, and the backend stops before the installer starts', async () => {
+test('checking never downloads, and installing is a quit that starts the installer at its end', async () => {
   const { autoUpdater, log, updater } = setup();
   assert.equal(autoUpdater.autoDownload, false);
   assert.equal(autoUpdater.autoInstallOnAppQuit, false);
@@ -74,10 +74,40 @@ test('checking never downloads, and the backend stops before the installer start
   await updater.check();
   assert.equal(updater.getState().phase, 'ready', 'a daily check does not drop a finished download');
 
+  updater.installIfAsked();
+  assert.deepEqual(log, ['download'], 'a plain quit installs nothing');
   await updater.install();
-  assert.deepEqual(log, ['download', 'stop', 'install']);
+  assert.deepEqual(log, ['download', 'quit']);
+  assert.equal(updater.getState().phase, 'installing');
+  updater.installIfAsked(); // the backend has stopped
+  assert.deepEqual(log, ['download', 'quit', 'install']);
   autoUpdater.emit('error', new Error('cancelled'));
   assert.equal(log.at(-1), 'relaunch', 'a failed install brings the app back');
+});
+
+test('a page that stays takes the install back, and nothing else (#90)', async () => {
+  const { log, updater } = setup();
+  await updater.check();
+  updater.stayed(); // a page kept its window on a reload: there is no install to take back
+  assert.equal(updater.getState().phase, 'available');
+  await updater.download();
+  await updater.install();
+  updater.stayed();
+  assert.equal(updater.getState().phase, 'ready', 'can be installed again');
+  updater.installIfAsked();
+  assert.deepEqual(log, ['download', 'quit'], 'the next quit installs nothing');
+});
+
+test('an installer that throws brings the app back on this version (#90)', async () => {
+  const { autoUpdater, log, updater } = setup();
+  autoUpdater.quitAndInstall = () => {
+    throw new Error('spawn failed');
+  };
+  await updater.check();
+  await updater.download();
+  await updater.install();
+  updater.installIfAsked();
+  assert.equal(log.at(-1), 'relaunch');
 });
 
 test('a portable copy is told about the version but never downloads it', async () => {
@@ -89,7 +119,9 @@ test('a portable copy is told about the version but never downloads it', async (
 });
 
 test('being offline is silent unless the user asked', async () => {
-  const { autoUpdater, updater } = setup();
+  const { autoUpdater, log, updater } = setup();
+  autoUpdater.emit('error', new Error('net::ERR_INTERNET_DISCONNECTED'));
+  assert.deepEqual(log, [], 'an error outside an install does not restart the app');
   autoUpdater.checkForUpdates = async () => {
     throw new Error('net::ERR_INTERNET_DISCONNECTED');
   };

@@ -234,10 +234,13 @@ export function AnnotationSynthesisBridge({
   disabled,
   onPromoteToClaim,
   onOpenTab,
+  onSendToCanvas,
 }: {
   disabled: boolean;
   onPromoteToClaim: () => void;
   onOpenTab: (tab: 'framework' | 'relations') => void;
+  /** 「送入专题画布…」 (#54). */
+  onSendToCanvas?: (from: Element) => void;
 }) {
   return (
     <div className="annotation-synthesis-bridge">
@@ -254,6 +257,15 @@ export function AnnotationSynthesisBridge({
         <button type="button" className="button small" onClick={() => onOpenTab('framework')}>
           关联到框架
         </button>
+        {onSendToCanvas && (
+          <button
+            type="button"
+            className="button small"
+            onClick={(event) => onSendToCanvas(event.currentTarget)}
+          >
+            送入专题画布…
+          </button>
+        )}
         <button type="button" className="button small" onClick={() => onOpenTab('relations')}>
           放入关系图
         </button>

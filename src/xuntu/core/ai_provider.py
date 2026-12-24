@@ -8,32 +8,47 @@ maintained by pydantic-ai rather than custom HTTP wrappers.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import random
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, get_args
 from urllib.parse import urlencode, urlsplit
 
 import httpx2
-from google.genai.types import HttpRetryOptions
-from openai import AsyncOpenAI
-from pydantic_ai.models import Model
-from pydantic_ai.models.google import GoogleModel
-from pydantic_ai.models.openai import OpenAIChatModel
-from pydantic_ai.providers.deepseek import DeepSeekProvider
-from pydantic_ai.providers.google import GoogleProvider
-from pydantic_ai.providers.openai import OpenAIProvider
+from pydantic.dataclasses import dataclass
+
+if TYPE_CHECKING:  # The provider SDKs load when a model is first built, not at startup.
+    from pydantic_ai.models import Model
+
+    from xuntu.core.credentials import CredentialName
+
+logger = logging.getLogger(__name__)
 
 AIProviderKind = Literal["openai_compatible", "google", "deepseek", "xuntu_cloud"]
 AIRole = Literal["vlm", "agent", "synthesis"]
 
 DEFAULT_GOOGLE_ORIGIN = "https://generativelanguage.googleapis.com"
 DEFAULT_DEEPSEEK_ORIGIN = "https://api.deepseek.com"
-DEFAULT_XUNTU_CLOUD_ORIGIN = "https://api.xuntu.io"
+#: The default address of earlier versions. Its service never went online: read as left blank.
+RETIRED_CLOUD_HOST = "api.xuntu.io"
 XUNTU_CLIENT_VERSION = "xuntu/0.2.0"
-PROFILE_ORIGIN_MISMATCH_MESSAGE = "安全边界拦截：已保存的模型密钥仅允许发送到该配置已保存的服务源；修改地址后请先保存配置或重新填写密钥"
+PROFILE_ORIGIN_MISMATCH_MESSAGE = "安全边界拦截：已保存的模型密钥只发往填写它时的服务地址，现在的地址不同，没有发送；请在「设置 → 模型与助手」为现在的地址重新填写密钥（不需要密钥的本机服务填任意字符即可）"
+
+NO_ADDRESS_MESSAGE = "没有填写服务地址，没有发送请求；请在「设置」里填写服务地址"
+NO_CLOUD_ADDRESS_MESSAGE = "没有填写寻途云网关的服务地址，没有发送请求；请在「设置 → 模型与助手」填写接口地址，用环境变量配置的请设置 XUNTU_CLOUD_BASE_URL 后重启服务"
+
+
+def service_address(url: object) -> str:
+    """A configured address without its last slash; the earlier default counts as left blank."""
+    address = str(url or "").strip().rstrip("/")
+    try:
+        host = urlsplit(address).hostname or ""
+    except ValueError:  # not an address: refused where it is used
+        return address
+    return "" if host.rstrip(".") == RETIRED_CLOUD_HOST else address
 
 
 def default_origin_for_provider(provider: str) -> str:
@@ -42,16 +57,14 @@ def default_origin_for_provider(provider: str) -> str:
     if provider == "deepseek":
         return DEFAULT_DEEPSEEK_ORIGIN
     if provider == "xuntu_cloud":
-        return os.getenv("XUNTU_CLOUD_BASE_URL", "").strip() or DEFAULT_XUNTU_CLOUD_ORIGIN
+        return service_address(os.getenv("XUNTU_CLOUD_BASE_URL"))  # it has no other default
     return ""
 
 
 def _xuntu_cloud_gateway_url(cleaned_url: str = "") -> str:
-    raw = cleaned_url.strip().rstrip("/") or os.getenv("XUNTU_CLOUD_BASE_URL", "").strip().rstrip(
-        "/"
-    )
+    raw = service_address(cleaned_url) or default_origin_for_provider("xuntu_cloud")
     if not raw:
-        return f"{DEFAULT_XUNTU_CLOUD_ORIGIN}/v1"
+        raise AIProviderError(NO_CLOUD_ADDRESS_MESSAGE)
     effective = _normalize_openai_base(raw)
     if urlsplit(effective).path in {"", "/"}:
         effective = f"{effective}/v1"
@@ -60,6 +73,10 @@ def _xuntu_cloud_gateway_url(cleaned_url: str = "") -> str:
 
 class AIProviderError(ValueError):
     pass
+
+
+class KeyNotSentError(AIProviderError):
+    """There is a key, but not for this address. Nothing was sent."""
 
 
 def endpoint_origin(
@@ -75,13 +92,15 @@ def endpoint_origin(
     if (
         scheme not in {"http", "https"}
         or not parsed.hostname
-        or parsed.username
-        or parsed.password
+        or "@" in parsed.netloc
+        or "\\" in value
         or parsed.query
         or parsed.fragment
         or any(c.isspace() or ord(c) < 32 for c in value)
     ):
         raise error_cls(message)
+    if not service_address(value):
+        raise error_cls(NO_ADDRESS_MESSAGE)
     resolved_port = port if port is not None else (443 if scheme == "https" else 80)
     return (scheme, parsed.hostname.lower(), resolved_port)
 
@@ -100,128 +119,303 @@ def read_secret_file(env_name: str, *, error_cls: type[Exception] = AIProviderEr
         raise error_cls(f"无法读取 {env_name}") from error
 
 
+def origin_text(url: str) -> str:
+    """The address a key is bound to, written as a browser's `URL.origin` writes it."""
+    scheme, host, port = endpoint_origin(url)
+    shown = f"[{host}]" if ":" in host else host
+    return f"{scheme}://{shown}" + (
+        "" if port == {"http": 80, "https": 443}[scheme] else f":{port}"
+    )
+
+
+def _has_origin(url: str) -> bool:
+    try:
+        endpoint_origin(url)
+    except AIProviderError:
+        return False
+    return True
+
+
+def default_origins() -> dict[str, str]:
+    """Where a configuration that leaves its address blank goes, by provider."""
+    urls = {
+        name: default_origin_for_provider(name) for name in ("google", "deepseek", "xuntu_cloud")
+    }
+    return {name: origin_text(url) for name, url in urls.items() if _has_origin(url)}
+
+
+def _goes_to(origins: Iterable[str], target_url: str) -> bool:
+    usable = {endpoint_origin(origin) for origin in origins if _has_origin(origin)}
+    return endpoint_origin(target_url) in usable
+
+
 def validate_bound_secret(
     key: str,
-    target_url: str | None,
+    target_url: str,
+    origins: Iterable[str],
     *,
-    allowed_raw: str = "",
-    base_raw: str = "",
-    error_cls: type[Exception] = AIProviderError,
-    invalid_message: str = "AI 凭据格式无效",
-    origin_message: str = "AI 服务地址源无效",
     mismatch_message: str = "环境配置的 AI 凭据仅允许发送到启动时绑定的模型服务源",
 ) -> str:
+    """`key`, if `target_url` is at one of `origins`. With no origins it goes nowhere."""
     if any(ord(char) < 32 or ord(char) > 126 for char in key):
-        raise error_cls(invalid_message)
-    if key and target_url is not None:
-        bound_origins: set[tuple[str, str, int]] | None = None
-        if allowed_raw:
-            bound_origins = {
-                endpoint_origin(entry, error_cls=error_cls, message=origin_message)
-                for entry in allowed_raw.split(",")
-                if entry.strip()
-            }
-        elif base_raw:
-            bound_origins = {endpoint_origin(base_raw, error_cls=error_cls, message=origin_message)}
-        if (
-            bound_origins is not None
-            and endpoint_origin(target_url, error_cls=error_cls, message=origin_message)
-            not in bound_origins
-        ):
-            raise error_cls(mismatch_message)
+        raise AIProviderError("AI 凭据格式无效")
+    if key and not _goes_to(origins, target_url):
+        raise KeyNotSentError(mismatch_message)
     return key
 
 
-def resolve_ai_api_key(
-    provider: AIProviderKind,
-    target_url: str | None = None,
-    *,
-    scope: Literal["vlm", "model"] = "vlm",
-    profile_id: str | None = None,
-    bound_profile_origin: str | None = None,
-) -> str:
-    """Resolve API key from per-profile key, server environment (origin-bound), or local provider credentials."""
-    from xuntu.core.credentials import (
-        get_local_credential,
-        get_profile_credential,
-    )
+def _shared_key_names(provider: str, scope: Literal["vlm", "model"]) -> tuple[CredentialName, ...]:
+    """The saved keys a configuration without one of its own may use, first choice first."""
+    if provider == "xuntu_cloud":
+        return ("xuntu_cloud_api_key",)
+    if provider == "google":
+        return ("google_api_key", "vlm_api_key", "model_api_key")
+    if provider == "deepseek":
+        return ("deepseek_api_key", "vlm_api_key", "model_api_key")
+    if scope == "vlm":
+        return ("vlm_api_key", "model_api_key")
+    return ("model_api_key", "vlm_api_key")
 
-    if profile_id:
-        profile_key = get_profile_credential(profile_id)
-        if profile_key:
-            return validate_bound_secret(
-                profile_key,
-                target_url,
-                base_raw=bound_profile_origin or "",
-                mismatch_message=PROFILE_ORIGIN_MISMATCH_MESSAGE,
-            )
 
+def _addresses_in(variable: str) -> str:
+    """What `variable` holds, without the address that counts as left blank."""
+    entries = os.getenv(variable, "").split(",")
+    return ",".join(e for e in entries if not e.strip() or service_address(e)).strip()
+
+
+def _environment_key(
+    provider: AIProviderKind, scope: Literal["vlm", "model"]
+) -> tuple[str, list[str], str]:
+    """The server's own key for this: the key, where it may go, and the prefix of the variables
+    that say so. The key is empty when there is none."""
     key = ""
     allowed_raw = ""
     base_raw = ""
+    prefix = "XUNTU_VLM"  # also where a Google or DeepSeek key may go, when it is not their own
 
-    if provider == "xuntu_cloud":
-        if (
-            os.getenv("XUNTU_CLOUD_API_KEY", "").strip()
-            or os.getenv("XUNTU_CLOUD_API_KEY_FILE", "").strip()
-        ):
-            key = os.getenv("XUNTU_CLOUD_API_KEY", "").strip() or read_secret_file(
-                "XUNTU_CLOUD_API_KEY_FILE"
-            )
-            allowed_raw = os.getenv("XUNTU_CLOUD_ALLOWED_ORIGINS", "").strip()
-            base_raw = os.getenv("XUNTU_CLOUD_BASE_URL", "").strip() or DEFAULT_XUNTU_CLOUD_ORIGIN
-        else:
-            key = get_local_credential("xuntu_cloud_api_key")
-        return validate_bound_secret(key, target_url, allowed_raw=allowed_raw, base_raw=base_raw)
-
-    if scope == "vlm" and (
+    if provider == "xuntu_cloud" and (
+        os.getenv("XUNTU_CLOUD_API_KEY", "").strip()
+        or os.getenv("XUNTU_CLOUD_API_KEY_FILE", "").strip()
+    ):
+        prefix = "XUNTU_CLOUD"
+        key = os.getenv("XUNTU_CLOUD_API_KEY", "").strip() or read_secret_file(
+            "XUNTU_CLOUD_API_KEY_FILE"
+        )
+        allowed_raw = _addresses_in("XUNTU_CLOUD_ALLOWED_ORIGINS")
+        base_raw = default_origin_for_provider("xuntu_cloud")
+    elif provider == "xuntu_cloud":
+        pass  # The other environment keys are never for the cloud gateway.
+    elif scope == "vlm" and (
         os.getenv("XUNTU_VLM_API_KEY", "").strip()
         or os.getenv("XUNTU_VLM_API_KEY_FILE", "").strip()
     ):
         key = os.getenv("XUNTU_VLM_API_KEY", "").strip() or read_secret_file(
             "XUNTU_VLM_API_KEY_FILE"
         )
-        allowed_raw = os.getenv("XUNTU_VLM_ALLOWED_ORIGINS", "").strip()
-        base_raw = os.getenv("XUNTU_VLM_BASE_URL", "").strip()
+        allowed_raw = _addresses_in("XUNTU_VLM_ALLOWED_ORIGINS")
+        base_raw = _addresses_in("XUNTU_VLM_BASE_URL")
     elif provider == "google" and (
         os.getenv("GEMINI_API_KEY", "").strip() or os.getenv("GOOGLE_API_KEY", "").strip()
     ):
         key = os.getenv("GEMINI_API_KEY", "").strip() or os.getenv("GOOGLE_API_KEY", "").strip()
-        allowed_raw = os.getenv("XUNTU_VLM_ALLOWED_ORIGINS", "").strip()
-        base_raw = os.getenv("XUNTU_VLM_BASE_URL", "").strip() or DEFAULT_GOOGLE_ORIGIN
+        allowed_raw = _addresses_in("XUNTU_VLM_ALLOWED_ORIGINS")
+        base_raw = _addresses_in("XUNTU_VLM_BASE_URL") or DEFAULT_GOOGLE_ORIGIN
     elif provider == "deepseek" and os.getenv("DEEPSEEK_API_KEY", "").strip():
         key = os.getenv("DEEPSEEK_API_KEY", "").strip()
-        allowed_raw = os.getenv("XUNTU_VLM_ALLOWED_ORIGINS", "").strip()
-        base_raw = os.getenv("XUNTU_VLM_BASE_URL", "").strip() or DEFAULT_DEEPSEEK_ORIGIN
+        allowed_raw = _addresses_in("XUNTU_VLM_ALLOWED_ORIGINS")
+        base_raw = _addresses_in("XUNTU_VLM_BASE_URL") or DEFAULT_DEEPSEEK_ORIGIN
     elif (
         os.getenv("XUNTU_MODEL_API_KEY", "").strip()
         or os.getenv("XUNTU_MODEL_API_KEY_FILE", "").strip()
     ):
+        prefix = "XUNTU_MODEL"
         key = os.getenv("XUNTU_MODEL_API_KEY", "").strip() or read_secret_file(
             "XUNTU_MODEL_API_KEY_FILE"
         )
-        allowed_raw = os.getenv("XUNTU_MODEL_ALLOWED_ORIGINS", "").strip()
-        base_raw = os.getenv("XUNTU_MODEL_BASE_URL", "").strip()
-    else:
-        # Local desktop credentials saved in <data_root>/.credentials.json (0o600).
-        if provider == "google":
-            key = (
-                get_local_credential("google_api_key")
-                or get_local_credential("vlm_api_key")
-                or get_local_credential("model_api_key")
-            )
-        elif provider == "deepseek":
-            key = (
-                get_local_credential("deepseek_api_key")
-                or get_local_credential("vlm_api_key")
-                or get_local_credential("model_api_key")
-            )
-        elif scope == "vlm":
-            key = get_local_credential("vlm_api_key") or get_local_credential("model_api_key")
-        else:
-            key = get_local_credential("model_api_key") or get_local_credential("vlm_api_key")
+        allowed_raw = _addresses_in("XUNTU_MODEL_ALLOWED_ORIGINS")
+        base_raw = _addresses_in("XUNTU_MODEL_BASE_URL")
 
-    return validate_bound_secret(key, target_url, allowed_raw=allowed_raw, base_raw=base_raw)
+    origins = [entry.strip() for entry in (allowed_raw or base_raw).split(",") if entry.strip()]
+    return key, origins, prefix
+
+
+def environment_origins() -> dict[str, dict[str, list[str]]]:
+    """For the settings page: where the environment's keys go, by provider and scope. A provider or
+    scope without one is left out; an empty list is a key that is not sent."""
+    found: dict[str, dict[str, list[str]]] = {}
+    for provider in get_args(AIProviderKind):
+        for scope in get_args(Literal["vlm", "model"]):
+            try:
+                key, origins, _ = _environment_key(provider, scope)
+            except AIProviderError:  # its file cannot be read
+                key, origins = "unreadable", []
+            if key:
+                usable = [origin_text(origin) for origin in origins if _has_origin(origin)]
+                found.setdefault(provider, {})[scope] = usable
+    return found
+
+
+def resolve_ai_api_key(
+    provider: AIProviderKind,
+    target_url: str,
+    *,
+    scope: Literal["vlm", "model"] = "vlm",
+    profile_id: str | None = None,
+) -> str:
+    """The key to send to `target_url`: the configuration's own, the environment's, or a shared one.
+
+    The only way to a model key. Each key carries the addresses it may go to; one that exists but
+    is not for this address raises `KeyNotSentError`, so callers have nothing to compare.
+    """
+    from xuntu.core.credentials import read_credentials
+
+    stored = read_credentials()
+    own_key = stored.profile_keys.get(profile_id or "")
+    if profile_id and own_key:
+        return validate_bound_secret(
+            own_key,
+            target_url,
+            stored.profile_key_origins.get(profile_id, []),
+            mismatch_message=PROFILE_ORIGIN_MISMATCH_MESSAGE,
+        )
+
+    key, origins, prefix = _environment_key(provider, scope)
+    if key:
+        if not origins:
+            raise KeyNotSentError(
+                f"环境变量里的模型密钥没有写明服务地址，没有发送；请设置 {prefix}_BASE_URL 或 {prefix}_ALLOWED_ORIGINS 后重启服务"
+            )
+        return validate_bound_secret(key, target_url, origins)
+
+    # Local desktop credentials saved in <data_root>/.credentials.json (0o600).
+    shared = [name for name in _shared_key_names(provider, scope) if stored.keys.get(name)]
+    for name in shared:
+        if _goes_to(stored.key_origins.get(name, []), target_url):
+            return validate_bound_secret(stored.keys[name], target_url, stored.key_origins[name])
+    if shared:
+        raise KeyNotSentError(PROFILE_ORIGIN_MISMATCH_MESSAGE)
+    return ""
+
+
+class _Service(NamedTuple):
+    """One model service the settings name."""
+
+    profile_id: str
+    name: str
+    provider: AIProviderKind
+    url: str
+    scopes: tuple[Literal["vlm", "model"], ...]
+
+
+def _configured_services(values: Mapping[str, Any]) -> list[_Service]:
+    """Every service these settings can send a key to. One without a usable address is left out."""
+    found: list[_Service] = []
+    profiles = [item for item in values.get("ai_models") or [] if isinstance(item, dict)]
+    for item in profiles:
+        provider: AIProviderKind = item.get("provider") or "openai_compatible"
+        # As `_config_from_profile`: "model" is only for text; listing models always uses "vlm".
+        found.append(
+            _Service(
+                str(item.get("id") or ""),
+                str(item.get("name") or ""),
+                provider,
+                str(item.get("base_url") or "") or default_origin_for_provider(provider),
+                ("vlm",) if item.get("supports_vision", True) else ("model", "vlm"),
+            )
+        )
+    if not profiles:  # The single fields from before there were configurations.
+        provider = values.get("vlm_provider") or "openai_compatible"
+        url = str(values.get("vlm_url") or "") or default_origin_for_provider(provider)
+        found.append(_Service("", str(values.get("vlm_model") or ""), provider, url, ("vlm",)))
+        url = str(values.get("model_url") or "")
+        name = str(values.get("model_name") or "")
+        found.append(_Service("", name, "openai_compatible", url, ("model",)))
+    cloud = str(values.get("cloud_parse_url") or "")
+    if cloud or values.get("parser_mode") in {"cloud_hybrid", "cloud_only"}:
+        url = cloud or default_origin_for_provider("xuntu_cloud")
+        found.append(_Service("", "云端解析", "xuntu_cloud", url, ("vlm",)))
+    return [service for service in found if _has_origin(service.url)]
+
+
+def configured_origins(
+    values: Mapping[str, Any], names: Iterable[str], profile_ids: Iterable[str]
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """Where these settings would send each of these keys, by key name and by profile id.
+
+    `names` and `profile_ids` are all the keys there are: which one is used depends on the others.
+    """
+    shared: dict[str, list[str]] = {name: [] for name in names}
+    own: dict[str, list[str]] = {ident: [] for ident in profile_ids}
+    services = _configured_services(values)
+    cloud_url = default_origin_for_provider("xuntu_cloud")
+    if _has_origin(cloud_url) and not any(item.provider == "xuntu_cloud" for item in services):
+        # With parsing set to local, one paper can still be sent to the cloud: to this address.
+        services.append(_Service("", "", "xuntu_cloud", cloud_url, ("vlm",)))
+    for service in services:
+        origin = origin_text(service.url)
+        if service.profile_id in own:
+            own[service.profile_id].append(origin)
+            continue
+        for scope in service.scopes:
+            choices = _shared_key_names(service.provider, scope)
+            name = next((choice for choice in choices if choice in shared), None)
+            if name and origin not in shared[name]:
+                shared[name].append(origin)
+    return shared, own
+
+
+def record_key_origins(values: Mapping[str, Any]) -> None:
+    """At startup: keys saved before addresses were recorded get those they are configured for.
+
+    This happens to a key once. Later changes of the settings do not move it.
+    """
+    from xuntu.core.credentials import OPENALEX, bind_unrecorded_origins, read_credentials
+
+    stored = read_credentials()
+    names = [name for name in stored.keys if name != OPENALEX]
+    try:
+        bind_unrecorded_origins(*configured_origins(values, names, stored.profile_keys))
+    except OSError:
+        logger.warning("could not record model key addresses; those keys are not sent")
+
+
+def origins_of_new_keys(
+    saving: Iterable[str],
+    services: Mapping[str, tuple[str, str]],
+    configured: Mapping[str, list[str]],
+) -> dict[str, list[str]]:
+    """The one address each key being saved is for: what the caller says (provider, address), or
+    the only one it is configured for. A key for no known address is kept and never sent."""
+    keys = set(saving)
+    if not keys.issuperset(services):
+        raise AIProviderError("服务地址要和密钥一起保存，不能单独修改")
+    found: dict[str, list[str]] = {}
+    for ident in keys:
+        if ident in services:
+            provider, base_url = services[ident]
+            url = base_url or default_origin_for_provider(provider)
+            if not _has_origin(url):
+                raise AIProviderError("请先填写接口地址，再保存密钥")
+            found[ident] = [origin_text(url)]
+        else:
+            origins = configured.get(ident, [])
+            found[ident] = origins if len(origins) == 1 else []
+    return found
+
+
+def services_needing_key(values: Mapping[str, Any]) -> list[dict[str, str]]:
+    """The services whose key would not be sent under these settings, for the reader to see."""
+    found: list[dict[str, str]] = []
+    for service in _configured_services(values):
+        try:
+            for scope in service.scopes:
+                resolve_ai_api_key(
+                    service.provider, service.url, scope=scope, profile_id=service.profile_id
+                )
+        except AIProviderError:
+            address = origin_text(service.url)
+            found.append({"id": service.profile_id, "name": service.name, "address": address})
+    return found
 
 
 def ai_credential_status() -> dict[str, bool]:
@@ -311,38 +505,61 @@ def _resolve_xuntu_cloud_routing(
     return routing_role, effective_name
 
 
+@dataclass(frozen=True, kw_only=True)
+class ModelConnection:
+    """Which model, at which address, whose key goes there, and how to reach it. Made by
+    `resolve_role_model_config`; whoever calls a model passes it on whole (#94).
+
+    The key is not in it: `resolve_ai_api_key` looks up the one of `profile_id`, else the shared one
+    of `scope`, and gives it out only for the address it was filled in for."""
+
+    provider: AIProviderKind
+    model_name: str = ""
+    base_url: str = ""
+    profile_id: str | None = None
+    profile_name: str = ""  # as the reader calls it
+    scope: Literal["vlm", "model"] = "vlm"
+    role: AIRole | None = None
+    timeout: int = 180
+    use_proxy: bool = False
+    max_output_tokens: int = 8192
+    keepalive_expiry: float = 10.0  # Seconds an idle connection is kept; more for a client kept.
+
+
+#: Stands in for one where the model itself is handed over (`model_override`).
+READY_MADE = ModelConnection(
+    provider="openai_compatible", model_name="override", max_output_tokens=4096
+)
+
+
 def build_pydantic_ai_model(
-    *,
-    provider: AIProviderKind,
-    model_name: str,
-    base_url: str = "",
-    timeout: int = 180,
-    use_proxy: bool = False,
-    scope: Literal["vlm", "model"] = "vlm",
-    profile_id: str | None = None,
-    role: AIRole | None = None,
-    bound_profile_origin: str | None = None,
-    keepalive_expiry: float = 10.0,
+    connection: ModelConnection,
 ) -> tuple[Model, httpx2.AsyncClient, dict[str, Any]]:
-    """Construct a Pydantic AI model and its bounded httpx2.AsyncClient.
+    """Construct a Pydantic AI model and its bounded httpx2.AsyncClient."""
+    from google.genai.types import HttpRetryOptions
+    from openai import AsyncOpenAI
+    from pydantic_ai.models.google import GoogleModel
+    from pydantic_ai.models.openai import OpenAIChatModel
+    from pydantic_ai.providers.deepseek import DeepSeekProvider
+    from pydantic_ai.providers.google import GoogleProvider
+    from pydantic_ai.providers.openai import OpenAIProvider
 
-    `keepalive_expiry`: how long an idle connection is kept; raise it for a client that is reused.
-    """
-    name = model_name.strip()
-    if not name and provider != "xuntu_cloud":
+    name = connection.model_name.strip()
+    if not name and connection.provider != "xuntu_cloud":
         raise AIProviderError("请先在设置中填写模型名称")
-    cleaned_url = base_url.strip().rstrip("/")
+    cleaned_url = connection.base_url.strip().rstrip("/")
 
-    if provider == "xuntu_cloud":
-        routing_role, effective_name = _resolve_xuntu_cloud_routing(name, scope=scope, role=role)
+    if connection.provider == "xuntu_cloud":
+        routing_role, effective_name = _resolve_xuntu_cloud_routing(
+            name, scope=connection.scope, role=connection.role
+        )
         effective_url = _xuntu_cloud_gateway_url(cleaned_url)
         scheme, host, port = endpoint_origin(effective_url)
         key = resolve_ai_api_key(
             "xuntu_cloud",
             effective_url,
-            scope=scope,
-            profile_id=profile_id,
-            bound_profile_origin=bound_profile_origin,
+            scope=connection.scope,
+            profile_id=connection.profile_id,
         )
         if not key:
             raise AIProviderError(
@@ -353,11 +570,13 @@ def build_pydantic_ai_model(
             "X-Xuntu-Client": XUNTU_CLIENT_VERSION,
         }
         http_client = httpx2.AsyncClient(
-            timeout=httpx2.Timeout(float(timeout), connect=15.0),
-            trust_env=use_proxy,
+            timeout=httpx2.Timeout(float(connection.timeout), connect=15.0),
+            trust_env=connection.use_proxy,
             follow_redirects=False,
             headers=gateway_headers,
-            limits=httpx2.Limits(max_keepalive_connections=4, keepalive_expiry=keepalive_expiry),
+            limits=httpx2.Limits(
+                max_keepalive_connections=4, keepalive_expiry=connection.keepalive_expiry
+            ),
         )
         xc_client = AsyncOpenAI(
             base_url=effective_url,
@@ -378,29 +597,30 @@ def build_pydantic_ai_model(
             },
         )
 
-    if provider == "google":
+    if connection.provider == "google":
         effective_url = cleaned_url or DEFAULT_GOOGLE_ORIGIN
         scheme, host, port = endpoint_origin(effective_url)
         key = resolve_ai_api_key(
             "google",
             effective_url,
-            scope=scope,
-            profile_id=profile_id,
-            bound_profile_origin=bound_profile_origin,
+            scope=connection.scope,
+            profile_id=connection.profile_id,
         )
         if not key:
             raise AIProviderError(
                 "使用 Google Gemini 原生接入时，请在设置中保存密钥或配置服务端环境变量 GEMINI_API_KEY"
             )
         http_client = httpx2.AsyncClient(
-            timeout=httpx2.Timeout(float(timeout), connect=15.0),
-            trust_env=use_proxy,
+            timeout=httpx2.Timeout(float(connection.timeout), connect=15.0),
+            trust_env=connection.use_proxy,
             follow_redirects=False,
-            limits=httpx2.Limits(max_keepalive_connections=4, keepalive_expiry=keepalive_expiry),
+            limits=httpx2.Limits(
+                max_keepalive_connections=4, keepalive_expiry=connection.keepalive_expiry
+            ),
         )
         google_provider = GoogleProvider(
             api_key=key,
-            base_url=cleaned_url or None,
+            base_url=effective_url,  # Left out, the SDK takes one from the environment.
             http_client=http_client,
             retry_options=HttpRetryOptions(attempts=1),
         )
@@ -414,7 +634,7 @@ def build_pydantic_ai_model(
             },
         )
 
-    if provider == "deepseek":
+    if connection.provider == "deepseek":
         effective_url = (
             _normalize_openai_base(cleaned_url) if cleaned_url else DEFAULT_DEEPSEEK_ORIGIN
         )
@@ -422,19 +642,20 @@ def build_pydantic_ai_model(
         key = resolve_ai_api_key(
             "deepseek",
             effective_url,
-            scope=scope,
-            profile_id=profile_id,
-            bound_profile_origin=bound_profile_origin,
+            scope=connection.scope,
+            profile_id=connection.profile_id,
         )
         if not key:
             raise AIProviderError(
                 "使用 DeepSeek 原生接入时，请在设置中保存密钥或配置服务端环境变量 DEEPSEEK_API_KEY"
             )
         http_client = httpx2.AsyncClient(
-            timeout=httpx2.Timeout(float(timeout), connect=15.0),
-            trust_env=use_proxy,
+            timeout=httpx2.Timeout(float(connection.timeout), connect=15.0),
+            trust_env=connection.use_proxy,
             follow_redirects=False,
-            limits=httpx2.Limits(max_keepalive_connections=4, keepalive_expiry=keepalive_expiry),
+            limits=httpx2.Limits(
+                max_keepalive_connections=4, keepalive_expiry=connection.keepalive_expiry
+            ),
         )
         ds_client = AsyncOpenAI(
             base_url=effective_url,
@@ -461,15 +682,16 @@ def build_pydantic_ai_model(
     key = resolve_ai_api_key(
         "openai_compatible",
         effective_url,
-        scope=scope,
-        profile_id=profile_id,
-        bound_profile_origin=bound_profile_origin,
+        scope=connection.scope,
+        profile_id=connection.profile_id,
     )
     http_client = httpx2.AsyncClient(
-        timeout=httpx2.Timeout(float(timeout), connect=15.0),
-        trust_env=use_proxy,
+        timeout=httpx2.Timeout(float(connection.timeout), connect=15.0),
+        trust_env=connection.use_proxy,
         follow_redirects=False,
-        limits=httpx2.Limits(max_keepalive_connections=4, keepalive_expiry=keepalive_expiry),
+        limits=httpx2.Limits(
+            max_keepalive_connections=4, keepalive_expiry=connection.keepalive_expiry
+        ),
     )
     oai_client = AsyncOpenAI(
         base_url=effective_url,
@@ -491,22 +713,24 @@ def build_pydantic_ai_model(
 
 def _is_profile_complete(profile: dict[str, Any], model_override: str = "") -> bool:
     provider = profile.get("provider") or "openai_compatible"
+    base_url = service_address(profile.get("base_url"))
     if provider == "xuntu_cloud":
-        return True
+        return bool(base_url or default_origins().get(provider))
     model_name = (model_override or str(profile.get("model_name") or "")).strip()
-    base_url = str(profile.get("base_url") or "").strip()
     return bool(model_name and (provider != "openai_compatible" or base_url))
 
 
 def _config_from_profile(
     profile: dict[str, Any], role: AIRole, model_override: str = ""
-) -> dict[str, Any]:
+) -> ModelConnection:
     provider: AIProviderKind = profile.get("provider") or "openai_compatible"
     role_model = model_override.strip()
     default_model = str(profile.get("model_name") or "").strip()
     model_name = role_model or default_model
-    base_url = str(profile.get("base_url") or "").strip().rstrip("/")
+    base_url = service_address(profile.get("base_url"))
     raw_profile_name = str(profile.get("name") or "").strip()
+    if provider == "xuntu_cloud":
+        _xuntu_cloud_gateway_url(base_url)  # there has to be one
     if provider == "xuntu_cloud" and (not model_name or model_name == "auto"):
         model_name = f"xuntu-{role}-auto"
     elif not model_name:
@@ -526,23 +750,21 @@ def _config_from_profile(
         display_name = f"{raw_profile_name} · {role_model}"
     else:
         display_name = raw_profile_name if (not role_model and raw_profile_name) else model_name
-    return {
-        "profile_id": str(profile.get("id") or "") or None,
-        "profile_name": display_name,
-        "provider": provider,
-        "base_url": base_url,
-        "model_name": model_name,
-        "role": role,
-        "timeout": int(profile.get("timeout", 180)),
-        "max_output_tokens": int(profile.get("max_output_tokens", 8192)),
-        "use_proxy": bool(profile.get("use_proxy", False)),
-        "scope": "vlm"
-        if (role == "vlm" or bool(profile.get("supports_vision", True)))
-        else "model",
-    }
+    return ModelConnection(
+        provider=provider,
+        model_name=model_name,
+        base_url=base_url,
+        profile_id=str(profile.get("id") or "") or None,
+        profile_name=display_name,
+        scope="vlm" if (role == "vlm" or bool(profile.get("supports_vision", True))) else "model",
+        role=role,
+        timeout=int(profile.get("timeout", 180)),
+        use_proxy=bool(profile.get("use_proxy", False)),
+        max_output_tokens=int(profile.get("max_output_tokens", 8192)),
+    )
 
 
-def resolve_role_model_config(settings_values: dict[str, Any], role: AIRole) -> dict[str, Any]:
+def resolve_role_model_config(settings_values: dict[str, Any], role: AIRole) -> ModelConnection:
     """Single source of truth resolving VLM, PI Agent, or graph-synthesis model settings."""
     if (
         isinstance(settings_values.get("values"), dict)
@@ -596,88 +818,46 @@ def resolve_role_model_config(settings_values: dict[str, Any], role: AIRole) -> 
         raise AIProviderError("请先在「设置 → 模型与助手」为 PDF 视觉解析指定模型")
 
     # Legacy fallback when ai_models has not been populated yet.
-    if role in ("agent", "synthesis"):
-        model_url = str(settings_values.get("model_url") or "").strip()
-        model_name = str(settings_values.get("model_name") or "").strip()
-        if model_url and model_name:
-            return {
-                "profile_id": None,
-                "profile_name": model_name,
-                "provider": "openai_compatible",
-                "base_url": model_url.rstrip("/"),
-                "model_name": model_name,
-                "timeout": int(settings_values.get("model_timeout", 120)),
-                "max_output_tokens": int(settings_values.get("model_max_output_tokens", 8192)),
-                "use_proxy": bool(settings_values.get("vlm_use_proxy", False)),
-                "scope": "model",
-            }
-        vlm_provider: AIProviderKind = settings_values.get("vlm_provider") or "openai_compatible"
-        vlm_model = str(settings_values.get("vlm_model") or "").strip()
-        vlm_url = str(settings_values.get("vlm_url") or "").strip().rstrip("/")
-        if vlm_provider == "xuntu_cloud":
-            effective_model = (
-                f"xuntu-{role}-auto" if (not vlm_model or vlm_model == "auto") else vlm_model
-            )
-            return {
-                "profile_id": None,
-                "profile_name": effective_model,
-                "provider": "xuntu_cloud",
-                "base_url": vlm_url,
-                "model_name": effective_model,
-                "role": role,
-                "timeout": int(settings_values.get("vlm_timeout", 180)),
-                "max_output_tokens": int(settings_values.get("vlm_max_output_tokens", 8192)),
-                "use_proxy": bool(settings_values.get("vlm_use_proxy", False)),
-                "scope": "vlm",
-            }
-        if vlm_model and (vlm_provider != "openai_compatible" or vlm_url):
-            return {
-                "profile_id": None,
-                "profile_name": vlm_model,
-                "provider": vlm_provider,
-                "base_url": vlm_url,
-                "model_name": vlm_model,
-                "timeout": int(settings_values.get("vlm_timeout", 180)),
-                "max_output_tokens": int(settings_values.get("vlm_max_output_tokens", 8192)),
-                "use_proxy": bool(settings_values.get("vlm_use_proxy", False)),
-                "scope": "vlm",
-            }
-        raise AIProviderError("请先在右上角「设置 → 模型与助手」配置模型后再使用此功能")
-
-    vlm_provider = settings_values.get("vlm_provider") or "openai_compatible"
-    vlm_model = str(settings_values.get("vlm_model") or "").strip()
-    vlm_url = str(settings_values.get("vlm_url") or "").strip().rstrip("/")
-    if vlm_provider == "xuntu_cloud":
-        effective_model = (
-            f"xuntu-{role}-auto" if (not vlm_model or vlm_model == "auto") else vlm_model
+    model_url = service_address(settings_values.get("model_url"))
+    model_name = str(settings_values.get("model_name") or "").strip()
+    if role != "vlm" and model_url and model_name:
+        return ModelConnection(
+            provider="openai_compatible",
+            model_name=model_name,
+            base_url=model_url,
+            profile_name=model_name,
+            scope="model",
+            role=role,
+            timeout=int(settings_values.get("model_timeout", 120)),
+            use_proxy=bool(settings_values.get("vlm_use_proxy", False)),
+            max_output_tokens=int(settings_values.get("model_max_output_tokens", 8192)),
         )
-        return {
-            "profile_id": None,
-            "profile_name": effective_model,
-            "provider": "xuntu_cloud",
-            "base_url": vlm_url,
-            "model_name": effective_model,
-            "role": role,
-            "timeout": int(settings_values.get("vlm_timeout", 180)),
-            "max_output_tokens": int(settings_values.get("vlm_max_output_tokens", 8192)),
-            "use_proxy": bool(settings_values.get("vlm_use_proxy", False)),
-            "scope": "vlm",
-        }
-    if not vlm_model:
+
+    provider: AIProviderKind = settings_values.get("vlm_provider") or "openai_compatible"
+    model_name = str(settings_values.get("vlm_model") or "").strip()
+    base_url = service_address(settings_values.get("vlm_url"))
+    no_address = provider == "openai_compatible" and not base_url
+    if provider == "xuntu_cloud":
+        _xuntu_cloud_gateway_url(base_url)  # there has to be one
+        if not model_name or model_name == "auto":
+            model_name = f"xuntu-{role}-auto"
+    elif role != "vlm" and (not model_name or no_address):
+        raise AIProviderError("请先在右上角「设置 → 模型与助手」配置模型后再使用此功能")
+    elif not model_name:
         raise AIProviderError("请先在设置中填写视觉模型名称")
-    if vlm_provider == "openai_compatible" and not vlm_url:
+    elif no_address:
         raise AIProviderError("请先在设置中填写 OpenAI 兼容 VLM 服务地址")
-    return {
-        "profile_id": None,
-        "profile_name": vlm_model,
-        "provider": vlm_provider,
-        "base_url": vlm_url,
-        "model_name": vlm_model,
-        "timeout": int(settings_values.get("vlm_timeout", 180)),
-        "max_output_tokens": int(settings_values.get("vlm_max_output_tokens", 8192)),
-        "use_proxy": bool(settings_values.get("vlm_use_proxy", False)),
-        "scope": "vlm",
-    }
+    return ModelConnection(
+        provider=provider,
+        model_name=model_name,
+        base_url=base_url,
+        profile_name=model_name,
+        scope="vlm",
+        role=role,
+        timeout=int(settings_values.get("vlm_timeout", 180)),
+        use_proxy=bool(settings_values.get("vlm_use_proxy", False)),
+        max_output_tokens=int(settings_values.get("vlm_max_output_tokens", 8192)),
+    )
 
 
 _RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
@@ -981,26 +1161,17 @@ async def run_agent_with_stream_retry(
     return output
 
 
-def _resolve_probe_target(
-    *,
-    provider: AIProviderKind,
-    base_url: str,
-    scope: Literal["vlm", "model"],
-    profile_id: str | None,
-    role: AIRole | None = None,
-    bound_profile_origin: str | None = None,
-) -> tuple[str, dict[str, str], str]:
-    cleaned_url = base_url.strip().rstrip("/")
+def _resolve_probe_target(connection: ModelConnection) -> tuple[str, dict[str, str], str]:
+    cleaned_url = connection.base_url.strip().rstrip("/")
     headers: dict[str, str] = {"Accept": "application/json"}
-    if provider == "xuntu_cloud":
+    if connection.provider == "xuntu_cloud":
         effective_url = _xuntu_cloud_gateway_url(cleaned_url)
         endpoint_origin(effective_url)
         key = resolve_ai_api_key(
             "xuntu_cloud",
             effective_url,
-            scope=scope,
-            profile_id=profile_id,
-            bound_profile_origin=bound_profile_origin,
+            scope=connection.scope,
+            profile_id=connection.profile_id,
         )
         if not key:
             raise AIProviderError(
@@ -1008,18 +1179,17 @@ def _resolve_probe_target(
             )
         probe_url = effective_url + "/models"
         headers["Authorization"] = f"Bearer {key}"
-        headers["X-Xuntu-Role"] = role or scope
+        headers["X-Xuntu-Role"] = connection.role or connection.scope
         headers["X-Xuntu-Client"] = XUNTU_CLIENT_VERSION
         service_label = "Xuntu Cloud Gateway (Pydantic AI)"
-    elif provider == "google":
+    elif connection.provider == "google":
         effective_url = cleaned_url or DEFAULT_GOOGLE_ORIGIN
         endpoint_origin(effective_url)
         key = resolve_ai_api_key(
             "google",
             effective_url,
-            scope=scope,
-            profile_id=profile_id,
-            bound_profile_origin=bound_profile_origin,
+            scope=connection.scope,
+            profile_id=connection.profile_id,
         )
         if not key:
             raise AIProviderError(
@@ -1032,7 +1202,7 @@ def _resolve_probe_target(
         )
         headers["x-goog-api-key"] = key
         service_label = "Google Gemini (Pydantic AI)"
-    elif provider == "deepseek":
+    elif connection.provider == "deepseek":
         effective_url = (
             _normalize_openai_base(cleaned_url) if cleaned_url else DEFAULT_DEEPSEEK_ORIGIN
         )
@@ -1040,9 +1210,8 @@ def _resolve_probe_target(
         key = resolve_ai_api_key(
             "deepseek",
             effective_url,
-            scope=scope,
-            profile_id=profile_id,
-            bound_profile_origin=bound_profile_origin,
+            scope=connection.scope,
+            profile_id=connection.profile_id,
         )
         if not key:
             raise AIProviderError(
@@ -1059,16 +1228,15 @@ def _resolve_probe_target(
         key = resolve_ai_api_key(
             "openai_compatible",
             effective_url,
-            scope=scope,
-            profile_id=profile_id,
-            bound_profile_origin=bound_profile_origin,
+            scope=connection.scope,
+            profile_id=connection.profile_id,
         )
         probe_url = effective_url + "/models"
         if key:
             headers["Authorization"] = f"Bearer {key}"
         service_label = (
             "OpenAI-compatible VLM (Pydantic AI)"
-            if scope == "vlm"
+            if connection.scope == "vlm"
             else "OpenAI-compatible LLM (Pydantic AI)"
         )
     return probe_url, headers, service_label
@@ -1116,33 +1284,16 @@ def _extract_models_from_payload(payload: dict[str, Any]) -> tuple[list[dict[str
     return selectable, all_ids
 
 
-def list_ai_models(
-    *,
-    provider: AIProviderKind,
-    base_url: str = "",
-    timeout: int = 20,
-    use_proxy: bool = False,
-    scope: Literal["vlm", "model"] = "vlm",
-    profile_id: str | None = None,
-    role: AIRole | None = None,
-    bound_profile_origin: str | None = None,
-) -> dict[str, Any]:
+def list_ai_models(connection: ModelConnection) -> dict[str, Any]:
     """Query provider /models endpoint dynamically using saved or env API key."""
-    probe_url, headers, service_label = _resolve_probe_target(
-        provider=provider,
-        base_url=base_url,
-        scope=scope,
-        profile_id=profile_id,
-        role=role,
-        bound_profile_origin=bound_profile_origin,
-    )
+    probe_url, headers, service_label = _resolve_probe_target(connection)
 
     selectable_by_id: dict[str, dict[str, str]] = {}
     all_ids: list[str] = []
     try:
         with httpx2.Client(
-            timeout=httpx2.Timeout(float(min(timeout, 25)), connect=10.0),
-            trust_env=use_proxy,
+            timeout=httpx2.Timeout(float(min(connection.timeout, 25)), connect=10.0),
+            trust_env=connection.use_proxy,
             follow_redirects=False,
         ) as client:
             next_url: str | None = probe_url
@@ -1163,7 +1314,7 @@ def list_ai_models(
                 all_ids.extend(page_all)
                 for item in page_models:
                     selectable_by_id.setdefault(item["id"], item)
-                token = payload.get("nextPageToken") if provider == "google" else None
+                token = payload.get("nextPageToken") if connection.provider == "google" else None
                 if isinstance(token, str) and token.strip():
                     next_url = f"{probe_url}?{urlencode({'pageToken': token.strip()})}"
                 else:
@@ -1179,7 +1330,7 @@ def list_ai_models(
 
     models = list(selectable_by_id.values())
     return {
-        "provider": provider,
+        "provider": connection.provider,
         "service": service_label,
         "models": models,
         "all_ids": all_ids,
@@ -1187,35 +1338,15 @@ def list_ai_models(
     }
 
 
-def check_ai_connection(
-    *,
-    provider: AIProviderKind,
-    model_name: str,
-    base_url: str = "",
-    timeout: int = 20,
-    use_proxy: bool = False,
-    scope: Literal["vlm", "model"] = "vlm",
-    profile_id: str | None = None,
-    role: AIRole | None = None,
-    bound_profile_origin: str | None = None,
-) -> dict[str, Any]:
+def check_ai_connection(connection: ModelConnection) -> dict[str, Any]:
     """Probe provider /models endpoint without executing inference."""
-    name = model_name.strip()
-    if provider == "xuntu_cloud" and (not name or name == "auto"):
-        _, name = _resolve_xuntu_cloud_routing(name, scope=scope, role=role)
+    name = connection.model_name.strip()
+    if connection.provider == "xuntu_cloud" and (not name or name == "auto"):
+        _, name = _resolve_xuntu_cloud_routing(name, scope=connection.scope, role=connection.role)
     elif not name:
         raise AIProviderError("请先在设置中填写模型名称")
 
-    listed = list_ai_models(
-        provider=provider,
-        base_url=base_url,
-        timeout=timeout,
-        use_proxy=use_proxy,
-        scope=scope,
-        profile_id=profile_id,
-        role=role,
-        bound_profile_origin=bound_profile_origin,
-    )
+    listed = list_ai_models(connection)
     all_ids = listed["all_ids"]
     normalized_ids = {mid.removeprefix("models/") for mid in all_ids} | set(all_ids)
     normalized_target = name.removeprefix("models/")
@@ -1224,7 +1355,7 @@ def check_ai_connection(
     if found is True:
         msg = (
             f"连接正常，已发现模型 {name}；产物遵循 metrail-source@1 标准协议"
-            if scope == "vlm"
+            if connection.scope == "vlm"
             else f"连接正常，已发现模型 {name}"
         )
     elif found is False:
@@ -1233,14 +1364,14 @@ def check_ai_connection(
     else:
         msg = (
             f"接口可访问；目标模型 {name}，产物遵循 metrail-source@1 标准协议"
-            if scope == "vlm"
+            if connection.scope == "vlm"
             else f"接口可访问；目标模型 {name}"
         )
 
     return {
         "compatible": True,
         "mode": "local_vlm",
-        "provider": provider,
+        "provider": connection.provider,
         "service": listed["service"],
         "version": name,
         "model_found": found,

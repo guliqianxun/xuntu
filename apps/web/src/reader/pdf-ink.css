@@ -151,6 +151,12 @@
   color: var(--status-danger-ink);
 }
 
+/* Unread: the reason leads, and it is what wraps on a phone. */
+.pdf-ink-status:first-child ~ button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .pdf-ink-done-btn {
   border: none;
   border-radius: 999px;
@@ -190,6 +196,23 @@
 
 .pdf-ink-overlay.is-eraser {
   cursor: cell;
+}
+
+.pdf-ink-overlay.is-locked {
+  cursor: not-allowed;
+}
+
+.pdf-ink-unread {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px calc(10px + var(--safe-right)) 4px calc(12px + var(--safe-left));
+  color: var(--status-warn-ink);
+  background: var(--status-warn-bg);
+  border-bottom: 1px solid var(--status-warn-border);
+  font-size: var(--text-ui);
 }
 
 @media (max-width: 640px) {

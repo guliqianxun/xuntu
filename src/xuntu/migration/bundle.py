@@ -17,13 +17,15 @@ import tempfile
 import time
 import uuid
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 from pypdf.errors import PdfReadError
 
+from xuntu.core import paper_records
+from xuntu.core.ai_provider import services_needing_key
 from xuntu.core.settings import RuntimeSettings, SettingsChange, SettingsStore
 from xuntu.library import custom_fields as cf
 from xuntu.library.paper_store import MAX_PDF_BYTES, source_pdf_path
@@ -41,7 +43,6 @@ from xuntu.migration.common import (
     Merge,
     MigrationError,
     atomic_write_bytes,
-    fetch_dicts,
     read_zip_member_bytes,
     read_zip_member_to_file,
     safe_regular_file,
@@ -73,7 +74,7 @@ from xuntu.parsing.document import inspect_pdf
 from xuntu.parsing.web_snapshot import MAX_IMAGE_BYTES
 
 
-def _papers_with_files(root: Path, papers: dict[str, dict[str, Any]]) -> set[str]:
+def _papers_with_files(root: Path, papers: Mapping[str, Mapping[str, Any]]) -> set[str]:
     return {
         pid
         for pid, paper in papers.items()
@@ -135,11 +136,11 @@ def build_export_archive(
                 paper_ids &= only_paper_ids
             if paper_ids is not None and not paper_ids:
                 raise MigrationError("所选分类里没有文献", 422)
-            papers_meta = []
-            for row in fetch_dicts(db, "papers", "id"):
-                pid = str(row["id"])
-                if PAPER_ID_RE.fullmatch(pid) and (paper_ids is None or pid in paper_ids):
-                    papers_meta.append((pid, sanitize_exported_paper(json.loads(row["payload"]))))
+            papers_meta = [
+                (pid, sanitize_exported_paper(paper))
+                for pid, paper in sorted(paper_records.load_all(db).items())
+                if PAPER_ID_RE.fullmatch(pid) and (paper_ids is None or pid in paper_ids)
+            ]
             stats["papers"] = len(papers_meta)
             tables_payload = (
                 collect_tables(
@@ -307,6 +308,27 @@ def build_export_archive(
         raise
 
 
+def _import_settings(settings: SettingsStore, raw: bytes) -> tuple[bool, dict[str, Any] | None]:
+    """Merge the portable settings: (applied, what is left for the reader to decide).
+
+    Settings that would leave a model without the key it has now are not applied. They come back
+    whole, with the services that need a key, to be shown and then saved like any other settings.
+    """
+    imported = json.loads(raw)
+    if not isinstance(imported, dict):
+        return False, None
+    current = settings.read()
+    portable = {key: imported[key] for key in PORTABLE_SETTINGS_KEYS if key in imported}
+    merged = RuntimeSettings.model_validate({**current["values"], **portable})
+    already = services_needing_key(current["values"])
+    values = merged.model_dump()
+    needs_key = [item for item in services_needing_key(values) if item not in already]
+    if needs_key:
+        return False, {"version": current["version"], "values": values, "needs_key": needs_key}
+    settings.save(SettingsChange(version=current["version"], values=merged))
+    return True, None
+
+
 def import_archive(
     *,
     archive_path: Path,
@@ -451,7 +473,9 @@ def import_archive(
                 tables = json.loads(raw_tables)
             except (ValueError, UnicodeDecodeError) as exc:
                 raise MigrationError("db/tables.json 解析失败", 422) from exc
-            if not isinstance(tables, dict):
+            if not isinstance(tables, dict) or not all(
+                isinstance(rows, list) for rows in tables.values()
+            ):
                 raise MigrationError("db/tables.json 格式无效", 422)
 
             with closing(connect()) as db:
@@ -478,13 +502,7 @@ def import_archive(
             with closing(connect()) as db, db:
                 db.execute("BEGIN IMMEDIATE")
                 if table_exists(db, "papers"):
-                    for pid in restored_pdf_ids:
-                        row = db.execute(
-                            "SELECT payload FROM papers WHERE id = ?", (pid,)
-                        ).fetchone()
-                        if row is None:
-                            continue
-                        paper = json.loads(row["payload"])
+                    for pid, paper in paper_records.load_all(db, restored_pdf_ids).items():
                         if (
                             paper.get("media_kind", "pdf") != "web"
                             and safe_regular_file(source_pdf_path(root, pid))
@@ -492,10 +510,7 @@ def import_archive(
                         ):
                             paper.pop("pdf_detached", None)
                             paper["updated_at"] = time.time()
-                            db.execute(
-                                "UPDATE papers SET payload = ? WHERE id = ?",
-                                (json.dumps(paper, ensure_ascii=False), pid),
-                            )
+                            paper_records.save(db, paper)
                             merge_summary["papers_updated"] += 1
 
         # Phase C: Restore per-paper parse artifacts, annotations, revisions, and web snapshots.
@@ -593,24 +608,14 @@ def import_archive(
 
         # Phase D: Optional portable settings merge (never alters library_path or zotero_database).
         settings_applied = False
+        settings_pending: dict[str, Any] | None = None
         if include_settings and categorized["portable_settings"]:
             settings_info, _ = categorized["portable_settings"][0]
             raw_settings = read_zip_member_bytes(
                 zf, settings_info, max_bytes=MAX_METADATA_ENTRY_BYTES
             )
             try:
-                imported_settings = json.loads(raw_settings)
-                if isinstance(imported_settings, dict):
-                    current_state = settings.read()
-                    merged_values = dict(current_state["values"])
-                    for key in PORTABLE_SETTINGS_KEYS:
-                        if key in imported_settings:
-                            merged_values[key] = imported_settings[key]
-                    validated = RuntimeSettings.model_validate(merged_values)
-                    settings.save(
-                        SettingsChange(version=current_state["version"], values=validated)
-                    )
-                    settings_applied = True
+                settings_applied, settings_pending = _import_settings(settings, raw_settings)
             except Exception as exc:
                 warnings.append(f"模型与解析配置未自动应用（可稍后在设置中手动调整）：{exc}")
 
@@ -618,10 +623,9 @@ def import_archive(
             rules_version = cf.current_version(db)  # 换成对方的 is checked against it
             missing_pdf_count = 0
             if table_exists(db, "papers"):
-                for row in db.execute("SELECT id, payload FROM papers"):
-                    paper = json.loads(row["payload"])
+                for pid, paper in paper_records.load_all(db).items():
                     if paper.get("media_kind", "pdf") != "web" and not safe_regular_file(
-                        root / row["id"] / "source.pdf"
+                        root / pid / "source.pdf"
                     ):
                         missing_pdf_count += 1
 
@@ -634,6 +638,7 @@ def import_archive(
             "web_assets_restored": web_assets_restored,
             "artifacts_restored": artifacts_restored,
             "settings_applied": settings_applied,
+            "settings_pending": settings_pending,
             "missing_pdf_count": missing_pdf_count,
             "conflict_count": len(conflicts),
             "rule_conflicts": rule_conflicts,

@@ -17,6 +17,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from xuntu.core.paper_types import PaperRecord
 from xuntu.reader.reader_machine_text import (
     MachineTextConflict,
     MachineTextUnavailable,
@@ -24,7 +25,7 @@ from xuntu.reader.reader_machine_text import (
 )
 
 PdfSourceReader = Callable[[], tuple[dict[str, Any], Path]]
-PaperLookup = Callable[[str], dict[str, Any]]
+PaperLookup = Callable[[str], PaperRecord]
 EvidenceLookup = Callable[[str], list[dict[str, Any]]]
 
 

@@ -638,28 +638,7 @@
   border: 1px solid var(--line-subtle);
 }
 
-/* Infinite Viewport & World Layer */
-
-.object-canvas-viewport.is-connecting {
-  cursor: crosshair;
-}
-
-.object-canvas-edge-hit {
-  pointer-events: stroke;
-  cursor: pointer;
-}
-
 /* Edge Pills in World Space */
-
-.object-canvas-edge-pill-wrap {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  z-index: 6;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
 
 .object-canvas-edge-pill {
   display: inline-flex;
@@ -1012,80 +991,6 @@
   color: var(--ink-faint);
   font-size: var(--text-ui);
   font-style: italic;
-}
-
-/* 4-Side Connection Port Dots */
-
-.object-canvas-port {
-  position: absolute;
-  width: 12px;
-  height: 12px;
-  padding: 0;
-  border-radius: 999px;
-  border: 2px solid var(--surface);
-  background: var(--accent);
-  box-shadow: var(--shadow-xs);
-  opacity: 0;
-  cursor: crosshair;
-  z-index: 8;
-  transition:
-    opacity 120ms ease,
-    transform 120ms ease;
-}
-
-.object-canvas-node:hover .object-canvas-port,
-.object-canvas-node.is-selected .object-canvas-port,
-.object-canvas-viewport.is-connecting .object-canvas-port {
-  opacity: 1;
-}
-
-.object-canvas-port:hover {
-  transform: scale(1.28);
-}
-
-.object-canvas-port.side-top {
-  top: -6px;
-  left: calc(50% - 6px);
-}
-.object-canvas-port.side-right {
-  right: -6px;
-  top: calc(50% - 6px);
-}
-.object-canvas-port.side-bottom {
-  bottom: -6px;
-  left: calc(50% - 6px);
-}
-.object-canvas-port.side-left {
-  left: -6px;
-  top: calc(50% - 6px);
-}
-
-/* Resize Handle */
-
-.object-canvas-resize-handle {
-  position: absolute;
-  right: 2px;
-  bottom: 2px;
-  width: 13px;
-  height: 13px;
-  cursor: nwse-resize;
-  opacity: 0.45;
-  z-index: 7;
-}
-
-.object-canvas-resize-handle::after {
-  content: '';
-  position: absolute;
-  right: 2px;
-  bottom: 2px;
-  width: 7px;
-  height: 7px;
-  border-right: 2px solid var(--ink-muted);
-  border-bottom: 2px solid var(--ink-muted);
-}
-
-.object-canvas-node:hover .object-canvas-resize-handle {
-  opacity: 0.9;
 }
 
 /* Floating Bottom-Right HUD */

@@ -9,6 +9,7 @@
 | [beta-feedback.md](beta-feedback.md) | 内测上手重点，以及如何预览并导出本机脱敏使用记录报告 |
 | [architecture.md](architecture.md) | 代码模块分层、依赖方向门禁、兼容性契约与工程约定 |
 | [framework-spec.md](framework-spec.md) | Local-First 桌面工作台演进规范：三态证据契约、L0→L2 渐进式披露与双模态快照协议 |
+| [spatiotemporal-lens-canvas.md](spatiotemporal-lens-canvas.md) | 设计文档，第一阶段已经实现（beta.6 里标「试用」，用法见[使用指南第 6.5 节](user-guide.md#65-专题画布把多篇文献摆在一张桌面上)），其余仍是草案：跨文献无限画布母体、自由维度（X/Y/Z）局部时空透镜框与跨框循证连线 |
 | [roadmap.md](roadmap.md) | 里程碑协作约定、已落地主线交付与长期边界 |
 | [pdf-reader.md](pdf-reader.md) | PDF / 网页阅读器与研读侧栏操作说明 |
 | [demo.md](demo.md) | 本地运行与交互示例 |

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { ModalDialog, type ModalDialogSize, type ViewSurfaceRole } from '../ui';
+import '../ui/library-dialog.css';
 
 export function LibraryDialog({
   title,

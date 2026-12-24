@@ -612,10 +612,8 @@ def test_agent_capabilities_resolve_saved_settings_and_multi_model_roles(
         assert per_role_update.status_code == 200, per_role_update.text
         saved_vals = per_role_update.json()["values"]
         assert saved_vals["vlm_model"] == "gemini-2.5-flash"
-        assert resolve_role_model_config(saved_vals, "vlm")["model_name"] == "gemini-2.5-flash"
-        assert (
-            resolve_role_model_config(saved_vals, "synthesis")["model_name"] == "gemini-2.5-flash"
-        )
+        assert resolve_role_model_config(saved_vals, "vlm").model_name == "gemini-2.5-flash"
+        assert resolve_role_model_config(saved_vals, "synthesis").model_name == "gemini-2.5-flash"
 
         caps4 = client.get("/api/agent/capabilities").json()
         assert caps4["configured"] is True

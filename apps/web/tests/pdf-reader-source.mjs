@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 // functions and effects look them up by name across the whole set, not in a single file.
 export const pdfReaderSource = [
   'PaperReader.tsx',
+  'ReaderShell.tsx',
+  'useSelectionGloss.ts',
   'useAnnotationWorkspace.ts',
   'useMachineTextLayout.ts',
   'usePdfGuideBridge.ts',

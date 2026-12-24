@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 from contextlib import closing
@@ -13,6 +14,7 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from xuntu import main
+from xuntu.core.ai_provider import AIProviderError
 from xuntu.library import metadata_extractor
 from xuntu.library.search_index import search_indexed_chunks
 
@@ -428,3 +430,33 @@ def test_automatic_metadata_fills_an_upload_and_never_guesses(tmp_path, monkeypa
         again = fill(own["id"])
         assert again["title"] == "我起的名字"
         assert again["authors"] == ["Sayash Kapoor"]
+
+
+def test_a_model_borrowed_from_another_role_is_still_asked_as_synthesis(tmp_path, monkeypatch):
+    """The cloud gateway is told what a call is for, not whose model it borrows."""
+    asked = []
+
+    def build(connection):
+        asked.append((connection.model_name, connection.role))
+        raise AIProviderError("far enough")
+
+    monkeypatch.setattr(metadata_extractor, "build_pydantic_ai_model", build)
+    settings = {
+        "ai_models": [
+            {"id": "half", "provider": "openai_compatible", "model_name": "m", "base_url": ""},
+            {
+                "id": "cloud",
+                "provider": "xuntu_cloud",
+                "model_name": "",
+                "base_url": "https://cloud.example.com",
+            },
+        ],
+        "ai_roles": {"synthesis_profile_id": "half", "agent_profile_id": "cloud"},
+    }
+    with pytest.raises(AIProviderError, match="far enough"):
+        asyncio.run(
+            metadata_extractor._extract_via_ai(
+                pdf_path=tmp_path / "a.pdf", leading_text="A title", settings_values=settings
+            )
+        )
+    assert asked == [("xuntu-agent-auto", "synthesis")]

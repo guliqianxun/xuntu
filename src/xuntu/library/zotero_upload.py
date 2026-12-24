@@ -43,7 +43,9 @@ def check_upload(request: Request, content_type: str, limit: int) -> None:
             raise HTTPException(413, f"文件超过 {limit // (1024 * 1024)} MB 限制")
 
 
-def create_zotero_upload_router(*, data_root: Callable, connect: Callable, public: Callable):
+def create_zotero_upload_router(
+    *, data_root: Callable, connect: Callable, get_paper: Callable, public: Callable
+):
     router = APIRouter(prefix="/api/zotero/uploads")
     sessions: dict[str, dict] = {}
     lock = threading.RLock()
@@ -187,19 +189,10 @@ def create_zotero_upload_router(*, data_root: Callable, connect: Callable, publi
                             "zotero_attachment_ids": [attachment_id],
                         },
                     )
-                import json as _json
-
-                def _load_paper(pid: str) -> dict:
-                    with closing(connect()) as db:
-                        row = db.execute("SELECT payload FROM papers WHERE id=?", (pid,)).fetchone()
-                    if row is None:
-                        raise HTTPException(404, "论文不存在")
-                    return _json.loads(row[0])
-
                 paper = enrich_imported_paper(
                     data_root=data_root(),
                     connect=connect,
-                    get_paper=_load_paper,
+                    get_paper=get_paper,
                     paper=paper,
                     entry=entry,
                 )

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, ChoiceCardGroup, SurfaceCard, type ChoiceCardOption } from '../ui';
 import { CarryPanel } from './CarryPanel';
+import { ImportedSettings, type PendingSettings } from './ImportedSettings';
 import { PeerSyncPanel } from './PeerSyncPanel';
 import { OPEN_SETTINGS_EVENT, type SettingsSection } from './ServerSettings';
 import { api, ApiError } from './api';
@@ -34,6 +35,7 @@ export type MigrationImportResult = {
   web_assets_restored: number;
   artifacts_restored: number;
   settings_applied: boolean;
+  settings_pending: PendingSettings | null;
   missing_pdf_count: number;
   conflict_count: number;
   /** Rule tables kept here because theirs differ: to keep or swap (RuleConflicts). */
@@ -570,6 +572,12 @@ export function DataMigrationPanel({
                 </ul>
               )}
             </div>
+          )}
+          {importResult?.settings_pending && (
+            <ImportedSettings
+              pending={importResult.settings_pending}
+              onNavigateSection={onNavigateSection}
+            />
           )}
           {importResult && (
             <RuleConflicts

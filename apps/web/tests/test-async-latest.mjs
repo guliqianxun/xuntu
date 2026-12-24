@@ -1,130 +1,8 @@
 // #36 S3: a late answer never overwrites a newer one, and nothing is written after unmount.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
 import * as themePalette from '../src/app/theme-palette.ts';
 import * as xunzhiGrowth from '../src/app/xunzhi-growth.ts';
-
-// --- A React stand-in: hooks keep slots per mount, effects honour their deps ------------------
-let active = null;
-const react = {
-  useState: (initial) => active.useState(initial),
-  useRef: (initial) => active.useRef(initial),
-  useMemo: (factory, deps) => active.useMemo(factory, deps),
-  useCallback: (callback, deps) => active.useMemo(() => callback, deps),
-  useEffect: (effect, deps) => active.useEffect(effect, deps),
-  useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
-};
-const jsx = (type, props, key) => ({ type, props, key });
-const changed = (before, after) =>
-  !before || !after || after.some((value, index) => !Object.is(value, before[index]));
-
-function mount(component, props) {
-  const slots = [];
-  const effects = new Set();
-  const late = [];
-  let queued = [];
-  let cursor = 0;
-  let mounted = true;
-  const hooks = {
-    useState(initial) {
-      const index = cursor++;
-      if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
-      return [
-        slots[index],
-        (value) => {
-          if (!mounted) return void late.push(index);
-          slots[index] = typeof value === 'function' ? value(slots[index]) : value;
-        },
-      ];
-    },
-    useRef(initial) {
-      const index = cursor++;
-      if (!(index in slots)) slots[index] = { current: initial };
-      return slots[index];
-    },
-    useMemo(factory, deps) {
-      const index = cursor++;
-      if (!slots[index] || changed(slots[index].deps, deps)) {
-        slots[index] = { deps, value: factory() };
-      }
-      return slots[index].value;
-    },
-    useEffect(effect, deps) {
-      const index = cursor++;
-      const before = slots[index];
-      if (before && !changed(before.deps, deps)) return;
-      effects.add(index);
-      slots[index] = { deps, cleanup: before?.cleanup };
-      queued.push(() => {
-        slots[index].cleanup?.();
-        slots[index].cleanup = effect();
-      });
-    },
-  };
-  return {
-    props,
-    /** State set after unmount, by slot. */
-    late,
-    render() {
-      active = hooks;
-      cursor = 0;
-      const output = component(this.props);
-      active = null;
-      const run = queued;
-      queued = [];
-      for (const effect of run) effect();
-      return output;
-    },
-    unmount() {
-      mounted = false;
-      for (const index of effects) slots[index].cleanup?.();
-    },
-  };
-}
-
-function load(file, deps) {
-  const url = new URL(file, import.meta.url);
-  const { outputText } = ts.transpileModule(readFileSync(url, 'utf8'), {
-    fileName: url.pathname,
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.ReactJSX,
-    },
-  });
-  const module = { exports: {} };
-  runInNewContext(outputText, {
-    module,
-    exports: module.exports,
-    console,
-    window: globalThis.window,
-    URLSearchParams,
-    require: (name) => {
-      if (name === 'react') return react;
-      if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'fragment' };
-      if (name in deps) return deps[name];
-      throw new Error(`Unexpected dependency ${name} in ${file}`);
-    },
-  });
-  return module.exports;
-}
-
-function elements(node) {
-  if (node == null || typeof node !== 'object') return [];
-  if (Array.isArray(node)) return node.flatMap(elements);
-  return [node, ...elements(node.props?.children)];
-}
-const settle = () => new Promise((resolve) => setImmediate(resolve));
-/** Requests answered by hand, in any order. */
-function requests() {
-  const pending = [];
-  const ask = (...args) =>
-    new Promise((resolve, reject) => pending.push({ args, resolve, reject }));
-  return { pending, ask };
-}
-const plain = (value) => JSON.parse(JSON.stringify(value));
+import { elements, load, mount, plain, requests, settle } from './react-stand-in.mjs';
 
 globalThis.window = Object.assign(new EventTarget(), {
   matchMedia: () => ({ matches: false }),
@@ -261,6 +139,8 @@ const gates = load('../src/ui/async-latest.ts', {});
   const data = load('../src/library/useLibraryData.ts', {
     '../app/api': { api: calls.ask },
     '../ui/async-latest': gates,
+    // Every read is the part's own here; the first-read bootstrap is test-bootstrap-cache's.
+    './bootstrap': { firstRead: (_part, own) => own(), savedPapers: () => null, keepPapers() {} },
     './library-state': {
       getCachedOrganization: () => null,
       setCachedOrganization: () => undefined,
@@ -323,6 +203,22 @@ const gates = load('../src/ui/async-latest.ts', {});
   await settle();
   assert.equal(rss.render().rssSummary.total_unread, 2, 'the late, older summary is dropped');
   rss.unmount();
+  // Failed is an answer too (#81): the category's buttons wait for one, not for the feeds.
+  const failing = mount(() => data.useRssSummary(), {});
+  assert.equal(failing.render().rssAnswered, false);
+  failing.render().refreshRssFeeds();
+  const overtaken = older('/rss/feeds');
+  overtaken.done = true;
+  const failed = older('/rss/feeds');
+  failed.done = true;
+  overtaken.reject(new Error('offline'));
+  await settle();
+  assert.equal(failing.render().rssAnswered, false, 'a newer read is still on its way');
+  failed.reject(new Error('offline'));
+  await settle();
+  assert.equal(failing.render().rssAnswered, true);
+  assert.equal(failing.render().rssSummary.scheduler, undefined, 'and the feeds stay unknown');
+  failing.unmount();
   window.dispatchEvent(new Event('xuntu:rss-changed'));
   assert.equal(older('/rss/feeds'), undefined, 'a closed library stops listening');
 

@@ -1,0 +1,156 @@
+.zotero-dialog {
+  width: min(940px, calc(100% - 32px));
+}
+.import-toolbar {
+  display: flex;
+  gap: 12px;
+}
+.import-toolbar .button {
+  white-space: nowrap;
+}
+.import-browser {
+  display: flex;
+  gap: 18px;
+  min-height: 180px;
+}
+.import-collections {
+  flex: 0 0 230px;
+  max-height: 47dvh;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  padding-right: 12px;
+}
+.import-results {
+  flex: 1;
+  min-width: 0;
+  max-height: 47dvh;
+  overflow: auto;
+}
+.zotero-dialog .import-list {
+  margin: 0;
+}
+.zotero-dialog .import-list button {
+  column-gap: 12px;
+  padding: 12px 6px;
+}
+.zotero-dialog .import-list strong,
+.zotero-dialog .import-list small {
+  overflow-wrap: anywhere;
+}
+.zotero-dialog .import-list span {
+  grid-row: 1 / 4;
+}
+.import-memberships {
+  line-height: 1.5;
+}
+.import-pagination > span {
+  margin-right: auto;
+}
+@media (max-width: 600px) {
+  .import-browser {
+    flex-direction: column;
+  }
+  .import-collections {
+    flex: auto;
+    max-height: 170px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 0 0 10px;
+  }
+  .import-toolbar {
+    flex-wrap: wrap;
+  }
+  .import-results {
+    max-height: 34dvh;
+  }
+}
+
+.directory-actions,
+.directory-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.directory-import {
+  line-height: 1.7;
+}
+.directory-import p {
+  margin: 12px 0;
+}
+.directory-import ol {
+  padding-left: 24px;
+}
+.directory-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  background: var(--surface-subtle);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-md);
+  padding: 18px;
+}
+.directory-picker span {
+  font-weight: 600;
+}
+.directory-picker input {
+  max-width: 100%;
+}
+.directory-summary {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.directory-summary strong {
+  margin-right: auto;
+}
+.directory-import details {
+  margin: 10px 0;
+}
+.directory-import summary {
+  cursor: pointer;
+}
+.directory-details {
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px 8px 8px 24px;
+  font-size: var(--text-ui);
+}
+.directory-progress {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+  overflow-wrap: anywhere;
+}
+.directory-progress progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.zotero-quick-connect {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 8px;
+  font-size: var(--text-ui);
+}
+.zotero-manual-connect {
+  margin: 8px 0 12px;
+  display: grid;
+  gap: 8px;
+}
+.zotero-manual-connect > p {
+  margin: 0;
+}
+.zotero-manual-connect-row {
+  display: flex;
+  gap: 8px;
+}
+.zotero-manual-connect-row > .button {
+  white-space: nowrap;
+}

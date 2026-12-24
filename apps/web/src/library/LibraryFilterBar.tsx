@@ -13,6 +13,7 @@ import {
 } from './custom-fields';
 import { LibraryFilterMenu, LibraryGroupMenu } from './LibraryFieldMenus';
 import type { Collection, LibraryPaper, LibrarySortMode } from './library-state';
+import './library-filter-bar.css';
 
 const HEALTH_FILTER_LABELS: Record<LibraryHealthFilter, string> = {
   unfiled: '未加入我的分类',

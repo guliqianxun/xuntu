@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from xuntu.core.paper_types import PaperRecord
 from xuntu.core.source_pdf import source_pdf_path
 from xuntu.parsing.pdf_figure_extractor import (
     _reconstruct_text_lines,
@@ -98,7 +99,7 @@ def canonical_arxiv_urls(arxiv_id: str) -> dict[str, str]:
     }
 
 
-def paper_arxiv_id(paper: Mapping[str, Any]) -> str | None:
+def paper_arxiv_id(paper: PaperRecord) -> str | None:
     """Resolve an arXiv ID from a stored paper payload if available."""
     raw_aid = paper.get("arxiv_id")
     if isinstance(raw_aid, str):
@@ -405,7 +406,7 @@ def clear_companion_materials_cache(data_root: Path, paper_id: str) -> None:
 
 def load_or_build_companion_materials(
     data_root: Path,
-    paper: Mapping[str, Any],
+    paper: PaperRecord,
 ) -> list[dict[str, Any]]:
     """Extract & align figures, tables, and LaTeX equations from co-located HTML onto source.pdf."""
     companion = paper.get("companion_html")
@@ -415,7 +416,7 @@ def load_or_build_companion_materials(
     if not ident:
         return []
     try:
-        snapshot = load_verified_web_snapshot(data_root, dict(paper))
+        snapshot = load_verified_web_snapshot(data_root, paper)
     except WebSnapshotError:
         return []
 

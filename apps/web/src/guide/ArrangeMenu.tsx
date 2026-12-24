@@ -1,6 +1,7 @@
 import { useId, useRef, type CSSProperties } from 'react';
 import { syncInboxPopoverPosition } from '../library/popover-position';
 import type { GuideContents } from './reading-guide';
+import '../ui/popover.css';
 
 export type ArrangeView = 'canvas' | 'classic';
 

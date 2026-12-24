@@ -323,6 +323,7 @@ function mountGuide() {
       if (name === './ReadingRelationGraph') return { ReadingRelationGraph: 'relation-graph-stub' };
       if (name === '../reader/ReaderIcon') return { ReaderIcon: 'icon-stub' };
       if (name === '../app/usage') return { track: () => {} };
+      if (name === '../app/SendToCanvas') return { askSendToCanvas: () => {} };
       throw new Error(`Unexpected reading sidebar dependency ${name}`);
     },
   });
@@ -522,6 +523,7 @@ async function mockFetch(url, init = {}) {
       if (name === './ReadingRelationGraph') return { ReadingRelationGraph: 'relation-graph-stub' };
       if (name === '../reader/ReaderIcon') return { ReaderIcon: 'icon-stub' };
       if (name === '../app/usage') return { track: () => {} };
+      if (name === '../app/SendToCanvas') return { askSendToCanvas: () => {} };
       throw new Error(`Unexpected dependency ${name}`);
     },
   });
@@ -835,6 +837,7 @@ assert.ok(embeddedOutline.nodes[0].fraction > 0.2 && embeddedOutline.nodes[0].fr
       if (name === './ReadingRelationGraph') return { ReadingRelationGraph: 'relation-graph-stub' };
       if (name === '../reader/ReaderIcon') return { ReaderIcon: 'icon-stub' };
       if (name === '../app/usage') return { track: () => {} };
+      if (name === '../app/SendToCanvas') return { askSendToCanvas: () => {} };
       throw new Error(`Unexpected dependency ${name}`);
     },
   });

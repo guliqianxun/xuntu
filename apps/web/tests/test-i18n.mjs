@@ -50,6 +50,32 @@ for (const language of ['en', 'ja']) {
   }
 }
 
+// The catalog is loaded after boot.ts and what it imports, so text defined there would stay Chinese
+// in every language (#101). boot.ts itself reads its title once the catalog is in.
+{
+  const early = new Set(['boot.ts']);
+  const untranslated = [];
+  for (const file of early) {
+    const source = read(`../src/${file}`);
+    for (const [, path] of source.matchAll(
+      /^(?:import|export)\s(?!type\b)(?:[^;']*?from\s*)?'(\.[^']+)'/gm,
+    )) {
+      const found = new URL(path.replace(/\.ts$/, '') + '.ts', `file:///${file}`).pathname.slice(1);
+      early.add(found);
+    }
+    if (file === 'boot.ts') continue;
+    for (const { message, line } of transform(source, file).messages) {
+      untranslated.push(`${file}:${line} ${message}`);
+    }
+  }
+  assert.ok(early.has('app/theme-palette.ts'), 'follows what boot.ts imports');
+  assert.deepEqual(
+    untranslated,
+    [],
+    'defined before the catalog is loaded: move it to a component',
+  );
+}
+
 // What the build does to a literal, and what it leaves alone.
 assert.equal(compiled("return '已保存';"), 'return __t("已保存");');
 assert.equal(compiled('f(`共 ${n + 1} 篇`)'), 'f(__t("共 {0} 篇", n + 1))');
@@ -84,6 +110,7 @@ installCatalogs(
     图: 'Figure',
     期刊: 'Venue',
     文献标签: 'Tags',
+    未命名的框: 'Untitled frame',
   },
   {
     论文不存在: 'The paper does not exist',
@@ -94,6 +121,7 @@ installCatalogs(
     '第 {0} 页失败：{1}': 'Page {0} failed: {1}',
     '提交 {0} 个任务': 'Submit {0} tasks',
     '（其中 {0} 个重复）': ' ({0} duplicates)',
+    '{0} 条摘录放进框「{1}」': '{0} excerpts into frame “{1}”',
   },
 );
 assert.equal(t('共 {0} 篇', 1), '1 paper');
@@ -124,6 +152,11 @@ assert.equal(
   serverText('字段「文献标签」需要填写数字'),
   'The field “Tags” needs a number',
   'the system field is named by the interface',
+);
+assert.equal(
+  serverText('3 条摘录放进框「未命名的框」'),
+  '3 excerpts into frame “Untitled frame”',
+  "a frame without a title goes by the interface's name for it (#57)",
 );
 assert.deepEqual(
   localizeResponse({

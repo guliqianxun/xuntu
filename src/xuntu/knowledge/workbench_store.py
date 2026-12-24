@@ -22,6 +22,9 @@ from typing import Any, TypeGuard
 
 from fastapi import HTTPException
 
+from xuntu.core import materials, paper_records
+from xuntu.core.materials import _json_text, snapshot_id_for
+from xuntu.core.paper_types import PaperRecord
 from xuntu.reader import pdf_annotations
 from xuntu.reader.pdf_positions import validated_position_pages
 
@@ -76,171 +79,6 @@ def _valid_canvas_color(value: Any) -> bool:
         or value in OBJECT_CANVAS_PRESET_COLORS
         or bool(_HEX_CANVAS_COLOR_RE.fullmatch(value))
     )
-
-
-SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS materials (
-    id TEXT PRIMARY KEY,
-    media_kind TEXT NOT NULL CHECK(media_kind IN ('pdf', 'web')),
-    active_snapshot_id TEXT,
-    title TEXT NOT NULL,
-    origin_url TEXT,
-    visibility_policy TEXT NOT NULL DEFAULT 'default'
-        CHECK(visibility_policy IN ('default', 'local_only')),
-    created_at REAL NOT NULL,
-    updated_at REAL NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS material_snapshots (
-    id TEXT PRIMARY KEY,
-    material_id TEXT NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
-    source_sha256 TEXT NOT NULL,
-    byte_size INTEGER NOT NULL,
-    metadata_json TEXT NOT NULL,
-    supersedes_id TEXT,
-    captured_at REAL NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_material_snapshots_material
-    ON material_snapshots(material_id, source_sha256);
-
-CREATE TABLE IF NOT EXISTS highlights (
-    id TEXT NOT NULL,
-    snapshot_id TEXT NOT NULL REFERENCES material_snapshots(id) ON DELETE CASCADE,
-    mark_type TEXT NOT NULL,
-    color TEXT NOT NULL,
-    quote TEXT NOT NULL DEFAULT '',
-    comment TEXT NOT NULL DEFAULT '',
-    locator_json TEXT NOT NULL,
-    sort_index TEXT NOT NULL DEFAULT '',
-    updated_at REAL NOT NULL,
-    PRIMARY KEY (snapshot_id, id)
-);
-
-CREATE TABLE IF NOT EXISTS anchors (
-    id TEXT PRIMARY KEY,
-    snapshot_id TEXT NOT NULL REFERENCES material_snapshots(id) ON DELETE CASCADE,
-    source_sha256 TEXT NOT NULL,
-    anchor_kind TEXT NOT NULL,
-    quote TEXT NOT NULL DEFAULT '',
-    locator_json TEXT NOT NULL,
-    pinned_at REAL NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_anchors_snapshot ON anchors(snapshot_id);
-
-CREATE TABLE IF NOT EXISTS evidence_links (
-    id TEXT PRIMARY KEY,
-    material_id TEXT NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
-    owner_type TEXT NOT NULL,
-    owner_id TEXT NOT NULL,
-    field_key TEXT NOT NULL DEFAULT '',
-    state TEXT NOT NULL CHECK(state IN ('draft', 'confirmed')),
-    highlight_id TEXT,
-    anchor_id TEXT REFERENCES anchors(id),
-    locator_json TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_evidence_links_material
-    ON evidence_links(material_id, owner_type, owner_id);
-
-CREATE TABLE IF NOT EXISTS atomic_units (
-    id TEXT NOT NULL,
-    material_id TEXT NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
-    unit_kind TEXT NOT NULL,
-    epistemic_status TEXT NOT NULL CHECK(epistemic_status IN ('reported', 'inferred', 'question')),
-    review_state TEXT NOT NULL CHECK(review_state IN ('draft', 'confirmed', 'archived')),
-    title TEXT NOT NULL DEFAULT '',
-    body_json TEXT NOT NULL,
-    revision_id TEXT NOT NULL,
-    updated_at REAL NOT NULL,
-    PRIMARY KEY (material_id, id)
-);
-
-CREATE TABLE IF NOT EXISTS claims (
-    id TEXT NOT NULL,
-    material_id TEXT NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
-    sort_order INTEGER NOT NULL,
-    title TEXT NOT NULL,
-    summary TEXT NOT NULL,
-    detail_markdown TEXT NOT NULL,
-    revision_id TEXT NOT NULL,
-    PRIMARY KEY (material_id, id)
-);
-
-CREATE TABLE IF NOT EXISTS argument_items (
-    id TEXT NOT NULL,
-    material_id TEXT NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
-    claim_id TEXT,
-    parent_item_id TEXT,
-    role TEXT NOT NULL,
-    epistemic_status TEXT NOT NULL CHECK(epistemic_status IN ('reported', 'inferred', 'question')),
-    review_state TEXT NOT NULL CHECK(review_state IN ('draft', 'confirmed')),
-    summary TEXT NOT NULL,
-    detail_body TEXT NOT NULL,
-    revision_id TEXT NOT NULL,
-    PRIMARY KEY (material_id, id)
-);
-
-CREATE TABLE IF NOT EXISTS comparisons (
-    id TEXT NOT NULL,
-    material_id TEXT NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
-    claim_id TEXT,
-    sort_order INTEGER NOT NULL,
-    dimension TEXT NOT NULL,
-    baseline TEXT NOT NULL,
-    proposal TEXT NOT NULL,
-    conditions TEXT NOT NULL,
-    judgement TEXT NOT NULL,
-    epistemic_status TEXT NOT NULL CHECK(epistemic_status IN ('reported', 'inferred', 'question')),
-    revision_id TEXT NOT NULL,
-    PRIMARY KEY (material_id, id)
-);
-
-CREATE TABLE IF NOT EXISTS relations (
-    id TEXT NOT NULL,
-    material_id TEXT NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
-    scope_kind TEXT NOT NULL,
-    scope_id TEXT NOT NULL,
-    source_ref_json TEXT NOT NULL,
-    target_ref_json TEXT NOT NULL,
-    relation_type TEXT NOT NULL,
-    review_state TEXT NOT NULL CHECK(review_state IN ('draft', 'confirmed')),
-    explanation TEXT NOT NULL,
-    revision_id TEXT NOT NULL,
-    PRIMARY KEY (material_id, scope_id, id)
-);
-
-CREATE TABLE IF NOT EXISTS canvas_layouts (
-    scope_key TEXT PRIMARY KEY,
-    material_id TEXT NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
-    version INTEGER NOT NULL DEFAULT 1,
-    viewport_json TEXT NOT NULL DEFAULT '{}',
-    collapsed_ids_json TEXT NOT NULL DEFAULT '[]',
-    node_positions_json TEXT NOT NULL DEFAULT '{}',
-    updated_at REAL NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS material_overviews (
-    material_id TEXT PRIMARY KEY REFERENCES materials(id) ON DELETE CASCADE,
-    snapshot_id TEXT NOT NULL REFERENCES material_snapshots(id) ON DELETE CASCADE,
-    source_sha256 TEXT NOT NULL,
-    version INTEGER NOT NULL DEFAULT 1,
-    example INTEGER NOT NULL DEFAULT 0,
-    framework_json TEXT NOT NULL,
-    recall TEXT NOT NULL DEFAULT '',
-    guide_json TEXT NOT NULL,
-    updated_at REAL NOT NULL
-);
-"""
-
-
-def _json_text(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
-
-
-def snapshot_id_for(material_id: str, source_sha256: str) -> str:
-    return f"snap:{material_id}:{source_sha256[:16]}"
 
 
 def _is_str(value: Any) -> TypeGuard[str]:
@@ -751,57 +589,12 @@ class WorkbenchStore:
         self.connect = connect
         self.data_root = data_root
 
-    @staticmethod
-    def initialize(db: sqlite3.Connection) -> None:
-        db.executescript(SCHEMA_SQL)
-        cols = {str(row[1]) for row in db.execute("PRAGMA table_info(canvas_layouts)").fetchall()}
-        if "updated_at" not in cols:
-            db.execute("ALTER TABLE canvas_layouts ADD COLUMN updated_at REAL NOT NULL DEFAULT 0")
-
-    @staticmethod
-    def ensure_material_from_paper(db: sqlite3.Connection, paper: dict[str, Any]) -> str:
-        ident = paper["id"]
-        digest = paper["sha256"]
-        snap_id = snapshot_id_for(ident, digest)
-        now = time.time()
-        created = float(paper.get("created_at") or now)
-        updated = float(paper.get("updated_at") or now)
-        title = str(paper.get("title") or ident)
-        media_kind = "web" if paper.get("media_kind") == "web" else "pdf"
-        origin_url = paper.get("origin_url") or None
-        byte_size = int(paper.get("bytes") or 0)
-        metadata_json = _json_text(paper.get("pdf_info") or {})
-
-        db.execute(
-            """
-            INSERT INTO materials (
-                id, media_kind, active_snapshot_id, title, origin_url,
-                visibility_policy, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'default', ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-                active_snapshot_id = excluded.active_snapshot_id,
-                title = excluded.title,
-                origin_url = COALESCE(excluded.origin_url, materials.origin_url),
-                updated_at = excluded.updated_at
-            """,
-            (ident, media_kind, snap_id, title, origin_url, created, updated),
-        )
-        db.execute(
-            """
-            INSERT INTO material_snapshots (
-                id, material_id, source_sha256, byte_size, metadata_json, supersedes_id, captured_at
-            ) VALUES (?, ?, ?, ?, ?, NULL, ?)
-            ON CONFLICT(id) DO UPDATE SET
-                byte_size = excluded.byte_size,
-                metadata_json = excluded.metadata_json
-            """,
-            (snap_id, ident, digest, byte_size, metadata_json, created),
-        )
-        return snap_id
+    initialize = staticmethod(materials.initialize)
+    ensure_material_from_paper = staticmethod(materials.ensure_material_from_paper)
 
     @classmethod
     def sync_highlights_from_document(
-        cls, db: sqlite3.Connection, paper: dict[str, Any], document: dict[str, Any]
+        cls, db: sqlite3.Connection, paper: PaperRecord, document: dict[str, Any]
     ) -> None:
         if document.get("source_sha256") != paper.get("sha256"):
             return
@@ -883,7 +676,7 @@ class WorkbenchStore:
 
     @classmethod
     def sync_knowledge_state(
-        cls, db: sqlite3.Connection, paper: dict[str, Any], state: dict[str, Any]
+        cls, db: sqlite3.Connection, paper: PaperRecord, state: dict[str, Any]
     ) -> None:
         digest = paper["sha256"]
         if state.get("source_sha256", digest) != digest:
@@ -1017,20 +810,10 @@ class WorkbenchStore:
             ).fetchone()
             if not has_papers:
                 return
-            rows = db.execute("SELECT payload FROM papers").fetchall()
-            for row in rows:
-                try:
-                    paper = json.loads(row[0])
-                except ValueError:
-                    continue
-                if (
-                    not isinstance(paper, dict)
-                    or not _is_str(paper.get("id"))
-                    or not _is_str(paper.get("sha256"))
-                ):
+            for ident, paper in paper_records.load_all(db).items():
+                if not _is_str(paper.get("sha256")):
                     continue
                 self.ensure_material_from_paper(db, paper)
-                ident = paper["id"]
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", ident):
                     continue
                 directory = (root / ident).resolve()
@@ -1066,7 +849,7 @@ class WorkbenchStore:
                             "legacy knowledge graph sync failed for %s", ident, exc_info=True
                         )
 
-    def pin_reading_source(self, paper: dict[str, Any], source: dict[str, Any]) -> dict[str, Any]:
+    def pin_reading_source(self, paper: PaperRecord, source: dict[str, Any]) -> dict[str, Any]:
         """Mint an immutable, content-addressed Confirmed Anchor in the anchors table."""
         digest = paper["sha256"]
         pages = paper.get("pdf_info", {}).get("pages", [])
@@ -1131,7 +914,7 @@ class WorkbenchStore:
             "pinned_at": pinned_at,
         }
 
-    def list_anchors(self, paper: dict[str, Any]) -> list[dict[str, Any]]:
+    def list_anchors(self, paper: PaperRecord) -> list[dict[str, Any]]:
         snap_id = snapshot_id_for(paper["id"], paper["sha256"])
         with closing(self.connect()) as db:
             self.initialize(db)
@@ -1154,7 +937,7 @@ class WorkbenchStore:
             for row in rows
         ]
 
-    def get_reading_guide(self, paper: dict[str, Any]) -> dict[str, Any]:
+    def get_reading_guide(self, paper: PaperRecord) -> dict[str, Any]:
         ident = paper["id"]
         digest = paper["sha256"]
         with closing(self.connect()) as db:
@@ -1179,7 +962,7 @@ class WorkbenchStore:
 
     def save_reading_guide(
         self,
-        paper: dict[str, Any],
+        paper: PaperRecord,
         *,
         base_version: int,
         guide: dict[str, Any],
@@ -1250,11 +1033,10 @@ class WorkbenchStore:
                 if raw_guide.get("example") is True:
                     skipped.append(paper_id)
                     continue
-                prow = db.execute("SELECT payload FROM papers WHERE id = ?", (paper_id,)).fetchone()
-                if prow is None:
+                paper = paper_records.load(db, paper_id)
+                if paper is None:
                     skipped.append(paper_id)
                     continue
-                paper = json.loads(prow[0])
                 digest = paper.get("sha256")
                 pages = paper.get("pdf_info", {}).get("pages", [])
                 page_count = int(paper.get("page_count") or len(pages))
@@ -1297,7 +1079,7 @@ class WorkbenchStore:
         cls,
         db: sqlite3.Connection,
         *,
-        paper: dict[str, Any],
+        paper: PaperRecord,
         guide: dict[str, Any],
         version: int,
         updated_at: float,

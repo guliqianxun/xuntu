@@ -80,16 +80,17 @@
   background: var(--surface);
   color: var(--ink);
 }
+/* Never squeezed: the bar's left side scrolls instead (#74). */
 .reader-back-place {
   display: inline-flex;
   align-items: center;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   gap: 5px;
-  min-width: 0;
   max-width: 280px;
   height: 26px;
   margin-left: 6px;
   padding: 0 10px;
+  overflow: hidden;
   border: 1px solid var(--accent-border);
   border-radius: 13px;
   background: var(--accent-soft);
@@ -100,10 +101,22 @@
 .reader-back-place:hover {
   background: var(--accent-soft-hover);
 }
+.reader-back-place svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
 .reader-back-place span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The format badge in the bar: as tall as the controls beside it, not the library row's tile. */
+.paper-icon.reader-format-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 6px;
 }
 .reader-toolbar-divider {
   height: 16px;
@@ -180,19 +193,66 @@
 .reader-menu-zoom {
   display: none;
 }
+.reader-tools-popover[popover] {
+  --target-anchor: --reader-tools-trigger;
+  min-width: 280px;
+  max-height: min(520px, 72dvh);
+  overflow: auto;
+  padding: 12px;
+}
+/* Exactly the width ReaderToolbar's fallback position assumes (browsers without anchor
+   positioning, such as older iOS Safari), so the menu never runs off the right edge. */
+@media (max-width: 600px) {
+  .reader-tools-popover[popover] {
+    min-width: 0;
+    width: min(280px, calc(100vw - 24px));
+  }
+}
 .reader-tools-popover-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   font-size: var(--text-ui);
   color: var(--ink);
 }
-.reader-tools-popover-body > label {
+.reader-tools-popover-body > label,
+.reader-tools-compact > label {
   display: grid;
   gap: 4px;
   font-size: var(--text-ui);
   color: var(--ink-secondary);
 }
+/* Narrow screens: what left the bar sits at the top of ⋯ (#74). */
+.reader-tools-compact {
+  display: grid;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.reader-tools-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.reader-tools-item svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+/* The view switch takes the menu's width; a long label wraps instead of widening the menu. */
+.reader-tools-compact .reader-view-switcher {
+  display: flex;
+  align-items: stretch;
+}
+.reader-tools-compact .reader-view-switcher button {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: normal;
+}
 .reader-tools-popover-body select {
+  width: 100%;
+  min-width: 0;
   padding: 6px 8px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-xs);
@@ -790,12 +850,8 @@
   .continuous-pdf-pages {
     gap: 12px;
   }
-  .reader-zoom select {
-    max-width: 72px;
-  }
 }
 @media (max-width: 480px) {
-  .reader-toolbar-divider,
   .reader-sidebar-open span {
     display: none;
   }
@@ -933,6 +989,15 @@
   border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
+}
+/* Saving, or in conflict. The delay keeps an ordinary quick save from flashing. */
+.highlight-editor textarea[readonly] {
+  cursor: default;
+  background: var(--surface-muted);
+  color: var(--ink-secondary);
+  transition:
+    background-color 0s 0.3s,
+    color 0s 0.3s;
 }
 .highlight-editor > .text-button {
   margin-top: 6px;

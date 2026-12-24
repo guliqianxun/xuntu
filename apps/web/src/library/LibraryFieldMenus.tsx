@@ -26,6 +26,8 @@ import {
 } from './custom-fields';
 import type { LibraryPaper } from './library-state';
 import { syncInboxPopoverPosition } from './popover-position';
+import '../ui/popover.css';
+import './library-field-menus.css';
 
 export type LibraryFilterMenuProps = {
   fields: FieldDefinition[];

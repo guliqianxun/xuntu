@@ -1,0 +1,89 @@
+/* 「送入专题画布…」 in the reader (#54): one popover in the top layer, under what was pressed. */
+.send-canvas-popover[popover] {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  width: min(300px, calc(100vw - 16px));
+  max-height: min(420px, calc(100vh - 16px));
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  color: var(--ink);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--text-ui);
+}
+
+.send-canvas-head {
+  margin: 0 0 6px;
+  padding: 0 4px;
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+  font-weight: 600;
+}
+
+.send-canvas-choices {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.send-canvas-choices strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.send-canvas-choices small {
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+}
+
+.send-canvas-new {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.send-canvas-new input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.send-canvas-done {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px;
+}
+
+.send-canvas-done p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.send-canvas-popover .error {
+  margin: 0 0 6px;
+  padding: 0 4px;
+  color: var(--status-danger-ink);
+}
+
+.send-canvas-popover .muted {
+  margin: 0;
+  padding: 4px;
+  color: var(--ink-muted);
+}

@@ -1,6 +1,7 @@
 """Versioned runtime settings, seeded once from the deployment environment."""
 
 import json
+import logging
 import math
 from contextlib import closing
 from pathlib import Path
@@ -8,17 +9,28 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
+from xuntu.core.ai_provider import service_address
 from xuntu.parsing.format_plugins import (
     all_format_plugin_ids,
     default_enabled_format_plugin_ids,
     list_format_plugins,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def _validate_http_service_url(value: str) -> str:
-    value = value.strip().rstrip("/")
+    value = service_address(value)
     if not value:
         return ""
     try:
@@ -257,15 +269,31 @@ class SettingsChange(BaseModel):
     values: RuntimeSettings
 
 
-class CredentialsUpdate(BaseModel):
+class KeyService(BaseModel):
+    """The service a key is being saved for, as on screen: it may not be in the settings yet."""
+
     model_config = ConfigDict(extra="forbid")
-    vlm_api_key: str | None = Field(default=None, max_length=512)
-    google_api_key: str | None = Field(default=None, max_length=512)
-    deepseek_api_key: str | None = Field(default=None, max_length=512)
-    model_api_key: str | None = Field(default=None, max_length=512)
-    xuntu_cloud_api_key: str | None = Field(default=None, max_length=512)
-    openalex_api_key: str | None = Field(default=None, max_length=512)
+    provider: Literal["openai_compatible", "google", "deepseek", "xuntu_cloud"]
+    base_url: str = Field(default="", max_length=2048)
+
+    @field_validator("base_url")
+    @classmethod
+    def url(cls, value):
+        return _validate_http_service_url(value)
+
+
+class CredentialsUpdate(BaseModel):
+    # Keys are checked when they are saved, not here: an error from here repeats what was sent.
+    model_config = ConfigDict(extra="forbid")
+    vlm_api_key: str | None = None
+    google_api_key: str | None = None
+    deepseek_api_key: str | None = None
+    model_api_key: str | None = None
+    xuntu_cloud_api_key: str | None = None
+    openalex_api_key: str | None = None
     profile_keys: dict[str, str] | None = None
+    key_services: dict[str, KeyService] = Field(default_factory=dict)
+    profile_key_services: dict[str, KeyService] = Field(default_factory=dict)
 
     @model_validator(mode="before")
     @classmethod
@@ -278,6 +306,7 @@ class CredentialsUpdate(BaseModel):
 class SettingsStore:
     def __init__(self, connect):
         self.connect = connect
+        self._ignored: set[str] = set()  # paths already logged as ignored
 
     @staticmethod
     def initialize(db, defaults):
@@ -298,8 +327,27 @@ class SettingsStore:
             row = db.execute("SELECT version,value FROM application_settings WHERE id=1").fetchone()
         return {
             "version": row[0],
-            "values": RuntimeSettings.model_validate_json(row[1]).model_dump(),
+            "values": self._validated(row[1]).model_dump(),
         }
+
+    def _validated(self, stored: str) -> RuntimeSettings:
+        """The saved settings. A path this system cannot have, in a data directory brought from
+        another one, reads as not set (#72); what is saved stays, for the way back."""
+        try:
+            return RuntimeSettings.model_validate_json(stored)
+        except ValidationError as error:
+            failed = {item["loc"][0] for item in error.errors() if item["loc"]}
+            foreign = [key for key in ("library_path", "zotero_database") if key in failed]
+            if not foreign:
+                raise
+        for key in foreign:
+            if key not in self._ignored:
+                self._ignored.add(key)
+                logger.warning(
+                    "setting %s ignored: the saved path is not valid on this system", key
+                )
+        values = {**json.loads(stored), **dict.fromkeys(foreign, "")}
+        return RuntimeSettings.model_validate_json(json.dumps(values))
 
     def save(self, change: SettingsChange):
         with closing(self.connect()) as db, db:
@@ -323,80 +371,35 @@ class SettingsStore:
         return {"version": change.version + 1, "values": values}
 
 
-def _credential_status() -> dict[str, bool]:
-    from xuntu.core.ai_provider import ai_credential_status
-
-    return dict(ai_credential_status())
-
-
-def _resolve_saved_profile_binding(
-    store: SettingsStore, raw_profile_id: str | None
-) -> tuple[str | None, str | None]:
+def _credential_view(root: Path) -> dict[str, object]:
+    """What the settings page shows of the saved keys: masks and addresses, never a key."""
     from xuntu.core.ai_provider import (
-        PROFILE_ORIGIN_MISMATCH_MESSAGE,
-        AIProviderError,
-        default_origin_for_provider,
+        ai_credential_status,
+        default_origins,
+        environment_origins,
     )
-    from xuntu.core.credentials import get_profile_credential
-
-    if not raw_profile_id:
-        return None, None
-    saved_models = store.read().get("values", {}).get("ai_models") or []
-    saved = next(
-        (
-            item
-            for item in saved_models
-            if isinstance(item, dict) and str(item.get("id") or "") == raw_profile_id
-        ),
-        None,
+    from xuntu.core.credentials import (
+        local_credential_masks,
+        local_credential_origins,
+        local_profile_credential_masks,
+        local_profile_credential_origins,
     )
-    has_stored_key = bool(get_profile_credential(raw_profile_id))
-    if saved is None:
-        if has_stored_key:
-            raise AIProviderError(PROFILE_ORIGIN_MISMATCH_MESSAGE)
-        return None, None
-    saved_provider = str(saved.get("provider") or "openai_compatible")
-    saved_base_url = str(saved.get("base_url") or "").strip().rstrip("/")
-    if saved_provider == "openai_compatible" and not saved_base_url:
-        if has_stored_key:
-            raise AIProviderError(PROFILE_ORIGIN_MISMATCH_MESSAGE)
-        return None, None
-    saved_origin = saved_base_url or default_origin_for_provider(saved_provider)
-    return raw_profile_id, saved_origin
 
+    def usable(origins: dict[str, list[str]]) -> dict[str, list[str]]:
+        """Without the earlier default address, which counts as left blank."""
+        return {
+            name: [url for url in urls if service_address(url)] for name, urls in origins.items()
+        }
 
-def _verify_draft_profiles_origin_binding(store: SettingsStore, values: dict[str, object]) -> None:
-    from xuntu.core.ai_provider import (
-        PROFILE_ORIGIN_MISMATCH_MESSAGE,
-        default_origin_for_provider,
-        validate_bound_secret,
-    )
-    from xuntu.core.credentials import get_profile_credential
-
-    raw_models = values.get("ai_models")
-    if not isinstance(raw_models, list):
-        return
-    for item in raw_models:
-        if not isinstance(item, dict):
-            continue
-        pid = str(item.get("id") or "").strip()
-        if not pid:
-            continue
-        profile_key = get_profile_credential(pid)
-        if not profile_key:
-            continue
-        _, saved_origin = _resolve_saved_profile_binding(store, pid)
-        draft_provider = str(item.get("provider") or "openai_compatible")
-        draft_base = str(item.get("base_url") or "").strip().rstrip("/")
-        target_origin = draft_base or default_origin_for_provider(draft_provider)
-        if not target_origin or not saved_origin:
-            raise HTTPException(502, PROFILE_ORIGIN_MISMATCH_MESSAGE)
-        validate_bound_secret(
-            profile_key,
-            target_origin,
-            base_raw=saved_origin,
-            mismatch_message=PROFILE_ORIGIN_MISMATCH_MESSAGE,
-        )
+    return {
+        "credentials": ai_credential_status(),
+        "credential_masks": local_credential_masks(root),
+        "profile_credential_masks": local_profile_credential_masks(root),
+        "credential_origins": usable(local_credential_origins(root)),
+        "profile_credential_origins": usable(local_profile_credential_origins(root)),
+        "default_origins": default_origins(),
+        "environment_origins": environment_origins(),
+    }
 
 
 def create_settings_router(*, store, data_root, library_lock, on_library_changed):
@@ -414,9 +417,7 @@ def create_settings_router(*, store, data_root, library_lock, on_library_changed
         root = data_root()
         return {
             **current,
-            "credentials": _credential_status(),
-            "credential_masks": local_credential_masks(root),
-            "profile_credential_masks": local_profile_credential_masks(root),
+            **_credential_view(root),
             "format_plugins": list_format_plugins(current["values"]["enabled_format_plugins"]),
             "data_path": str(root),
             "storage": "xuntu.sqlite3",
@@ -434,9 +435,7 @@ def create_settings_router(*, store, data_root, library_lock, on_library_changed
         root = data_root()
         return {
             **result,
-            "credentials": _credential_status(),
-            "credential_masks": local_credential_masks(root),
-            "profile_credential_masks": local_profile_credential_masks(root),
+            **_credential_view(root),
             "format_plugins": list_format_plugins(result["values"]["enabled_format_plugins"]),
             "data_path": str(root),
             "storage": "xuntu.sqlite3",
@@ -445,30 +444,46 @@ def create_settings_router(*, store, data_root, library_lock, on_library_changed
 
     @router.put("/credentials")
     def update_credentials(body: CredentialsUpdate):
+        from xuntu.core.ai_provider import configured_origins, origins_of_new_keys
+
         root = data_root()
+        keys = body.model_dump(
+            exclude_none=True, exclude={"profile_keys", "key_services", "profile_key_services"}
+        )
+        profile_keys = body.profile_keys or {}
+        names = [name for name, key in keys.items() if key and key.strip()]
+        profile_ids = [ident for ident, key in profile_keys.items() if key.strip()]
+        # Which key a configuration uses depends on all there are after this change.
+        configured, configured_profiles = configured_origins(
+            store.read()["values"],
+            {*names, *(local_credential_masks(root).keys() - keys.keys())},
+            {*profile_ids, *(local_profile_credential_masks(root).keys() - profile_keys.keys())},
+        )
+
+        def services(given: dict[str, KeyService]) -> dict[str, tuple[str, str]]:
+            return {ident: (item.provider, item.base_url) for ident, item in given.items()}
+
         try:
-            top_updates = body.model_dump(exclude_unset=True, exclude={"profile_keys"})
-            save_local_credentials(top_updates, root, profile_keys=body.profile_keys)
+            save_local_credentials(
+                keys,
+                root,
+                profile_keys=profile_keys,
+                key_origins=origins_of_new_keys(names, services(body.key_services), configured),
+                profile_key_origins=origins_of_new_keys(
+                    profile_ids, services(body.profile_key_services), configured_profiles
+                ),
+            )
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
-        return {
-            "credentials": _credential_status(),
-            "credential_masks": local_credential_masks(root),
-            "profile_credential_masks": local_profile_credential_masks(root),
-        }
+        return _credential_view(root)
 
     @router.post("/parser-check")
     def check(body: RuntimeSettings):
-        from xuntu.core.ai_provider import AIProviderError
+        from xuntu.core.ai_provider import AIProviderError, KeyNotSentError
         from xuntu.parsing.cloud_parse import CloudParseClient, CloudParseError
         from xuntu.parsing.local_vlm import LocalVlmError, LocalVlmParser
 
         values = body.model_dump()
-        try:
-            _verify_draft_profiles_origin_binding(store, values)
-        except AIProviderError as error:
-            raise HTTPException(502, str(error)) from error
-
         if body.parser_mode == "cloud_only":
             try:
                 return CloudParseClient(values).check_connection()
@@ -483,7 +498,9 @@ def create_settings_router(*, store, data_root, library_lock, on_library_changed
             vlm_res: dict[str, object] | None = None
             try:
                 vlm_res = LocalVlmParser(values).check()
-            except LocalVlmError:
+            except LocalVlmError as error:
+                if isinstance(error.__cause__, KeyNotSentError):
+                    raise HTTPException(502, str(error)) from error
                 vlm_res = None
             suffix = (
                 f"回退 VLM 已就绪（{vlm_res.get('version', '')}）"
@@ -505,36 +522,36 @@ def create_settings_router(*, store, data_root, library_lock, on_library_changed
 
     @router.post("/model-check")
     def check_model(body: AiModelProfile):
-        from xuntu.core.ai_provider import AIProviderError, check_ai_connection
+        from xuntu.core.ai_provider import AIProviderError, ModelConnection, check_ai_connection
 
         try:
-            resolved_pid, bound_origin = _resolve_saved_profile_binding(store, body.id)
             return check_ai_connection(
-                provider=body.provider,
-                model_name=body.model_name,
-                base_url=body.base_url,
-                timeout=min(body.timeout, 25),
-                use_proxy=body.use_proxy,
-                scope="vlm" if body.supports_vision else "model",
-                profile_id=resolved_pid,
-                bound_profile_origin=bound_origin,
+                ModelConnection(
+                    provider=body.provider,
+                    model_name=body.model_name,
+                    base_url=body.base_url,
+                    profile_id=body.id,
+                    scope="vlm" if body.supports_vision else "model",
+                    timeout=body.timeout,
+                    use_proxy=body.use_proxy,
+                )
             )
         except AIProviderError as error:
             raise HTTPException(502, str(error)) from error
 
     @router.post("/list-models")
     def list_models(body: ModelListRequest):
-        from xuntu.core.ai_provider import AIProviderError, list_ai_models
+        from xuntu.core.ai_provider import AIProviderError, ModelConnection, list_ai_models
 
         try:
-            resolved_pid, bound_origin = _resolve_saved_profile_binding(store, body.profile_id)
             listed = list_ai_models(
-                provider=body.provider,
-                base_url=body.base_url,
-                timeout=body.timeout,
-                use_proxy=body.use_proxy,
-                profile_id=resolved_pid,
-                bound_profile_origin=bound_origin,
+                ModelConnection(
+                    provider=body.provider,
+                    base_url=body.base_url,
+                    profile_id=body.profile_id,
+                    timeout=body.timeout,
+                    use_proxy=body.use_proxy,
+                )
             )
         except AIProviderError as error:
             raise HTTPException(502, str(error)) from error

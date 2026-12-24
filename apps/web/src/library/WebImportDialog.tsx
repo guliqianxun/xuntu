@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../app/api';
 import { SegmentedTabs } from '../ui';
+import { DuplicatePrompt, type DuplicateMatch } from './DuplicatePrompt';
 import { LibraryDialog } from './LibraryDialog';
 import { uploadFormatFile, useFormatPlugins } from './useFormatPlugins';
 
@@ -41,9 +42,7 @@ export function WebImportDialog({
   const isArxivUrl = /arxiv\.org\/(?:abs|pdf|html)\//i.test(url.trim());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [duplicateMatches, setDuplicateMatches] = useState<
-    { id: string; title: string; filename: string; block_count?: number }[]
-  >([]);
+  const [duplicateMatches, setDuplicateMatches] = useState<DuplicateMatch[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const enabledPlugins = plugins.filter((item) => item.enabled);
@@ -95,10 +94,9 @@ export function WebImportDialog({
     if (!cleaned) return;
     setBusy(true);
     setError('');
+    setDuplicateMatches([]); // Shown anew, the prompt takes the focus again.
     try {
-      const check = await api<{
-        duplicates: { id: string; title: string; filename: string; block_count?: number }[];
-      }>(
+      const check = await api<{ duplicates: DuplicateMatch[] }>(
         `/web/check-duplicate?url=${encodeURIComponent(cleaned)}&prefer_html_only=${
           isArxivUrl && preferHtmlOnly ? 'true' : 'false'
         }`,
@@ -225,42 +223,13 @@ export function WebImportDialog({
             />
           </label>
           {duplicateMatches.length > 0 && (
-            <div className="web-duplicate-prompt" role="alert">
-              <strong>文献库中已有相同网址的文章：</strong>
-              <p className="muted">
-                《{duplicateMatches[0].title}》（{duplicateMatches[0].filename}
-                {duplicateMatches[0].block_count
-                  ? ` · ${duplicateMatches[0].block_count} 个语义块`
-                  : ''}
-                ）
-              </p>
-              <div className="web-duplicate-actions">
-                <button
-                  type="button"
-                  className="button small primary"
-                  disabled={busy}
-                  onClick={() => void enqueueUrl(duplicateMatches[0].id)}
-                >
-                  覆盖更新原文章
-                </button>
-                <button
-                  type="button"
-                  className="button small"
-                  disabled={busy}
-                  onClick={() => void enqueueUrl(null)}
-                >
-                  保留两者并新增
-                </button>
-                <button
-                  type="button"
-                  className="button small"
-                  disabled={busy}
-                  onClick={() => setDuplicateMatches([])}
-                >
-                  取消
-                </button>
-              </div>
-            </div>
+            <DuplicatePrompt
+              match={duplicateMatches[0]}
+              busy={busy}
+              onKeepBoth={() => void enqueueUrl(null)}
+              onReplace={() => void enqueueUrl(duplicateMatches[0].id)}
+              onCancel={() => setDuplicateMatches([])}
+            />
           )}
           <label>
             自定义标题（留空则自动识别网页标题）
@@ -296,7 +265,11 @@ export function WebImportDialog({
             </div>
           )}
           <footer>
-            <button type="submit" className="button primary" disabled={busy || !url.trim()}>
+            <button
+              type="submit"
+              className={duplicateMatches.length ? 'button' : 'button primary'}
+              disabled={busy || !url.trim()}
+            >
               {busy ? '正在提交后台抓取…' : '加入后台抓取队列'}
             </button>
           </footer>

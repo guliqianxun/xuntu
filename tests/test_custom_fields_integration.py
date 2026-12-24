@@ -21,10 +21,10 @@ from test_migration_sync import _collection, _export, _file, _import, _tables, _
 
 from xuntu import main
 from xuntu.library import custom_fields as cf
-from xuntu.library import metadata_extractor
+from xuntu.library import metadata_extractor, web_papers
 from xuntu.library.search_index import load_library_state, search_indexed_chunks
+from xuntu.parsing import doi_lookup
 from xuntu.parsing.format_plugins import get_format_plugin
-from xuntu.reader import web_reader
 
 FIELD_TABLES = (
     "field_groups",
@@ -333,13 +333,13 @@ def test_issn_comes_from_crossref_and_openalex(
         for name, body in replies.items():
             if name in url:
                 return url, "application/json", json.dumps(body).encode()
-        raise web_reader.WebSnapshotError(f"unexpected {url}")
+        raise doi_lookup.WebSnapshotError(f"unexpected {url}")
 
-    monkeypatch.setattr(web_reader, "fetch_safe_url", fake_fetch)
-    resolved = web_reader._resolve_doi_via_safe_fetch("10.1000/fog", timeout_sec=5)
+    monkeypatch.setattr(doi_lookup, "fetch_safe_url", fake_fetch)
+    resolved = doi_lookup._resolve_doi_via_safe_fetch("10.1000/fog", timeout_sec=5)
     assert resolved is not None and resolved["issn"] == ["00983004", "18737803"]
     del replies["openalex"]
-    resolved = web_reader._resolve_doi_via_safe_fetch("10.1000/fog", timeout_sec=5)
+    resolved = doi_lookup._resolve_doi_via_safe_fetch("10.1000/fog", timeout_sec=5)
     assert resolved is not None and resolved["issn"] == ["00344257", "18790704", "1879070X"]
 
     # Extraction writes it on the paper.
@@ -1027,7 +1027,7 @@ def test_a_refreshed_web_page_keeps_its_field_values(
         plugin = get_format_plugin("html")
         assert plugin is not None
         snapshot = plugin.parse_text("<article><h1>W</h1><p>v2</p></article>", origin_url="")
-        fresh = web_reader._store_web_snapshot(
+        fresh = web_papers._store_web_snapshot(
             data_root=main.DATA,
             connect=main.connect,
             snapshot=snapshot,

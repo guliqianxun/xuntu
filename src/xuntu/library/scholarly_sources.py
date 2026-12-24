@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from xuntu.core.credentials import get_local_credential
+from xuntu.parsing.doi_lookup import reconstruct_openalex_abstract
 
 OPENALEX_WORKS_URL = "https://api.openalex.org/works"
 
@@ -113,25 +114,6 @@ def parse_arxiv_atom(xml_text: str) -> list[dict[str, Any]]:
             }
         )
     return works
-
-
-def reconstruct_openalex_abstract(inverted_index: dict[str, Any] | None) -> str:
-    """Reconstruct plain abstract text from an OpenAlex abstract_inverted_index map."""
-    if not isinstance(inverted_index, dict) or not inverted_index:
-        return ""
-    positioned: dict[int, str] = {}
-    max_pos = -1
-    for word, indices in inverted_index.items():
-        if not isinstance(word, str) or not isinstance(indices, list):
-            continue
-        for pos in indices:
-            if type(pos) is int and 0 <= pos <= 20000:
-                positioned[pos] = word
-                if pos > max_pos:
-                    max_pos = pos
-    if max_pos < 0:
-        return ""
-    return " ".join(positioned[idx] for idx in sorted(positioned))
 
 
 def parse_openalex_works(payload: dict[str, Any]) -> list[dict[str, Any]]:

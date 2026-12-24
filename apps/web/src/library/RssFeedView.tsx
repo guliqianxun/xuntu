@@ -61,6 +61,7 @@ import {
   type RssMap,
 } from './rss-types';
 import type { WebImportJob } from './WebImportDialog';
+import '../ui/popover.css';
 
 type InboxLayoutMode = 'grouped' | 'flat';
 

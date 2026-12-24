@@ -32,6 +32,8 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urljoin, urlsplit
 
+from xuntu.core.paper_types import PaperRecord
+
 SCHEMA_VERSION = "web-snapshot@1"
 MAX_HTML_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -1355,7 +1357,7 @@ def block_searchable_text(block: dict[str, Any]) -> str:
     return ""
 
 
-def load_verified_web_snapshot(data_root: Path, paper: dict[str, Any]) -> dict[str, Any]:
+def load_verified_web_snapshot(data_root: Path, paper: PaperRecord) -> dict[str, Any]:
     """Read and SHA-256 verify a stored web-snapshot@1 document (standalone or companion)."""
     ident = paper["id"]
     root = data_root.resolve()

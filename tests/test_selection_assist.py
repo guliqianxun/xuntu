@@ -6,6 +6,7 @@ import json
 import sqlite3
 from contextlib import closing
 
+import pydantic_ai
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -219,6 +220,34 @@ def test_translate_selection_unconfigured_model_returns_422(tmp_path):
     assert resp.status_code == 422
 
 
+def test_a_changed_timeout_reaches_the_next_translation(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """The kept client was made with the old timeout; the reader has just changed it."""
+    connect, paper, app = _setup_paper(tmp_path)
+    timeouts: list[int] = []
+
+    class FakeClient:
+        async def aclose(self):
+            pass
+
+    def fake_build(connection):
+        timeouts.append(connection.timeout)
+        answer = sa.SelectionTranslation(translation="验证器").model_dump_json()
+        model = FunctionModel(lambda messages, info: ModelResponse(parts=[TextPart(answer)]))
+        return model, FakeClient(), {"provider": "fake", "model": "fake"}
+
+    monkeypatch.setattr(sa, "build_pydantic_ai_model", fake_build)
+    monkeypatch.setattr(sa, "_warm", None)
+    store = SettingsStore(connect)
+    with TestClient(app) as client:
+        for seconds in (40, 20):
+            now = store.read()
+            values = RuntimeSettings(**{**now["values"], "vlm_timeout": seconds})
+            store.save(SettingsChange(version=now["version"], values=values))
+            url = f"/api/papers/{paper['id']}/translate-selection"
+            assert client.post(url, json={"quote": "verifier"}).status_code == 200
+    assert timeouts == [40, 20]
+
+
 def test_translate_selection_keeps_one_warm_client_and_drops_it_on_failure(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -241,24 +270,24 @@ def test_translate_selection_keeps_one_warm_client_and_drops_it_on_failure(
             parts=[TextPart(sa.SelectionTranslation(translation="验证器").model_dump_json())]
         )
 
-    def fake_build(**kwargs):
-        built.append(kwargs)
+    def fake_build(connection):
+        built.append(connection)
         return FunctionModel(reply), FakeClient(), {"provider": "fake", "model": "fake"}
 
-    class SpyAgent(sa.Agent):
+    class SpyAgent(pydantic_ai.Agent):
         def __init__(self, *args, **kwargs):
             asked.append(dict(kwargs["model_settings"]))
             super().__init__(*args, **kwargs)
 
     monkeypatch.setattr(sa, "build_pydantic_ai_model", fake_build)
-    monkeypatch.setattr(sa, "Agent", SpyAgent)
+    monkeypatch.setattr(pydantic_ai, "Agent", SpyAgent)
     monkeypatch.setattr(sa, "_warm", None)
     url = f"/api/papers/{paper['id']}/translate-selection"
     with TestClient(app) as client:
         assert client.post(url, json={"quote": "verifier"}).status_code == 200
         assert client.post(url, json={"quote": "verifier"}).status_code == 200
         assert len(built) == 1 and closed == []
-        assert built[0]["keepalive_expiry"] > 60
+        assert built[0].keepalive_expiry > 60
         # The reader is waiting on a selection: no reasoning pass before a translation.
         assert asked[0]["thinking"] is False
 

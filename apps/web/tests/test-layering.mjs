@@ -7,7 +7,7 @@ import { posix } from 'node:path';
 import ts from 'typescript';
 
 const SRC = new URL('../src/', import.meta.url);
-const RANK = { ui: 0, app: 1, library: 2, reader: 2, guide: 2, critique: 2, agent: 2 };
+const RANK = { ui: 0, app: 1, library: 2, reader: 2, guide: 2, critique: 2, agent: 2, canvas: 2 };
 const CODE = /\.(ts|tsx|mts|mjs)$/;
 
 /** Every import of `files` (src-relative path → source) that points up or across domains. */

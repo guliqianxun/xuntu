@@ -15,14 +15,14 @@ from xuntu.agent.registry import (
     ProposalExecutionResult,
 )
 from xuntu.core.errors import DomainError
-from xuntu.library.rss_feeds import (
+from xuntu.library.rss.fetch import validate_feed_url
+from xuntu.library.rss.save import save_rss_entry_to_library
+from xuntu.library.rss.schedule import subscribe_feed
+from xuntu.library.rss.store import (
     batch_update_rss_entries,
     ensure_rss_schema,
     list_entries,
     list_feeds,
-    save_rss_entry_to_library,
-    subscribe_feed,
-    validate_feed_url,
 )
 
 

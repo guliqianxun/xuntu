@@ -13,6 +13,7 @@ import {
 } from './reading-guide.ts';
 import type { DocumentMaterialItem } from '../reader/document-materials.ts';
 import type { NativeAnnotation } from '../reader/paper-reader-state.ts';
+import { bestPortSides } from '../ui/canvas-board.ts';
 import { clampCanvasCoord, type CanvasBox, type CanvasPoint } from '../ui/canvas-geometry.ts';
 
 export type {
@@ -364,14 +365,7 @@ export function inferBestPortSides(
   fromNode: ObjectCanvasNode,
   toNode: ObjectCanvasNode,
 ): { fromSide: CanvasPortSide; toSide: CanvasPortSide } {
-  const fromDim = defaultNodeDimensions(fromNode);
-  const toDim = defaultNodeDimensions(toNode);
-  const dx = toNode.x + toDim.width / 2 - (fromNode.x + fromDim.width / 2);
-  const dy = toNode.y + toDim.height / 2 - (fromNode.y + fromDim.height / 2);
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    return dx >= 0 ? { fromSide: 'right', toSide: 'left' } : { fromSide: 'left', toSide: 'right' };
-  }
-  return dy >= 0 ? { fromSide: 'bottom', toSide: 'top' } : { fromSide: 'top', toSide: 'bottom' };
+  return bestPortSides(nodeBox(fromNode), nodeBox(toNode));
 }
 
 export function connectCanvasNodes(

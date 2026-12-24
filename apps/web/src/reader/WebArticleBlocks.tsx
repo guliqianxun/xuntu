@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from 'react';
+import { memo, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { HIGHLIGHT_COLORS } from './highlight-editor-state';
 import {
   hasInlineMath,
@@ -12,6 +12,7 @@ import type { WebSelectionDraft } from './web-article-selection';
 import {
   blockPlainText,
   codeLineTextRanges,
+  estimateWebBlockHeight,
   findCodeLineHighlight,
   listItemTextRanges,
   mergeMathTokensWithHighlights,
@@ -41,6 +42,7 @@ export function WebInlineNotes({
   onStartEdit,
   onUpdateColor,
   onSendToFramework,
+  onSendToCanvas,
   onDelete,
 }: {
   block: WebBlock;
@@ -61,6 +63,8 @@ export function WebInlineNotes({
   onStartEdit: (hl: WebHighlight) => void;
   onUpdateColor: (id: string, color: string) => void;
   onSendToFramework: (hl: WebHighlight) => void;
+  /** 「送入专题画布…」 (#54). */
+  onSendToCanvas?: (from: Element, hl: WebHighlight) => void;
   onDelete: (id: string) => void;
 }) {
   if (!blockHighlights.length) return null;
@@ -109,7 +113,9 @@ export function WebInlineNotes({
                   aria-label={`编辑页内批注 ${hl.blockId}`}
                   placeholder="写下你的批注与思考…（Ctrl/⌘ + Enter 保存，Esc 取消）"
                   value={inlineDraftComment}
-                  disabled={busy}
+                  // Not `disabled`: that would drop the caret on the page.
+                  readOnly={busy}
+                  aria-busy={busy}
                   onChange={(event) => onDraftChange(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === 'Escape') {
@@ -119,7 +125,7 @@ export function WebInlineNotes({
                       onStopEditing();
                     } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
                       event.preventDefault();
-                      void onCommit(hl.id, inlineDraftComment);
+                      if (!busy) void onCommit(hl.id, inlineDraftComment);
                     }
                   }}
                   onBlur={() => {
@@ -127,7 +133,8 @@ export function WebInlineNotes({
                       skipInlineBlurSaveRef.current = false;
                       return;
                     }
-                    void onCommit(hl.id, inlineDraftComment);
+                    // Committing closes the box, and a second save is refused while one runs.
+                    if (!busy) void onCommit(hl.id, inlineDraftComment);
                   }}
                 />
                 <div className="web-inline-note-editor-bar">
@@ -218,6 +225,15 @@ export function WebInlineNotes({
                         >
                           关联到框架
                         </button>
+                        {onSendToCanvas && (
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={(event) => onSendToCanvas(event.currentTarget, hl)}
+                          >
+                            送入专题画布…
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="text-button"
@@ -260,6 +276,9 @@ export function WebBlockView({
   flashingHlId,
   rawMath,
   imageOverlays,
+  figureOverlay,
+  deferred = false,
+  intrinsicHeight,
   blockElsRef,
   inlineNotes,
   onSelectHighlight,
@@ -277,7 +296,10 @@ export function WebBlockView({
   selectedHlId: string | null;
   flashingHlId: string | null;
   rawMath: boolean;
-  imageOverlays: Record<string, ImageAnnotationOverlay>;
+  imageOverlays?: Record<string, ImageAnnotationOverlay>;
+  figureOverlay?: ImageAnnotationOverlay;
+  deferred?: boolean;
+  intrinsicHeight?: number;
   blockElsRef: { current: Map<string, HTMLElement> };
   inlineNotes: ReactNode;
   onSelectHighlight: (id: string) => void;
@@ -348,6 +370,13 @@ export function WebBlockView({
   }
 
   const primaryHl = blockHighlights[0] || null;
+  const deferredClass = deferred ? ' is-deferred-block' : '';
+  const deferredStyle: CSSProperties | undefined =
+    deferred && intrinsicHeight
+      ? ({ '--web-block-h': `${intrinsicHeight}px` } as CSSProperties)
+      : undefined;
+  const mergeStyle = (extra?: CSSProperties): CSSProperties | undefined =>
+    deferredStyle && extra ? { ...deferredStyle, ...extra } : (extra ?? deferredStyle);
   const setRef = (el: HTMLElement | null) => {
     if (el) blockElsRef.current.set(block.block_id, el);
     else blockElsRef.current.delete(block.block_id);
@@ -357,7 +386,11 @@ export function WebBlockView({
     const Tag = `h${Math.min(6, Math.max(1, block.level))}` as
       'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
     return (
-      <div ref={setRef} className={`web-block web-block-heading ${flashing ? 'is-flashing' : ''}`}>
+      <div
+        ref={setRef}
+        className={`web-block web-block-heading ${flashing ? 'is-flashing' : ''}${deferredClass}`}
+        style={deferredStyle}
+      >
         <Tag data-web-text-block={block.block_id}>
           {renderAnnotatedText(block.block_id, block.text, blockHighlights)}
         </Tag>
@@ -370,7 +403,8 @@ export function WebBlockView({
     return (
       <div
         ref={setRef}
-        className={`web-block web-block-paragraph ${flashing ? 'is-flashing' : ''}`}
+        className={`web-block web-block-paragraph ${flashing ? 'is-flashing' : ''}${deferredClass}`}
+        style={deferredStyle}
       >
         <p data-web-text-block={block.block_id}>
           {renderAnnotatedText(block.block_id, block.text, blockHighlights)}
@@ -384,7 +418,8 @@ export function WebBlockView({
     return (
       <div
         ref={setRef}
-        className={`web-block web-block-blockquote ${flashing ? 'is-flashing' : ''}`}
+        className={`web-block web-block-blockquote ${flashing ? 'is-flashing' : ''}${deferredClass}`}
+        style={deferredStyle}
       >
         <blockquote data-web-text-block={block.block_id}>
           {renderAnnotatedText(block.block_id, block.text, blockHighlights)}
@@ -398,7 +433,11 @@ export function WebBlockView({
     const selectedRange = selection?.blockId === block.block_id ? selection.lineRange : undefined;
     const lineRanges = codeLineTextRanges(block.lines);
     return (
-      <div ref={setRef} className={`web-block web-block-code ${flashing ? 'is-flashing' : ''}`}>
+      <div
+        ref={setRef}
+        className={`web-block web-block-code ${flashing ? 'is-flashing' : ''}${deferredClass}`}
+        style={deferredStyle}
+      >
         <div className="web-code-head">
           <span>{block.language || 'code'}</span>
           <span>点击行号可选中代码行（两次点击选区间）</span>
@@ -471,15 +510,15 @@ export function WebBlockView({
       <div
         ref={setRef}
         data-web-hl-id={!showRaw && primaryHl ? primaryHl.id : undefined}
-        className={`web-block web-block-math ${showRaw ? 'is-raw' : ''} ${anchored ? 'is-anchored' : ''} ${primaryHl ? 'is-highlighted' : ''} ${primaryHl && selectedHlId === primaryHl.id ? 'is-active' : ''} ${flashing || (primaryHl && flashingHlId === primaryHl.id) ? 'is-flashing' : ''}`}
-        style={
+        className={`web-block web-block-math ${showRaw ? 'is-raw' : ''} ${anchored ? 'is-anchored' : ''} ${primaryHl ? 'is-highlighted' : ''} ${primaryHl && selectedHlId === primaryHl.id ? 'is-active' : ''} ${flashing || (primaryHl && flashingHlId === primaryHl.id) ? 'is-flashing' : ''}${deferredClass}`}
+        style={mergeStyle(
           !showRaw && primaryHl
             ? {
                 borderLeft: `4px solid ${primaryHl.color}`,
                 backgroundColor: `${primaryHl.color}24`,
               }
-            : undefined
-        }
+            : undefined,
+        )}
         onClick={
           !showRaw && primaryHl
             ? (event) => {
@@ -494,6 +533,7 @@ export function WebBlockView({
           <button
             type="button"
             className={`web-block-icon-btn ${anchored ? 'is-active' : ''}`}
+            data-web-selection-ignore="true"
             title={`选中公式锚点（${block.block_id}）`}
             aria-label="选中公式锚点"
             aria-pressed={anchored}
@@ -562,19 +602,20 @@ export function WebBlockView({
       <div
         ref={setRef}
         data-web-hl-id={wholeTableHl ? wholeTableHl.id : undefined}
-        className={`web-block web-block-table ${anchored ? 'is-anchored' : ''} ${wholeTableHl ? 'is-highlighted' : ''} ${flashing ? 'is-flashing' : ''}`}
-        style={
+        className={`web-block web-block-table ${anchored ? 'is-anchored' : ''} ${wholeTableHl ? 'is-highlighted' : ''} ${flashing ? 'is-flashing' : ''}${deferredClass}`}
+        style={mergeStyle(
           wholeTableHl
             ? {
                 borderLeft: `4px solid ${wholeTableHl.color}`,
               }
-            : undefined
-        }
+            : undefined,
+        )}
       >
         <div className="web-block-float-actions" role="toolbar" aria-label="表格操作">
           <button
             type="button"
             className={`web-block-icon-btn ${anchored ? 'is-active' : ''}`}
+            data-web-selection-ignore="true"
             title={`选中表格锚点（${block.block_id}）`}
             aria-label="选中表格锚点"
             aria-pressed={anchored}
@@ -635,7 +676,11 @@ export function WebBlockView({
     const ListTag = block.ordered ? 'ol' : 'ul';
     const ranges = listItemTextRanges(block.items);
     return (
-      <div ref={setRef} className={`web-block web-block-list ${flashing ? 'is-flashing' : ''}`}>
+      <div
+        ref={setRef}
+        className={`web-block web-block-list ${flashing ? 'is-flashing' : ''}${deferredClass}`}
+        style={deferredStyle}
+      >
         <ListTag data-web-text-block={block.block_id}>
           {block.items.map((item, idx) => {
             const range = ranges[idx];
@@ -656,20 +701,20 @@ export function WebBlockView({
     : safeExternalSrc;
   const figureAnchored = selection?.blockId === block.block_id;
   const targetKey = webFigureTargetKey(block);
-  const savedOverlay = imageOverlays[targetKey];
+  const savedOverlay = figureOverlay ?? imageOverlays?.[targetKey];
   const hasFigureMark = primaryHl !== null && !block.caption;
   return (
     <div
       ref={setRef}
       data-web-hl-id={hasFigureMark && primaryHl ? primaryHl.id : undefined}
-      className={`web-block web-block-figure ${figureAnchored ? 'is-anchored' : ''} ${hasFigureMark && primaryHl ? 'is-highlighted' : ''} ${flashing ? 'is-flashing' : ''}`}
-      style={
+      className={`web-block web-block-figure ${figureAnchored ? 'is-anchored' : ''} ${hasFigureMark && primaryHl ? 'is-highlighted' : ''} ${flashing ? 'is-flashing' : ''}${deferredClass}`}
+      style={mergeStyle(
         hasFigureMark && primaryHl
           ? {
               borderLeft: `4px solid ${primaryHl.color}`,
             }
-          : undefined
-      }
+          : undefined,
+      )}
     >
       <div className="web-block-float-actions" role="toolbar" aria-label="插图操作">
         {imgSrc && (
@@ -693,6 +738,7 @@ export function WebBlockView({
         <button
           type="button"
           className={`web-block-icon-btn ${figureAnchored ? 'is-active' : ''}`}
+          data-web-selection-ignore="true"
           title={`选中图注锚点（${block.block_id}）`}
           aria-label="选中图注锚点"
           aria-pressed={figureAnchored}
@@ -729,3 +775,126 @@ export function WebBlockView({
     </div>
   );
 }
+
+/**
+ * Memoized block row for long EPUBs / web snapshots (#73 Phase 3): scrolling across chapters,
+ * updating progress %, or selecting another paragraph skips re-rendering untouched blocks.
+ */
+export const MemoWebBlockRow = memo(function WebBlockRow({
+  block,
+  paperId,
+  renderMath,
+  blockHighlights,
+  flashing,
+  blockSelection,
+  selectedHlId,
+  flashingHlId,
+  inlineEditingHlId,
+  inlineDraftComment,
+  showInlineNotes,
+  busy,
+  rawMath,
+  figureOverlay,
+  deferred,
+  blockElsRef,
+  inlineTextareaRef,
+  skipInlineBlurSaveRef,
+  onSelectHighlight,
+  onCodeLineClick,
+  onSelectAnchor,
+  onToggleRawMath,
+  onOpenFigureEditor,
+  onDraftChange,
+  onStopEditing,
+  onCommitInline,
+  onStartInlineEdit,
+  onUpdateColor,
+  onSendToFramework,
+  onSendToCanvas,
+  onDeleteHighlight,
+}: {
+  block: WebBlock;
+  paperId: string;
+  renderMath: boolean;
+  blockHighlights: WebHighlight[];
+  flashing: boolean;
+  blockSelection: WebSelectionDraft | null;
+  selectedHlId: string | null;
+  flashingHlId: string | null;
+  inlineEditingHlId: string | null;
+  inlineDraftComment: string;
+  showInlineNotes: boolean;
+  busy: boolean;
+  rawMath: boolean;
+  figureOverlay?: ImageAnnotationOverlay;
+  deferred: boolean;
+  blockElsRef: { current: Map<string, HTMLElement> };
+  inlineTextareaRef: Ref<HTMLTextAreaElement>;
+  skipInlineBlurSaveRef: { current: boolean };
+  onSelectHighlight: (id: string) => void;
+  onCodeLineClick: (block: Extract<WebBlock, { kind: 'code_block' }>, lineNo: number) => void;
+  onSelectAnchor: (
+    block: Extract<WebBlock, { kind: 'math_block' | 'table' | 'figure' }>,
+    kind: 'equation' | 'table' | 'figure',
+  ) => void;
+  onToggleRawMath: (blockId: string) => void;
+  onOpenFigureEditor: (block: Extract<WebBlock, { kind: 'figure' }>, imgSrc: string) => void;
+  onDraftChange: (comment: string) => void;
+  onStopEditing: () => void;
+  onCommitInline: (hlId: string, comment: string) => Promise<void>;
+  onStartInlineEdit: (hl: WebHighlight) => void;
+  onUpdateColor: (id: string, color: string) => void;
+  onSendToFramework: (hl: WebHighlight) => void;
+  /** 「送入专题画布…」 (#54). */
+  onSendToCanvas?: (from: Element, hl: WebHighlight) => void;
+  onDeleteHighlight: (id: string) => void;
+}) {
+  return (
+    <WebBlockView
+      block={block}
+      paperId={paperId}
+      renderMath={renderMath}
+      blockHighlights={blockHighlights}
+      flashing={flashing}
+      selection={blockSelection}
+      selectedHlId={selectedHlId}
+      flashingHlId={flashingHlId}
+      rawMath={rawMath}
+      figureOverlay={figureOverlay}
+      deferred={deferred}
+      intrinsicHeight={deferred ? estimateWebBlockHeight(block) : undefined}
+      blockElsRef={blockElsRef}
+      onSelectHighlight={onSelectHighlight}
+      onCodeLineClick={onCodeLineClick}
+      onSelectAnchor={onSelectAnchor}
+      onToggleRawMath={onToggleRawMath}
+      onOpenFigureEditor={onOpenFigureEditor}
+      inlineNotes={
+        blockHighlights.length > 0 ? (
+          <WebInlineNotes
+            block={block}
+            blockHighlights={blockHighlights}
+            showInlineNotes={showInlineNotes}
+            selectedHlId={selectedHlId}
+            inlineEditingHlId={inlineEditingHlId}
+            flashingHlId={flashingHlId}
+            inlineDraftComment={inlineDraftComment}
+            busy={busy}
+            renderMath={renderMath}
+            inlineTextareaRef={inlineTextareaRef}
+            skipInlineBlurSaveRef={skipInlineBlurSaveRef}
+            onSelectHighlight={onSelectHighlight}
+            onDraftChange={onDraftChange}
+            onStopEditing={onStopEditing}
+            onCommit={onCommitInline}
+            onStartEdit={onStartInlineEdit}
+            onUpdateColor={onUpdateColor}
+            onSendToFramework={onSendToFramework}
+            onSendToCanvas={onSendToCanvas}
+            onDelete={onDeleteHighlight}
+          />
+        ) : null
+      }
+    />
+  );
+});

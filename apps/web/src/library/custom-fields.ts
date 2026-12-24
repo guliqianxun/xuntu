@@ -8,6 +8,7 @@ import { apiRaw } from '../app/api.ts';
 import type { LookupRuleInput, RuleLine } from '../app/library-contract.ts';
 import type { VerdictGrade } from '../critique/critique.ts';
 import type { BadgeTone } from '../ui/Badge.tsx';
+import { firstRead } from './bootstrap.ts';
 import { DATA_MIGRATION_EVENT, numericYear, type LibraryPaper } from './library-state.ts';
 
 export type FieldValueType = 'single_select' | 'multi_select' | 'text' | 'number';
@@ -322,7 +323,7 @@ export function useCustomFieldSchema(): CustomFieldSchema | null {
     let latest = 0;
     const load = () => {
       const request = ++latest;
-      fetchCustomFieldSchema().then(
+      firstRead('custom_fields', fetchCustomFieldSchema).then(
         (next) => {
           if (request !== latest) return;
           cachedSchema = next;

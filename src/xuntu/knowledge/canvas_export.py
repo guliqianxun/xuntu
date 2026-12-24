@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from xml.sax.saxutils import escape as sax_escape
 
 from xuntu.core.locale import language_tag, tr
+from xuntu.core.paper_types import PaperRecord
 from xuntu.knowledge.workbench_store import WorkbenchStore, snapshot_id_for
 from xuntu.library.paper_store import SourceIntegrityError, open_verified_pdf
 from xuntu.parsing.parse_artifacts import CANONICAL_PROVIDERS, load_verified_parse
@@ -492,7 +493,7 @@ def render_pdf_crop_png(
 
 def load_verified_web_asset_bytes(
     data_root: Path,
-    paper: Mapping[str, Any],
+    paper: PaperRecord,
     asset_ref: str,
     *,
     snapshot: Mapping[str, Any] | None = None,
@@ -504,7 +505,7 @@ def load_verified_web_asset_bytes(
     """
     paper_id = str(paper.get("id") or "")
     paper_dir = _verified_paper_dir(data_root, paper_id)
-    verified_snap = snapshot or load_verified_web_snapshot(data_root, dict(paper))
+    verified_snap = snapshot or load_verified_web_snapshot(data_root, paper)
 
     cleaned_ref = unquote(str(asset_ref or "").strip())
     parsed_path = urlsplit(cleaned_ref).path or cleaned_ref
@@ -561,16 +562,11 @@ def _table_exists(db: sqlite3.Connection, table_name: str) -> bool:
     )
 
 
-def _paper_authors(paper: Mapping[str, Any]) -> list[str]:
-    raw_authors = paper.get("authors")
-    if isinstance(raw_authors, list):
-        cleaned = [str(a).strip() for a in raw_authors if str(a).strip()]
-        if cleaned:
-            return cleaned
-    raw_author = str(paper.get("author") or "").strip()
-    if raw_author:
-        return [part.strip() for part in re.split(r"[;；]+", raw_author) if part.strip()]
-    return []
+def _paper_authors(paper: PaperRecord) -> list[str]:
+    if cleaned := [a.strip() for a in paper.get("authors") or [] if a.strip()]:
+        return cleaned
+    parts = re.split(r"[;；]+", paper.get("author") or "")
+    return [part.strip() for part in parts if part.strip()]
 
 
 def _format_source_locator(
@@ -651,7 +647,7 @@ def _parse_pdf_crop_url(paper_id: str, image_src: str) -> tuple[int, list[float]
 
 def _load_curation_and_data_materials(
     paper_dir: Path,
-    paper: Mapping[str, Any],
+    paper: PaperRecord,
     workbench: WorkbenchStore,
     data_root: Path,
 ) -> list[dict[str, Any]]:
@@ -734,7 +730,7 @@ def _load_curation_and_data_materials(
         and paper.get("parser_provider") in CANONICAL_PROVIDERS
     ):
         try:
-            verified = load_verified_parse(data_root, dict(paper))
+            verified = load_verified_parse(data_root, paper)
             page_metas = paper.get("pdf_info", {}).get("pages") or []
             for page_obj in verified.structure.get("pages") or []:
                 page_idx = int(page_obj.get("index", 0))
@@ -797,7 +793,7 @@ def _load_curation_and_data_materials(
 
 
 def _load_pdf_annotations_readonly(
-    paper_dir: Path, paper: Mapping[str, Any], page_count: int
+    paper_dir: Path, paper: PaperRecord, page_count: int
 ) -> dict[str, Any]:
     data_dir = paper_dir / "data"
     if data_dir.exists():
@@ -913,7 +909,7 @@ def _resolve_material_asset(
     raw_node: Mapping[str, Any],
     media_kind: Literal["pdf", "web"],
     data_root: Path,
-    paper: Mapping[str, Any],
+    paper: PaperRecord,
     pdf_path: Path | None,
     web_snapshot: Mapping[str, Any] | None,
     curation_by_id: Mapping[str, dict[str, Any]],
@@ -1025,7 +1021,7 @@ def _build_nodes_and_edges_from_object_canvas(
     *,
     media_kind: Literal["pdf", "web"],
     data_root: Path,
-    paper: Mapping[str, Any],
+    paper: PaperRecord,
     pdf_path: Path | None,
     web_snapshot: Mapping[str, Any] | None,
     curation_by_id: Mapping[str, dict[str, Any]],
@@ -1204,7 +1200,7 @@ def _note_group(
 
 def _synthesize_fallback_board(
     *,
-    paper: Mapping[str, Any],
+    paper: PaperRecord,
     media_kind: Literal["pdf", "web"],
     guide: Mapping[str, Any] | None,
     annotations_doc: Mapping[str, Any] | None,
@@ -1818,7 +1814,7 @@ def _synthesize_fallback_board(
 
 def build_canvas_export_bundle(
     data_root: Path,
-    paper: Mapping[str, Any],
+    paper: PaperRecord,
     workbench: WorkbenchStore,
 ) -> CanvasExportBundle:
     """Verify paper storage and construct the complete `CanvasExportBundle`."""
@@ -1834,14 +1830,14 @@ def build_canvas_export_bundle(
 
     if media_kind == "web":
         try:
-            web_snapshot = load_verified_web_snapshot(data_root, dict(paper))
+            web_snapshot = load_verified_web_snapshot(data_root, paper)
         except WebSnapshotError as exc:
             raise CanvasExportError(str(exc)) from exc
         web_highlights = _load_web_highlights_readonly(workbench, paper_id, sha256)
     else:
         candidate_pdf = _safe_subpath(paper_dir, "source.pdf")
         try:
-            with open_verified_pdf(data_root, dict(paper)):
+            with open_verified_pdf(data_root, paper):
                 pass
         except SourceIntegrityError as exc:
             raise CanvasExportError(str(exc)) from exc
@@ -1855,13 +1851,13 @@ def build_canvas_export_bundle(
         ):
             try:
                 _safe_subpath(paper_dir, "web_snapshot.json")
-                web_snapshot = load_verified_web_snapshot(data_root, dict(paper))
+                web_snapshot = load_verified_web_snapshot(data_root, paper)
             except SymlinkEscapeError:
                 raise
             except (WebSnapshotError, CanvasExportError):
                 web_snapshot = None
 
-    guide_envelope = workbench.get_reading_guide(dict(paper))
+    guide_envelope = workbench.get_reading_guide(paper)
     guide = guide_envelope.get("guide") if isinstance(guide_envelope, Mapping) else None
     curated_materials = _load_curation_and_data_materials(paper_dir, paper, workbench, data_root)
     curation_by_id = {str(m.get("id")): m for m in curated_materials if m.get("id")}
@@ -2127,7 +2123,7 @@ def _render_obsidian_markdown(bundle: CanvasExportBundle) -> str:
 
 def export_obsidian_canvas_zip(
     data_root: Path,
-    paper: Mapping[str, Any],
+    paper: PaperRecord,
     workbench: WorkbenchStore,
 ) -> bytes:
     """Export Obsidian `.canvas` + companion `.md` + `assets/*.png` into an in-memory ZIP."""
@@ -2354,7 +2350,7 @@ def _docx_relations_table(bundle: CanvasExportBundle) -> str:
 
 def export_rich_docx_report(
     data_root: Path,
-    paper: Mapping[str, Any],
+    paper: PaperRecord,
     workbench: WorkbenchStore,
 ) -> bytes:
     """Build a pure-stdlib Office Open XML `.docx` report with inline cropped PNGs."""
@@ -2643,7 +2639,7 @@ def _render_safe_markdown_html(markdown_text: str) -> str:
 
 def export_standalone_html_report(
     data_root: Path,
-    paper: Mapping[str, Any],
+    paper: PaperRecord,
     workbench: WorkbenchStore,
 ) -> str:
     """Export a self-contained, print-friendly (`@media print`) HTML5 report."""

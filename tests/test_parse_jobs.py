@@ -162,6 +162,31 @@ def test_failed_vlm_requires_explicit_retry(harness):
     assert state.runs == 2
 
 
+@pytest.mark.parametrize("state", [{}, {"state": None}, {"state": 5}])
+def test_a_paper_whose_state_does_not_read_can_be_parsed(harness, state):
+    jobs, _, paper, _, _ = harness
+    stored = {key: value for key, value in paper.items() if key != "state"} | state
+    with closing(jobs.connect()) as db, db:
+        db.execute("UPDATE papers SET payload=? WHERE id=?", (json.dumps(stored), paper["id"]))
+    assert jobs.request(paper["id"], ParseRequest())["state"] == "queued"
+    jobs.step(jobs.read(paper["id"]))
+    assert jobs.get_paper(paper["id"])["state"] == "ready"
+
+
+def test_a_paper_deleted_while_its_parse_is_asked_for_is_not_found(harness):
+    jobs, _, paper, _, _ = harness
+
+    def deleted_after(ident):
+        with closing(jobs.connect()) as db, db:
+            db.execute("DELETE FROM papers WHERE id=?", (ident,))
+        return paper
+
+    jobs.get_paper = deleted_after
+    with pytest.raises(HTTPException) as exc:
+        jobs.request(paper["id"], ParseRequest())
+    assert exc.value.status_code == 404
+
+
 def test_mismatched_results_are_not_published(harness):
     jobs, state, paper, _, root = harness
     state.corrupt_structure = True
@@ -477,7 +502,9 @@ def test_chunked_local_vlm_job_checkpoints_defers_503_and_survives_restart(tmp_p
             started=None,
         ):
             calls.append(list(page_indices))
-            res = ChunkParseResult(metadata={"provider": "google", "model": self.model_name})
+            res = ChunkParseResult(
+                metadata={"provider": "google", "model": self.connection.model_name}
+            )
             for idx in page_indices:
                 if idx == 0 and not fail_page_zero_once["failed"]:
                     fail_page_zero_once["failed"] = True

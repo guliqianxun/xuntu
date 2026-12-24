@@ -9,14 +9,16 @@ import time
 from collections.abc import Callable, Mapping
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from fastapi import HTTPException
 
+from xuntu.core.paper_types import PaperRecord
 from xuntu.knowledge.workbench_store import WorkbenchStore
-from xuntu.library.custom_fields import normalize_issns, paper_tags, project_papers
+from xuntu.library.custom_fields import paper_tags, project_papers
 from xuntu.library.paper_store import PaperStore
 from xuntu.library.zotero_library import normalize_zotero_annotation_type
+from xuntu.parsing.doi_lookup import normalize_issns
 from xuntu.reader import pdf_annotations
 from xuntu.reader.pdf_positions import validated_position_pages
 from xuntu.reader.reader_workspace import paper_workspace
@@ -61,13 +63,13 @@ def _normalize_color(raw: Any) -> str:
 
 
 def merge_paper_metadata(
-    existing: dict[str, Any],
+    existing: PaperRecord,
     incoming: Mapping[str, Any],
     *,
     overwrite_auto_title: bool = True,
-) -> tuple[dict[str, Any], bool]:
+) -> tuple[PaperRecord, bool]:
     """Fill missing bibliographic fields on an existing paper without clobbering user edits."""
-    updated = dict(existing)
+    updated: dict[str, Any] = dict(existing)
     changed = False
 
     incoming_title = str(incoming.get("title") or "").strip()
@@ -114,15 +116,15 @@ def merge_paper_metadata(
         changed = True
     if changed:
         updated["updated_at"] = time.time()
-    return updated, changed
+    return cast(PaperRecord, updated), changed
 
 
 def _import_zotero_pdf_annotations(
     *,
     data_root: Path,
     connect: Callable[[], sqlite3.Connection],
-    get_paper: Callable[[str], dict[str, Any]],
-    paper: dict[str, Any],
+    get_paper: Callable[[str], PaperRecord],
+    paper: PaperRecord,
     raw_annotations: list[dict[str, Any]],
 ) -> int:
     if not raw_annotations:
@@ -248,7 +250,7 @@ def _import_zotero_notes(
     *,
     data_root: Path,
     connect: Callable[[], sqlite3.Connection],
-    paper: dict[str, Any],
+    paper: PaperRecord,
     raw_notes: list[dict[str, Any]],
 ) -> int:
     if not raw_notes:
@@ -307,10 +309,10 @@ def enrich_imported_paper(
     *,
     data_root: Path,
     connect: Callable[[], sqlite3.Connection],
-    get_paper: Callable[[str], dict[str, Any]],
-    paper: dict[str, Any],
+    get_paper: Callable[[str], PaperRecord],
+    paper: PaperRecord,
     entry: Mapping[str, Any],
-) -> dict[str, Any]:
+) -> PaperRecord:
     """Apply Zotero bibliographic metadata, native PDF annotations, and standalone notes idempotently."""
     with closing(connect()) as db:  # tags are kept in the system field, not on the paper
         tags = paper_tags(project_papers(db, [paper]).get(str(paper["id"]), {}))

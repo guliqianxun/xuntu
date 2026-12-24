@@ -30,14 +30,6 @@ export function desktopUpdates(): DesktopUpdates | null {
   return shell?.updates ?? null;
 }
 
-/**
- * Installing stops the backend before the window closes, which is too late to save.
- * Asks the same `beforeunload` guards that would stop the page from being closed.
- */
-export function hasUnsavedWork(): boolean {
-  return !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
-}
-
 export function useDesktopUpdate(): UpdateState | null {
   const [state, setState] = useState<UpdateState | null>(null);
   useEffect(() => {

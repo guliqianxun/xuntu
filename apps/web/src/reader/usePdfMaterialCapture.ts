@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { api } from '../app/api';
+import { serverText } from '../app/i18n';
 import { isSynthesisTab, type ReadingSource, type ReadingTab } from '../guide/reading-guide';
 import type { CustomMaterialPayload, MaterialOverrideRecord } from './DocumentMaterialsPanel';
 import type { DocumentMaterialItem, MaterialKind } from './document-materials';
@@ -502,7 +503,7 @@ export function usePdfMaterialCapture({
       );
       const methodLabel =
         res.method === 'vlm_verify_loop' ? `VLM 视觉校验（${res.iterations} 轮）` : 'PDF 原生锚点';
-      setMessage(`已通过${methodLabel}校准「${nextLabel}」：${res.reason}`);
+      setMessage(`已通过${methodLabel}校准「${nextLabel}」：${serverText(res.reason)}`);
       return true;
     } catch (error) {
       if ((error as Error)?.name === 'AbortError') return false;

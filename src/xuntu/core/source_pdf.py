@@ -13,6 +13,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
+from xuntu.core.paper_types import PaperRecord
+
 
 class SourceIntegrityError(ValueError):
     """The local PDF no longer matches the immutable imported source."""
@@ -30,7 +32,7 @@ def source_pdf_path(data: Path, ident: str) -> Path:
 
 
 @contextmanager
-def open_verified_pdf(data: Path, paper: dict) -> Iterator[BinaryIO]:
+def open_verified_pdf(data: Path, paper: PaperRecord) -> Iterator[BinaryIO]:
     """Verify and rewind the same open file that the caller will consume."""
     path = source_pdf_path(data, paper["id"])
     try:

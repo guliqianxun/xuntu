@@ -12,6 +12,7 @@ from pypdf import PdfWriter
 
 from xuntu.core.ai_provider import (
     AIProviderError,
+    ModelConnection,
     build_pydantic_ai_model,
     check_ai_connection,
     list_ai_models,
@@ -23,7 +24,6 @@ from xuntu.parsing.local_vlm import (
     LocalVlmError,
     LocalVlmParser,
     extract_json_object,
-    vlm_api_key,
 )
 from xuntu.parsing.source_builder import render_pdf_page_png
 
@@ -171,28 +171,34 @@ def test_pydantic_ai_model_factory_constructs_openai_google_and_deepseek(monkeyp
 
     async def check_all():
         m_oai, c1, meta1 = build_pydantic_ai_model(
-            provider="openai_compatible",
-            model_name="qwen2.5vl:7b",
-            base_url="http://127.0.0.1:11434/v1",
-            use_proxy=False,
+            ModelConnection(
+                provider="openai_compatible",
+                model_name="qwen2.5vl:7b",
+                base_url="http://127.0.0.1:11434/v1",
+                use_proxy=False,
+            )
         )
         assert isinstance(m_oai, OpenAIChatModel)
         assert meta1["provider"] == "openai_compatible"
         await c1.aclose()
 
         m_gem, c2, meta2 = build_pydantic_ai_model(
-            provider="google",
-            model_name="gemini-2.5-flash",
-            use_proxy=True,
+            ModelConnection(
+                provider="google",
+                model_name="gemini-2.5-flash",
+                use_proxy=True,
+            )
         )
         assert isinstance(m_gem, GoogleModel)
         assert meta2["endpoint_origin"] == "https://generativelanguage.googleapis.com:443"
         await c2.aclose()
 
         m_ds, c3, meta3 = build_pydantic_ai_model(
-            provider="deepseek",
-            model_name="deepseek-chat",
-            use_proxy=False,
+            ModelConnection(
+                provider="deepseek",
+                model_name="deepseek-chat",
+                use_proxy=False,
+            )
         )
         assert isinstance(m_ds, OpenAIChatModel)
         assert meta3["endpoint_origin"] == "https://api.deepseek.com:443"
@@ -230,7 +236,9 @@ def test_check_ai_connection_normalizes_gemini_models_prefix(monkeypatch):
             return Resp()
 
     monkeypatch.setattr(httpx2, "Client", FakeClient)
-    result = check_ai_connection(provider="google", model_name="gemini-2.5-flash", use_proxy=True)
+    result = check_ai_connection(
+        ModelConnection(provider="google", model_name="gemini-2.5-flash", use_proxy=True)
+    )
     assert result["compatible"] is True
     assert result["model_found"] is True
 
@@ -305,13 +313,15 @@ def test_list_ai_models_filters_gemini_generate_content_and_openai_compatible(mo
             )
 
     monkeypatch.setattr(httpx2, "Client", FakeClient)
-    gemini_listed = list_ai_models(provider="google", use_proxy=True)
+    gemini_listed = list_ai_models(ModelConnection(provider="google", use_proxy=True))
     assert gemini_listed["count"] == 2
     assert [m["id"] for m in gemini_listed["models"]] == ["gemini-2.5-flash", "gemini-2.5-pro"]
     assert "text-embedding-004" in gemini_listed["all_ids"]
     assert len(seen_urls) == 2
 
-    oai_listed = list_ai_models(provider="openai_compatible", base_url="http://127.0.0.1:11434/v1")
+    oai_listed = list_ai_models(
+        ModelConnection(provider="openai_compatible", base_url="http://127.0.0.1:11434/v1")
+    )
     assert oai_listed["count"] == 2
     assert [m["id"] for m in oai_listed["models"]] == ["qwen2.5vl:7b", "deepseek-r1:14b"]
 
@@ -320,9 +330,8 @@ def test_origin_bound_credentials_for_vlm(monkeypatch):
     monkeypatch.setenv("XUNTU_VLM_API_KEY", "vlm-secret")
     monkeypatch.setenv("XUNTU_VLM_BASE_URL", "http://127.0.0.1:11434/v1")
     monkeypatch.delenv("XUNTU_VLM_ALLOWED_ORIGINS", raising=False)
-    assert vlm_api_key("http://127.0.0.1:11434/v1/chat/completions") == "vlm-secret"
-    with pytest.raises(LocalVlmError):
-        vlm_api_key("https://other.example.com/v1/chat/completions")
+    ollama = "http://127.0.0.1:11434/v1/chat/completions"
+    assert resolve_ai_api_key("openai_compatible", ollama) == "vlm-secret"
     with pytest.raises(AIProviderError):
         resolve_ai_api_key("openai_compatible", "https://other.example.com/v1")
 
@@ -574,21 +583,26 @@ def test_local_vlm_parser_retries_dense_page_with_expanded_max_tokens(tmp_path):
 
 
 def test_build_pydantic_ai_model_disables_openai_sdk_retries(monkeypatch):
-    from xuntu.core.ai_provider import build_pydantic_ai_model
-
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-deepseek")
     monkeypatch.setenv("XUNTU_VLM_API_KEY", "sk-test-oai")
+    monkeypatch.setenv(
+        "XUNTU_VLM_ALLOWED_ORIGINS", "http://127.0.0.1:11434,https://api.deepseek.com"
+    )
 
     async def _check():
         m_oai, c_oai, _ = build_pydantic_ai_model(
-            provider="openai_compatible",
-            model_name="qwen2.5vl:7b",
-            base_url="http://127.0.0.1:11434/v1",
+            ModelConnection(
+                provider="openai_compatible",
+                model_name="qwen2.5vl:7b",
+                base_url="http://127.0.0.1:11434/v1",
+            )
         )
         m_ds, c_ds, _ = build_pydantic_ai_model(
-            provider="deepseek",
-            model_name="deepseek-chat",
-            base_url="",
+            ModelConnection(
+                provider="deepseek",
+                model_name="deepseek-chat",
+                base_url="",
+            )
         )
         try:
             assert m_oai.client.max_retries == 0

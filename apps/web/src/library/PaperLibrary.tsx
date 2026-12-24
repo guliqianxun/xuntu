@@ -22,6 +22,8 @@ import { UploadPaper } from './UploadPaper';
 import { RssFeedView } from './RssFeedView';
 import { RssHeaderActions } from './RssHeaderActions';
 import { CollectionRecommendActions } from './CollectionRecommendActions';
+import { CollectionCanvasButton } from './CollectionCanvasButton';
+import { SendToCanvasDialog } from './SendToCanvasDialog';
 import { keepInboxPlace } from './inbox-place';
 import { recommendFeedOf } from './recommend';
 import { RssManageDialog } from './RssManageDialog';
@@ -106,6 +108,9 @@ export function PaperLibrary({
   const { plugins: formatPlugins } = useFormatPlugins();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  /** A notice may lead somewhere: 「已送入《…》」 opens that canvas. */
+  const [noticeAction, setNoticeAction] = useState<(() => void) | null>(null);
+  const [sendingToCanvas, setSendingToCanvas] = useState<string[] | null>(null);
   const { organization, refresh, saveOrganization } = useOrganization(
     organizationRefreshKey,
     setError,
@@ -169,7 +174,7 @@ export function PaperLibrary({
   const [rescueDismissed, setRescueDismissed] = useState(false);
   const [pendingScrollPaperId, setPendingScrollPaperId] = useState<string | null>(null);
   const hasRestoredScrollRef = useRef(false);
-  const { rssSummary, refreshRssFeeds } = useRssSummary();
+  const { rssSummary, rssAnswered, refreshRssFeeds } = useRssSummary();
   const [rssCollectTick, setRssCollectTick] = useState(0);
   const [rssActionError, setRssActionError] = useState('');
   const [showRssManage, setShowRssManage] = useState(false);
@@ -238,15 +243,20 @@ export function PaperLibrary({
     return () => window.removeEventListener(OPEN_LIBRARY_ACTION_EVENT, onLibraryAction);
   }, [setSelected]);
 
-  const flashNotice = useCallback((text: string) => {
+  const flashNotice = useCallback((text: string, action?: () => void) => {
     setNotice(text);
+    setNoticeAction(() => action ?? null);
     if (noticeTimerRef.current !== null) {
       window.clearTimeout(noticeTimerRef.current);
     }
-    noticeTimerRef.current = window.setTimeout(() => {
-      noticeTimerRef.current = null;
-      setNotice('');
-    }, 2800);
+    noticeTimerRef.current = window.setTimeout(
+      () => {
+        noticeTimerRef.current = null;
+        setNotice('');
+        setNoticeAction(null);
+      },
+      action ? 6000 : 2800,
+    );
   }, []);
 
   useEffect(
@@ -753,17 +763,33 @@ export function PaperLibrary({
                   activeFieldFilters={activeFieldFilters}
                   clearFieldFilter={clearFieldFilter}
                 />
-                {current && (
+                {/* All at once, when the sources have answered: 推荐 and 脉络 stand before 画布, and a
+                    button on screen does not move. Asked but not known, 找文献 waits: asking anew
+                    would drop the source's keywords. */}
+                {current && rssAnswered && (
                   <div className="collection-actions">
-                    {/* Not before the sources are known: asking anew would drop its keywords. */}
-                    {rssSummary.scheduler && (
+                    {rssSummary.scheduler ? (
                       <CollectionRecommendActions
                         key={current.id}
                         collectionId={current.id}
                         feed={recommendFeedOf(rssFeeds, current.id)}
                         onOpen={openRecommendations}
                       />
+                    ) : (
+                      <button
+                        type="button"
+                        className="button small"
+                        disabled
+                        title="订阅没有读取到，刷新页面再试"
+                      >
+                        找文献
+                      </button>
                     )}
+                    <CollectionCanvasButton
+                      key={`canvas-${current.id}`}
+                      collection={current}
+                      onError={setError}
+                    />
                     {current.source === 'local' && (
                       <>
                         <button
@@ -900,6 +926,7 @@ export function PaperLibrary({
         refresh={refresh}
         saveOrganization={saveOrganization}
         expandItem={expandItem}
+        onSendToCanvas={setSendingToCanvas}
       />
 
       {notice && (
@@ -911,8 +938,33 @@ export function PaperLibrary({
           <span className="library-toast-check" aria-hidden="true">
             ✓
           </span>
-          <span>{notice}</span>
+          {noticeAction ? (
+            <button
+              type="button"
+              className="library-toast-action"
+              title="打开这块画布"
+              onClick={() => {
+                const go = noticeAction;
+                setNotice('');
+                setNoticeAction(null);
+                go();
+              }}
+            >
+              {notice}
+            </button>
+          ) : (
+            <span>{notice}</span>
+          )}
         </div>
+      )}
+      {sendingToCanvas && (
+        <SendToCanvasDialog
+          paperIds={sendingToCanvas}
+          collections={organization?.collections ?? []}
+          currentCollection={current ?? null}
+          onSent={flashNotice}
+          onClose={() => setSendingToCanvas(null)}
+        />
       )}
 
       <LibraryBatchBar
@@ -934,6 +986,7 @@ export function PaperLibrary({
         clearAssets={clearAssets}
         flashNotice={flashNotice}
         setError={setError}
+        onSendToCanvas={setSendingToCanvas}
       />
 
       {editor && organization && (

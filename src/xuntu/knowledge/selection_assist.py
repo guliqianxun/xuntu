@@ -4,18 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, Literal
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-from pydantic_ai import Agent, ModelSettings, PromptedOutput
-from pydantic_ai.models import Model
 
 from xuntu.core.ai_provider import (
+    READY_MADE,
     AIProviderError,
+    ModelConnection,
     build_pydantic_ai_model,
     resolve_role_model_config,
 )
 from xuntu.core.locale import LANGUAGES, answer_in_locale, current_locale
+from xuntu.core.paper_types import PaperRecord
+
+if TYPE_CHECKING:  # pydantic-ai loads on the first model call, not at startup.
+    from pydantic_ai import ModelSettings
+    from pydantic_ai.models import Model
 
 
 class SelectionAssistError(ValueError):
@@ -73,19 +79,9 @@ _WARM_KEEPALIVE_SECONDS = 240.0
 _warm: tuple[tuple[Any, ...], Model, Any, dict[str, Any]] | None = None
 
 
-def _build_model(model_cfg: dict[str, Any], **extra: Any) -> tuple[Model, Any, dict[str, Any]]:
+def _build_model(model_cfg: ModelConnection) -> tuple[Model, Any, dict[str, Any]]:
     try:
-        return build_pydantic_ai_model(
-            provider=model_cfg["provider"],
-            model_name=model_cfg["model_name"],
-            base_url=model_cfg["base_url"],
-            timeout=min(int(model_cfg.get("timeout", 60)), 60),
-            use_proxy=bool(model_cfg.get("use_proxy", False)),
-            scope=model_cfg["scope"],
-            role="synthesis",
-            profile_id=model_cfg.get("profile_id"),
-            **extra,
-        )
+        return build_pydantic_ai_model(replace(model_cfg, timeout=min(model_cfg.timeout, 60)))
     except AIProviderError as error:
         raise SelectionAssistError(str(error)) from error
 
@@ -102,18 +98,14 @@ async def _drop_warm() -> None:
             pass
 
 
-async def _warm_model(model_cfg: dict[str, Any]) -> tuple[Model, dict[str, Any]]:
+async def _warm_model(model_cfg: ModelConnection) -> tuple[Model, dict[str, Any]]:
     global _warm
-    key = (
-        id(asyncio.get_running_loop()),
-        *(
-            model_cfg.get(name)
-            for name in ("provider", "model_name", "base_url", "use_proxy", "scope", "profile_id")
-        ),
-    )
+    key = (id(asyncio.get_running_loop()), model_cfg)
     if _warm is None or _warm[0] != key:
         await _drop_warm()
-        model, client, meta = _build_model(model_cfg, keepalive_expiry=_WARM_KEEPALIVE_SECONDS)
+        model, client, meta = _build_model(
+            replace(model_cfg, keepalive_expiry=_WARM_KEEPALIVE_SECONDS)
+        )
         _warm = (key, model, client, meta)
     return _warm[1], _warm[3]
 
@@ -123,16 +115,18 @@ async def _run_agent(
     output_type: type[BaseModel],
     instructions: str,
     payload: dict[str, Any],
-    model_cfg: dict[str, Any],
+    model_cfg: ModelConnection,
     model_override: Model | None,
     failure: str,
     settings: ModelSettings | None = None,
     keep_warm: bool = False,
 ) -> tuple[Any, dict[str, Any]]:
+    from pydantic_ai import Agent, ModelSettings, PromptedOutput
+
     http_client = None
     if model_override is not None:
         model = model_override
-        meta = {"provider": model_cfg["provider"], "model": model_cfg["model_name"]}
+        meta = {"provider": model_cfg.provider, "model": model_cfg.model_name}
     elif keep_warm:
         model, meta = await _warm_model(model_cfg)
     else:
@@ -157,29 +151,22 @@ async def _run_agent(
             await http_client.aclose()
 
 
-def _model_cfg(settings: dict[str, Any], model_override: Model | None) -> dict[str, Any]:
+def _model_cfg(settings: dict[str, Any], model_override: Model | None) -> ModelConnection:
     if model_override is not None:
-        return {
-            "provider": "openai_compatible",
-            "base_url": "override",
-            "model_name": "override",
-            "timeout": 60,
-            "use_proxy": False,
-            "scope": "model",
-        }
+        return READY_MADE
     try:
         return resolve_role_model_config(settings, "synthesis")
     except AIProviderError as error:
         raise SelectionAssistError(str(error)) from error
 
 
-def _paper_title(paper: dict[str, Any]) -> str:
+def _paper_title(paper: PaperRecord) -> str:
     return str(paper.get("title") or paper.get("filename") or paper.get("id") or "")
 
 
 def suggest_selection_role(
     *,
-    paper: dict[str, Any],
+    paper: PaperRecord,
     body: SelectionAssistRequest,
     settings: dict[str, Any],
     model_override: Model | None = None,
@@ -277,12 +264,14 @@ TRANSLATE_INSTRUCTIONS = (
 
 async def translate_selection(
     *,
-    paper: dict[str, Any],
+    paper: PaperRecord,
     body: TranslateSelectionRequest,
     settings: dict[str, Any],
     model_override: Model | None = None,
 ) -> dict[str, Any]:
     """Translate a selection; terms the model names must occur in the quote or are dropped."""
+    from pydantic_ai import ModelSettings
+
     quote = body.quote.strip()
     if not quote:
         raise SelectionAssistError("请提供非空的选区原文内容")

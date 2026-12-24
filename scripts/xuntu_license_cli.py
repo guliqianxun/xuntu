@@ -11,7 +11,10 @@ Examples:
 
   # 3. Verify an issued license key offline
   uv run --frozen python scripts/xuntu_license_cli.py verify \\
-      --public-key "<base64url-pubkey>" --key "XUNTU1...."
+      --public-key="<base64url-pubkey>" --key "XUNTU1...."
+
+Base64url keys can start with "-", so always pass them as --public-key=<value> /
+--private-key=<value>; with a space argparse reads such a key as another option.
 """
 
 from __future__ import annotations
@@ -129,7 +132,11 @@ def main(argv: list[str] | None = None) -> int:
     p_gen.set_defaults(func=_cmd_keygen)
 
     p_issue = sub.add_parser("issue", help="使用本地私钥离线签发授权码")
-    p_issue.add_argument("--private-key", default="", help="Base64url/Hex 格式的 32 字节私钥种子")
+    p_issue.add_argument(
+        "--private-key",
+        default="",
+        help="Base64url/Hex 格式的 32 字节私钥种子，写成 --private-key=<值>（值可能以 - 开头）",
+    )
     p_issue.add_argument("--private-key-file", default="", help="包含私钥种子的本地文件路径")
     p_issue.add_argument(
         "--plan",
@@ -147,7 +154,11 @@ def main(argv: list[str] | None = None) -> int:
     p_issue.set_defaults(func=_cmd_issue)
 
     p_verify = sub.add_parser("verify", help="离线校验授权码签名与内容")
-    p_verify.add_argument("--public-key", default="", help="Base64url/Hex 格式的 32 字节公钥")
+    p_verify.add_argument(
+        "--public-key",
+        default="",
+        help="Base64url/Hex 格式的 32 字节公钥，写成 --public-key=<值>（值可能以 - 开头）",
+    )
     p_verify.add_argument("--kid", default="k1", help="密钥 ID（默认 k1）")
     p_verify.add_argument("--key", required=True, help="待校验的 XUNTU1.... 授权码")
     p_verify.set_defaults(func=_cmd_verify)

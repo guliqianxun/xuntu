@@ -167,7 +167,7 @@ def test_parse_document_preserves_equation_block_kind_and_detector():
     import json
 
     from xuntu.parsing.document import normalize
-    from xuntu.parsing.parse_jobs import _looks_like_standalone_equation
+    from xuntu.parsing.parse_result import _looks_like_standalone_equation
 
     info = {"pages": [{"width": 612.0, "height": 792.0, "rotation": 0}]}
     raw = "\n".join(

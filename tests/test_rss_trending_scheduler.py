@@ -16,9 +16,9 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from xuntu import main
 from xuntu.core.errors import Invalid
-from xuntu.library import rss_adapters, rss_feeds
+from xuntu.library import rss_adapters, web_import_jobs
+from xuntu.library.rss import fetch, parse, save, schedule, store
 from xuntu.parsing import web_import_worker, web_snapshot
-from xuntu.reader import web_reader
 
 
 def _public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -194,13 +194,13 @@ def test_hf_and_github_trending_adapters_and_iso_week_fallback() -> None:
 
     # Long abstracts (>1600 chars) are retained cleanly without premature truncation
     long_abstract = "word " * 500
-    assert len(rss_feeds._clean_summary(long_abstract)) > 2000
+    assert len(parse._clean_summary(long_abstract)) > 2000
 
     # Legacy HF sort=trending URLs are healed on schema init
     import sqlite3
 
     mem = sqlite3.connect(":memory:")
-    rss_feeds.ensure_rss_schema(mem)
+    store.ensure_rss_schema(mem)
     mem.execute(
         """
         INSERT INTO rss_feeds (id, title, feed_url, last_error, created_at, updated_at)
@@ -208,7 +208,7 @@ def test_hf_and_github_trending_adapters_and_iso_week_fallback() -> None:
         """
     )
     mem.commit()
-    rss_feeds.ensure_rss_schema(mem)
+    store.ensure_rss_schema(mem)
     healed = mem.execute("SELECT feed_url, last_error FROM rss_feeds WHERE id = 'f_old'").fetchone()
     assert healed == ("https://huggingface.co/api/models?sort=trendingScore&limit=30", None)
     mem.close()
@@ -303,7 +303,7 @@ def test_inbox_three_timestamps_scheduler_followup_batch_and_xunzhi(
     submitted_jobs: list[dict[str, object]] = []
 
     def _fake_fetch_conditional(url: str, *, etag: str = "", last_modified: str = "", **_kw):
-        rss_feeds.validate_public_url(url)
+        web_snapshot.validate_public_url(url)
         state["calls"].append(url)
         if "daily_papers" in url and "week=" in url:
             candidate_urls = rss_adapters.resolve_adapter_fetch_urls(
@@ -382,7 +382,7 @@ def test_inbox_three_timestamps_scheduler_followup_batch_and_xunzhi(
         submitted_jobs.append(job)
         return job
 
-    monkeypatch.setattr(rss_feeds, "fetch_rss_conditional", _fake_fetch_conditional)
+    monkeypatch.setattr(schedule, "fetch_rss_conditional", _fake_fetch_conditional)
     monkeypatch.setattr(main.WEB_IMPORTER, "submit", _fake_web_submit)
 
     with TestClient(main.app) as client:
@@ -565,7 +565,7 @@ def test_storage_lifecycle_and_library_reference_integrity(
     ]
 
     def _fake_fetch_feed(url: str, *, etag: str = "", last_modified: str = "", **_kw):
-        rss_feeds.validate_public_url(url)
+        web_snapshot.validate_public_url(url)
         rows_html = "\n".join(
             f"""
             <article class="Box-row">
@@ -590,7 +590,7 @@ def test_storage_lifecycle_and_library_reference_integrity(
     scrape_mode = {"fail": False}
 
     def _fake_fetch_safe(url: str, **_kw):
-        rss_feeds.validate_public_url(url)
+        web_snapshot.validate_public_url(url)
         if scrape_mode["fail"]:
             raise web_snapshot.WebSnapshotError("simulated upstream failure")
         return (
@@ -600,8 +600,8 @@ def test_storage_lifecycle_and_library_reference_integrity(
             b"<body><article><h1>Repo Snapshot</h1><p>Detailed engineering doc.</p></article></body></html>",
         )
 
-    monkeypatch.setattr(rss_feeds, "fetch_rss_conditional", _fake_fetch_feed)
-    monkeypatch.setattr(web_reader, "fetch_safe_url", _fake_fetch_safe)
+    monkeypatch.setattr(schedule, "fetch_rss_conditional", _fake_fetch_feed)
+    monkeypatch.setattr(web_import_jobs, "fetch_safe_url", _fake_fetch_safe)
 
     with TestClient(main.app) as client:
         sub = client.post(
@@ -680,7 +680,7 @@ def test_storage_lifecycle_and_library_reference_integrity(
             assert row["saved_paper_id"] is None
 
         # 4) Retention pruning removes >30d read/uncurated entries while keeping starred/follow-up/unread
-        old_ts = time.time() - (rss_feeds.UNCURATED_RETENTION_DAYS + 5) * 86400.0
+        old_ts = time.time() - (store.UNCURATED_RETENTION_DAYS + 5) * 86400.0
         with closing(main.connect()) as db, db:
             for uid, is_read, is_star, fup in (
                 ("old:read_plain", 1, 0, None),
@@ -778,7 +778,7 @@ def test_entry_detail_keeps_the_model_card_once_fetched(
         return db
 
     with closing(connect()) as db, db:
-        rss_feeds.ensure_rss_schema(db)
+        store.ensure_rss_schema(db)
         db.execute(
             "INSERT INTO rss_feeds (id, title, feed_url, source_kind, created_at, updated_at)"
             " VALUES ('f1', 'HF', 'https://huggingface.co/api/models', 'hf_models', 1, 1)"
@@ -804,9 +804,9 @@ def test_entry_detail_keeps_the_model_card_once_fetched(
             raise web_snapshot.WebSnapshotError("HTTP 404")
         return url, "text/plain", card["body"].encode("utf-8")
 
-    monkeypatch.setattr(rss_feeds, "fetch_safe_url", _fake_fetch_safe)
+    monkeypatch.setattr(save, "fetch_safe_url", _fake_fetch_safe)
 
-    first = rss_feeds.load_entry_detail(connect, "m1")
+    first = save.load_entry_detail(connect, "m1")
     assert fetched == ["https://huggingface.co/org/coder-7b/raw/main/README.md"]
     assert first["markdown"] == (
         "# Coder 7B\n\n![bench](https://huggingface.co/org/coder-7b/resolve/main/assets/bench.png)"
@@ -814,15 +814,15 @@ def test_entry_detail_keeps_the_model_card_once_fetched(
 
     # Upstream edits or deletes the card: the kept copy is what we serve, without another request.
     card["body"] = None
-    assert rss_feeds.load_entry_detail(connect, "m1") == first
+    assert save.load_entry_detail(connect, "m1") == first
     assert len(fetched) == 1
     # An explicit refresh that fails must not wipe the kept copy either.
     with pytest.raises(Invalid):
-        rss_feeds.load_entry_detail(connect, "m1", refresh=True)
-    assert rss_feeds.load_entry_detail(connect, "m1") == first
+        save.load_entry_detail(connect, "m1", refresh=True)
+    assert save.load_entry_detail(connect, "m1") == first
 
     with pytest.raises(Invalid):
-        rss_feeds.load_entry_detail(connect, "p1")
+        save.load_entry_detail(connect, "p1")
     assert len(fetched) == 2
 
     # Only repo-shaped links have a card: a Hub paper page or an org page is not a model.
@@ -836,7 +836,7 @@ def test_entry_detail_keeps_the_model_card_once_fetched(
         "https://github.com/trending": False,
         "https://arxiv.org/abs/2602.10002": False,
     }
-    assert {link: bool(rss_feeds._card_sources(link)) for link in cards} == cards
+    assert {link: bool(store._card_sources(link)) for link in cards} == cards
 
 
 def test_feed_timeout_is_recorded_instead_of_retried_every_tick(
@@ -850,7 +850,7 @@ def test_feed_timeout_is_recorded_instead_of_retried_every_tick(
         return db
 
     with closing(connect()) as db, db:
-        rss_feeds.ensure_rss_schema(db)
+        store.ensure_rss_schema(db)
         db.execute(
             "INSERT INTO rss_feeds (id, title, feed_url, source_kind, created_at, updated_at)"
             " VALUES ('f1', 'Slow', 'https://slow.example.com/rss.xml', 'rss', 1, 1)"
@@ -862,15 +862,15 @@ def test_feed_timeout_is_recorded_instead_of_retried_every_tick(
             raise TimeoutError("timed out")
 
     monkeypatch.setattr(
-        rss_feeds,
+        fetch,
         "validate_public_url_target",
         lambda url: (url, "slow.example.com", ["93.184.216.34"], False),
     )
-    monkeypatch.setattr(rss_feeds, "build_pinned_opener", lambda host, ip: _SilentServer())
+    monkeypatch.setattr(fetch, "build_pinned_opener", lambda host, ip: _SilentServer())
 
     before = time.time()
     with pytest.raises(Invalid, match="无法连接订阅源"):
-        rss_feeds.refresh_feed(connect, "f1")
+        schedule.refresh_feed(connect, "f1")
     with closing(connect()) as db:
         row = db.execute(
             "SELECT last_checked_at, next_refresh_at, last_error FROM rss_feeds WHERE id = 'f1'"

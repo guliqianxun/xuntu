@@ -12,6 +12,11 @@ import pytest
 from xuntu.core import reading_events, schema_migrations
 from xuntu.core.schema_migrations import LATEST_SCHEMA_VERSION, run_schema_migrations
 
+#: Every migration there is, as the ledger names it: which ones ran is what the tests below say, not
+#: how many there are.
+ALL = [(version, name) for version, name, _ in schema_migrations.MIGRATIONS]
+NUMBERS = [version for version, _ in ALL]
+
 
 def _index_names(db: sqlite3.Connection) -> set[str]:
     rows = db.execute("SELECT name FROM sqlite_master WHERE type = 'index'").fetchall()
@@ -24,13 +29,15 @@ def test_fresh_db_migrates_to_latest_and_is_idempotent(tmp_path: Path) -> None:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 0
 
         version = run_schema_migrations(db)
-        assert version == LATEST_SCHEMA_VERSION == 7
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert version == LATEST_SCHEMA_VERSION
+        assert db.execute("PRAGMA user_version").fetchone()[0] == LATEST_SCHEMA_VERSION
 
         rows_first = db.execute(
             "SELECT version, name, applied_at FROM schema_migrations ORDER BY version"
         ).fetchall()
-        assert [(r[0], r[1]) for r in rows_first] == [
+        assert [(r[0], r[1]) for r in rows_first] == ALL
+        # Numbers already in use keep their names (docs/architecture.md「兼容性契约」).
+        assert ALL[:11] == [
             (1, "v1_baseline_ledger"),
             (2, "v2_indexes_and_compatibility"),
             (3, "v3_reading_positions"),
@@ -38,12 +45,16 @@ def test_fresh_db_migrates_to_latest_and_is_idempotent(tmp_path: Path) -> None:
             (5, "v5_reading_events"),
             (6, "v6_reading_events_open"),
             (7, "v7_reading_time"),
+            (8, "v8_topic_spaces"),
+            (9, "v9_reading_position_blocks"),
+            (10, "v10_save_receipts"),
+            (11, "v11_loose_canvas_lines"),
         ]
         assert all(isinstance(r[2], float) and r[2] > 0 for r in rows_first)
 
         # Second run must be a no-op with identical timestamps.
         second_version = run_schema_migrations(db)
-        assert second_version == 7
+        assert second_version == LATEST_SCHEMA_VERSION
         rows_second = db.execute(
             "SELECT version, name, applied_at FROM schema_migrations ORDER BY version"
         ).fetchall()
@@ -106,8 +117,8 @@ def test_legacy_unversioned_db_upgrades_cleanly_to_latest(tmp_path: Path) -> Non
         assert db.execute("PRAGMA user_version").fetchone()[0] == 0
 
         version = run_schema_migrations(db)
-        assert version == 7
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert version == LATEST_SCHEMA_VERSION
+        assert db.execute("PRAGMA user_version").fetchone()[0] == LATEST_SCHEMA_VERSION
 
         applied = [
             int(row["version"])
@@ -115,7 +126,7 @@ def test_legacy_unversioned_db_upgrades_cleanly_to_latest(tmp_path: Path) -> Non
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
         ]
-        assert applied == [1, 2, 3, 4, 5, 6, 7]
+        assert applied == NUMBERS
 
         # Existing rows and organization ledger remain intact.
         assert (
@@ -159,10 +170,10 @@ def test_library_already_at_v2_gains_reading_positions_and_keeps_its_rows(tmp_pa
             PRAGMA user_version = 2;
             """
         )
-        assert run_schema_migrations(db) == 7
+        assert run_schema_migrations(db) == LATEST_SCHEMA_VERSION
         ledger = db.execute("SELECT version, applied_at FROM schema_migrations").fetchall()
         assert ledger[:2] == [(1, 11.0), (2, 12.0)], "earlier migrations are not run again"
-        assert [row[0] for row in ledger] == [1, 2, 3, 4, 5, 6, 7]
+        assert [row[0] for row in ledger] == NUMBERS
         assert db.execute("SELECT COUNT(*) FROM papers").fetchone()[0] == 1
         assert db.execute("SELECT COUNT(*) FROM reading_positions").fetchone()[0] == 0
 
@@ -212,18 +223,10 @@ def test_v3_library_gains_reading_events_with_what_it_already_shows(tmp_path: Pa
             (json.dumps(example),),
         )
         db.commit()
-        assert run_schema_migrations(db) == 7
+        assert run_schema_migrations(db) == LATEST_SCHEMA_VERSION
         # From 3, the later migrations run in order: custom fields, reading events, opening. This
         # older highlights table lacks columns version 6 reads: that part is skipped, not fatal.
-        assert [row[0] for row in db.execute("SELECT version FROM schema_migrations")] == [
-            1,
-            2,
-            3,
-            4,
-            5,
-            6,
-            7,
-        ]
+        assert [row[0] for row in db.execute("SELECT version FROM schema_migrations")] == NUMBERS
         assert CUSTOM_FIELD_TABLES <= _tables(db)
         rows = db.execute(
             "SELECT kind, paper_id, object_id, created_at FROM reading_events ORDER BY created_at"
@@ -296,17 +299,17 @@ def test_custom_fields_merged_after_reading_events_was_applied_still_run_once(
         monkeypatch.setattr(schema_migrations, "MIGRATIONS", without_four)
         run_schema_migrations(db)
         before = dict(db.execute("SELECT version, applied_at FROM schema_migrations").fetchall())
-        assert sorted(before) == [1, 2, 3, 5, 6, 7]
+        assert sorted(before) == [version for version in NUMBERS if version != 4]
         assert not CUSTOM_FIELD_TABLES & _tables(db)
 
         monkeypatch.undo()  # the real migrations, 4 included
-        assert run_schema_migrations(db) == 7
+        assert run_schema_migrations(db) == LATEST_SCHEMA_VERSION
         after = dict(db.execute("SELECT version, applied_at FROM schema_migrations").fetchall())
-        assert sorted(after) == [1, 2, 3, 4, 5, 6, 7]
+        assert sorted(after) == NUMBERS
         assert after[5] == before[5], "5 was not run again"
         assert CUSTOM_FIELD_TABLES <= _tables(db)
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
-        assert run_schema_migrations(db) == 7
+        assert db.execute("PRAGMA user_version").fetchone()[0] == LATEST_SCHEMA_VERSION
+        assert run_schema_migrations(db) == LATEST_SCHEMA_VERSION
         assert dict(db.execute("SELECT version, applied_at FROM schema_migrations")) == after
 
         # The ledger now names 4; code calling 4 something else is refused, as any clash is.
@@ -346,18 +349,14 @@ def test_a_library_at_4_runs_5_to_7_and_keeps_its_custom_fields(
         four = db.execute("SELECT version, name, applied_at FROM schema_migrations").fetchall()
 
         monkeypatch.undo()
-        assert run_schema_migrations(db) == 7
+        assert run_schema_migrations(db) == LATEST_SCHEMA_VERSION
         ledger = db.execute("SELECT version, name, applied_at FROM schema_migrations").fetchall()
         assert ledger[:4] == four, "1 to 4 are not run again"
-        assert [row[:2] for row in ledger[4:]] == [
-            (5, "v5_reading_events"),
-            (6, "v6_reading_events_open"),
-            (7, "v7_reading_time"),
-        ]
+        assert [row[:2] for row in ledger[4:]] == ALL[4:]
         assert {"reading_events", "xunzhi_memory"} <= _tables(db)
         for table, rows in kept.items():
             assert db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall() == rows, table
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert db.execute("PRAGMA user_version").fetchone()[0] == LATEST_SCHEMA_VERSION
 
 
 def test_matching_names_run_as_before(tmp_path: Path) -> None:
@@ -534,14 +533,11 @@ def test_a_library_at_5_runs_6_and_7_and_makes_room_for_opening(
     with closing(sqlite3.connect(tmp_path / "v5.sqlite3")) as db:
         five = _library_at_5(db, monkeypatch)
         _seed(db)
-        assert run_schema_migrations(db) == 7
+        assert run_schema_migrations(db) == LATEST_SCHEMA_VERSION
         ledger = db.execute("SELECT version, name, applied_at FROM schema_migrations").fetchall()
         assert ledger[:5] == five
-        assert [row[:2] for row in ledger[5:]] == [
-            (6, "v6_reading_events_open"),
-            (7, "v7_reading_time"),
-        ]
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert [row[:2] for row in ledger[5:]] == ALL[5:]
+        assert db.execute("PRAGMA user_version").fetchone()[0] == LATEST_SCHEMA_VERSION
         assert ("note", "p1", "n1", DAY - 50) in db.execute("SELECT * FROM reading_events")
         db.execute("INSERT INTO reading_events VALUES ('open', 'p3', '2026-12-19', 1.0)")
         assert "idx_reading_events_created" in _index_names(db)
@@ -626,7 +622,7 @@ def test_version_6_never_keeps_the_library_from_opening(
             "INSERT INTO paper_verdicts VALUES (?, ?)", [("p1", None), (None, DAY), ("p1", "x")]
         )
         db.commit()
-        assert run_schema_migrations(db) == 7
+        assert run_schema_migrations(db) == LATEST_SCHEMA_VERSION
         assert db.execute(
             "SELECT kind, paper_id, object_id FROM reading_events ORDER BY 1"
         ).fetchall() == [("note", "p1", "n1")], "nothing trustworthy to record"
@@ -643,7 +639,7 @@ def test_version_6_never_keeps_the_library_from_opening(
         )
         db.execute("INSERT INTO papers VALUES ('p1', ?)", (json.dumps({"last_opened_at": DAY}),))
         db.commit()
-        assert run_schema_migrations(db) == 7
+        assert run_schema_migrations(db) == LATEST_SCHEMA_VERSION
         kinds = [row[0] for row in db.execute("SELECT kind FROM reading_events ORDER BY 1")]
         assert kinds == ["note", "open"]
 
@@ -661,14 +657,17 @@ def test_version_6_never_keeps_the_library_from_opening(
 
         real_record = reading_events.record
         monkeypatch.setattr(reading_events, "record", flaky)
-        assert run_schema_migrations(db) == 7
+        assert run_schema_migrations(db) == LATEST_SCHEMA_VERSION
         monkeypatch.undo()
         assert len(calls) == 2, "one row was written before the failure"
         assert [row[0] for row in db.execute("SELECT kind FROM reading_events ORDER BY 1")] == [
             "gloss",
             "note",
         ], "and it was undone with the rest of the backfill"
-        assert db.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 7
+        assert (
+            db.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
+            == LATEST_SCHEMA_VERSION
+        )
         db.execute("INSERT INTO reading_events VALUES ('open', 'p1', '2026-12-19', 1.0)")
 
 
@@ -727,15 +726,7 @@ def test_version_5_never_keeps_the_library_from_opening(
         assert db.execute("SELECT COUNT(*) FROM reading_events").fetchone()[0] == 0, (
             "the anchor written before the failure was undone with the rest"
         )
-        assert [row[0] for row in db.execute("SELECT version FROM schema_migrations")] == [
-            1,
-            2,
-            3,
-            4,
-            5,
-            6,
-            7,
-        ]
+        assert [row[0] for row in db.execute("SELECT version FROM schema_migrations")] == NUMBERS
 
 
 # --- Version 7: reading time ----------------------------------------------------------------
@@ -755,10 +746,10 @@ def test_a_library_at_6_runs_only_7_and_keeps_what_it_read(
         six = db.execute("SELECT version, name, applied_at FROM schema_migrations").fetchall()
         events = db.execute("SELECT * FROM reading_events").fetchall()
 
-        assert run_schema_migrations(db) == 7
+        assert run_schema_migrations(db) == LATEST_SCHEMA_VERSION
         ledger = db.execute("SELECT version, name, applied_at FROM schema_migrations").fetchall()
         assert ledger[:6] == six, "1 to 6 are not run again"
-        assert [row[:2] for row in ledger[6:]] == [(7, "v7_reading_time")]
+        assert [row[:2] for row in ledger[6:]] == ALL[6:]
         assert db.execute("SELECT * FROM reading_events").fetchall() == events
         assert db.execute("SELECT COUNT(*) FROM reading_time").fetchone()[0] == 0, "no guesses"
         origin, started = db.execute(
@@ -766,5 +757,45 @@ def test_a_library_at_6_runs_only_7_and_keeps_what_it_read(
         ).fetchone()
         assert len(origin) == 32 and started > DAY
         assert db.execute("SELECT COUNT(*) FROM reading_time_origin").fetchone()[0] == 1
-        assert run_schema_migrations(db) == 7
+        assert run_schema_migrations(db) == LATEST_SCHEMA_VERSION
         assert db.execute("SELECT origin FROM reading_time_origin").fetchall() == [(origin,)]
+
+
+# --- Version 9: places in flowing documents -------------------------------------------------
+
+
+def test_a_library_at_8_runs_only_9_and_its_places_stay_pdf_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with closing(sqlite3.connect(tmp_path / "v8.sqlite3")) as db:
+        up_to_eight = tuple(m for m in schema_migrations.MIGRATIONS if m[0] <= 8)
+        monkeypatch.setattr(schema_migrations, "MIGRATIONS", up_to_eight)
+        monkeypatch.setattr(schema_migrations, "LATEST_SCHEMA_VERSION", 8)
+        assert run_schema_migrations(db) == 8
+        monkeypatch.undo()
+        db.execute(
+            "INSERT INTO reading_positions VALUES ('p1', ?, 3, 0.25, 1.25, 100.0)", ("a" * 64,)
+        )
+        db.commit()
+        eight = db.execute("SELECT version, name, applied_at FROM schema_migrations").fetchall()
+
+        assert run_schema_migrations(db) == LATEST_SCHEMA_VERSION
+        ledger = db.execute("SELECT version, name, applied_at FROM schema_migrations").fetchall()
+        assert ledger[:8] == eight, "1 to 8 are not run again"
+        assert [row[:2] for row in ledger[8:]] == ALL[8:]
+        db.row_factory = sqlite3.Row
+        rows = [dict(row) for row in db.execute("SELECT * FROM reading_positions")]
+        assert rows == [
+            {
+                "paper_id": "p1",
+                "source_sha256": "a" * 64,
+                "page_index": 3,
+                "fraction": 0.25,
+                "zoom": 1.25,
+                "updated_at": 100.0,
+                "locator_kind": "pdf_page",
+                "block_id": "",
+            }
+        ]
+        assert run_schema_migrations(db) == LATEST_SCHEMA_VERSION, "running again changes nothing"
+        assert [dict(row) for row in db.execute("SELECT * FROM reading_positions")] == rows

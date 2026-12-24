@@ -11,35 +11,22 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
-from pydantic_ai import Agent
-from pydantic_ai.exceptions import UsageLimitExceeded
-from pydantic_ai.messages import (
-    ModelMessage,
-    ModelRequest,
-    ModelResponse,
-    TextPart,
-    UserPromptPart,
-)
-from pydantic_ai.usage import UsageLimits
 
 from xuntu.agent.registry import (
     ActionProposal,
+    AgentSkillPack,
     AgentTurnDeps,
     PiAgentRegistry,
     ToolTraceItem,
 )
-from xuntu.agent.tools_discovery import LITERATURE_DISCOVERY_PACK
-from xuntu.agent.tools_formula import FORMULA_RENDERING_PACK
-from xuntu.agent.tools_library import LIBRARY_CORE_PACK
-from xuntu.agent.tools_pi_mentor import PI_MENTOR_PACK
-from xuntu.agent.tools_rss import RSS_SUBSCRIPTIONS_PACK
 from xuntu.core.ai_provider import (
     AIProviderError,
+    ModelConnection,
     _is_stream_unsupported_error,
     build_pydantic_ai_model,
     describe_transient_error,
@@ -51,8 +38,13 @@ from xuntu.core.ai_provider import (
 )
 from xuntu.core.errors import DomainError
 from xuntu.core.locale import answer_in_locale
-from xuntu.core.paper_types import PublicPaper
+from xuntu.core.paper_types import PaperRecord, PublicPaper
 from xuntu.core.settings import SettingsStore
+
+if TYPE_CHECKING:  # pydantic-ai loads on the first agent turn, not at startup.
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelMessage
+    from pydantic_ai.usage import UsageLimits
 
 PI_AGENT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_sessions (
@@ -132,24 +124,52 @@ class CreateSessionBody(BaseModel):
     title: str = Field(default="新对话", max_length=120)
 
 
+class TopicFrameRef(BaseModel):
+    """The canvas frame a turn is asked from, to fill it (#57)."""
+
+    model_config = ConfigDict(extra="forbid")
+    space_id: str = Field(min_length=1, max_length=200)
+    frame_id: str = Field(min_length=1, max_length=64)
+
+
 class ChatRequestBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     session_id: str | None = Field(default=None, max_length=64)
     message: str = Field(min_length=1, max_length=4000)
     current_paper_id: str | None = Field(default=None, max_length=128)
+    topic_frame: TopicFrameRef | None = None
+
+
+class ConfirmBody(BaseModel):
+    """Which of a proposal's items to write; without it, all of them (#57)."""
+
+    model_config = ConfigDict(extra="forbid")
+    keep: list[str] = Field(max_length=200)
+
+
+def _default_packs() -> list[AgentSkillPack]:
+    from xuntu.agent.tools_discovery import LITERATURE_DISCOVERY_PACK
+    from xuntu.agent.tools_formula import FORMULA_RENDERING_PACK
+    from xuntu.agent.tools_library import LIBRARY_CORE_PACK
+    from xuntu.agent.tools_pi_mentor import PI_MENTOR_PACK
+    from xuntu.agent.tools_rss import RSS_SUBSCRIPTIONS_PACK
+    from xuntu.agent.tools_topic_canvas import TOPIC_CANVAS_PACK
+
+    return [
+        LIBRARY_CORE_PACK,
+        LITERATURE_DISCOVERY_PACK,
+        RSS_SUBSCRIPTIONS_PACK,
+        PI_MENTOR_PACK,
+        FORMULA_RENDERING_PACK,
+        TOPIC_CANVAS_PACK,
+    ]
 
 
 def build_default_registry() -> PiAgentRegistry:
-    registry = PiAgentRegistry()
-    registry.register(LIBRARY_CORE_PACK)
-    registry.register(LITERATURE_DISCOVERY_PACK)
-    registry.register(RSS_SUBSCRIPTIONS_PACK)
-    registry.register(PI_MENTOR_PACK)
-    registry.register(FORMULA_RENDERING_PACK)
-    return registry
+    return PiAgentRegistry(defaults=_default_packs)
 
 
-def _resolve_agent_model_config(settings_values: dict[str, Any]) -> dict[str, Any]:
+def _resolve_agent_model_config(settings_values: dict[str, Any]) -> ModelConnection:
     """Resolve PI Agent model config cleanly through shared role resolution."""
     try:
         return resolve_role_model_config(settings_values, "agent")
@@ -165,18 +185,44 @@ def _session_title_from_message(message: str) -> str:
 
 
 def _row_to_proposal(row: sqlite3.Row) -> ActionProposal:
+    payload = json.loads(row["payload_json"])
+    # Before #94 this was a number (the version of all categories), which is nothing to compare.
+    version = payload.pop("base_version", None)
     return ActionProposal(
         proposal_id=row["id"],
         session_id=row["session_id"],
         action_type=row["action_type"],
         title=row["title"],
         summary=row["summary"],
-        payload=json.loads(row["payload_json"]),
+        payload=payload,
         status=row["status"],
         created_at=float(row["created_at"]),
         resolved_at=float(row["resolved_at"]) if row["resolved_at"] is not None else None,
         result=json.loads(row["result_json"]) if row["result_json"] else None,
         error=row["error"],
+        base_version=version if isinstance(version, str) else None,
+    )
+
+
+def _insert_proposal(db: sqlite3.Connection, proposal: ActionProposal) -> None:
+    db.execute(
+        """
+        INSERT INTO agent_proposals (
+            id, session_id, action_type, title, summary,
+            payload_json, status, result_json, error, created_at, resolved_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?, NULL)
+        """,
+        (
+            proposal.proposal_id,
+            proposal.session_id,
+            proposal.action_type,
+            proposal.title,
+            proposal.summary,
+            json.dumps(
+                {**proposal.payload, "base_version": proposal.base_version}, ensure_ascii=False
+            ),
+            proposal.created_at,
+        ),
     )
 
 
@@ -228,7 +274,7 @@ class PiAgentService:
         connect: Callable[[], sqlite3.Connection],
         data_root: Callable[[], Path],
         settings: SettingsStore,
-        get_paper: Callable[[str], dict[str, Any]],
+        get_paper: Callable[[str], PaperRecord],
         public: PublicPaper,
         web_importer: Any | None = None,
         registry: PiAgentRegistry | None = None,
@@ -252,6 +298,8 @@ class PiAgentService:
         self._schema_root: Path | None = None
 
     def _turn_usage_limits(self) -> UsageLimits:
+        from pydantic_ai.usage import UsageLimits
+
         return UsageLimits(
             request_limit=self._request_limit,
             tool_calls_limit=self._tool_calls_limit,
@@ -279,19 +327,10 @@ class PiAgentService:
 
         config = _resolve_agent_model_config(self._settings.read()["values"])
         try:
-            model, http_client, _meta = build_pydantic_ai_model(
-                provider=config["provider"],
-                model_name=config["model_name"],
-                base_url=config["base_url"],
-                timeout=config["timeout"],
-                use_proxy=config["use_proxy"],
-                scope=config["scope"],
-                role="agent",
-                profile_id=config.get("profile_id"),
-            )
+            model, http_client, _meta = build_pydantic_ai_model(config)
         except AIProviderError as exc:
             raise PiAgentError(str(exc)) from exc
-        label = f"{config['provider']}:{config['model_name']}"
+        label = f"{config.provider}:{config.model_name}"
         return model, http_client, label
 
     @property
@@ -311,9 +350,9 @@ class PiAgentService:
         else:
             try:
                 config = _resolve_agent_model_config(self._settings.read()["values"])
-                model_label = f"{config['provider']}:{config['model_name']}"
-                profile_id = config.get("profile_id")
-                profile_name = config.get("profile_name")
+                model_label = f"{config.provider}:{config.model_name}"
+                profile_id = config.profile_id
+                profile_name = config.profile_name
                 configured = True
             except PiAgentError as exc:
                 error = str(exc)
@@ -423,41 +462,12 @@ class PiAgentService:
         with_proposal_writer: bool = False,
         on_trace: Callable[[ToolTraceItem], None] | None = None,
         user_prompt: str = "",
+        topic_frame: dict[str, Any] | None = None,
     ) -> AgentTurnDeps:
-        def persist_proposal(
-            action_type: str, title: str, summary: str, payload: dict[str, Any]
-        ) -> ActionProposal:
-            now = time.time()
-            pid = f"prop_{uuid.uuid4().hex[:16]}"
+        def persist_proposal(proposal: ActionProposal) -> None:
             with closing(self._connect()) as db, db:
                 db.execute("BEGIN IMMEDIATE")
-                db.execute(
-                    """
-                    INSERT INTO agent_proposals (
-                        id, session_id, action_type, title, summary,
-                        payload_json, status, result_json, error, created_at, resolved_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?, NULL)
-                    """,
-                    (
-                        pid,
-                        session_id,
-                        action_type,
-                        title,
-                        summary,
-                        json.dumps(payload, ensure_ascii=False),
-                        now,
-                    ),
-                )
-            return ActionProposal(
-                proposal_id=pid,
-                session_id=session_id,
-                action_type=action_type,
-                title=title,
-                summary=summary,
-                payload=payload,
-                status="pending",
-                created_at=now,
-            )
+                _insert_proposal(db, proposal)
 
         return AgentTurnDeps(
             session_id=session_id,
@@ -467,11 +477,14 @@ class PiAgentService:
             public=self._public,
             web_importer=self._web_importer,
             user_prompt=user_prompt,
+            topic_frame=topic_frame,
             persist_proposal=persist_proposal if with_proposal_writer else None,
             trace=_HookedTraceList(on_trace) if on_trace is not None else [],
         )
 
     def _load_history(self, db: sqlite3.Connection, session_id: str) -> list[ModelMessage]:
+        from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+
         rows = db.execute(
             """
             SELECT role, content
@@ -490,7 +503,35 @@ class PiAgentService:
                 history.append(ModelResponse(parts=[TextPart(content=row["content"])]))
         return history
 
-    def _build_instructions(self, current_paper_id: str | None) -> str:
+    def fill_context(self, topic_frame: TopicFrameRef | None) -> dict[str, Any] | None:
+        """The frame a fill turn is for (#57); said before the model is asked when it is gone."""
+        if topic_frame is None:
+            return None
+        from xuntu.agent.tools_topic_canvas import GONE_FRAME, frame_context
+
+        with closing(self._connect()) as db:
+            found = frame_context(db, topic_frame.space_id, topic_frame.frame_id)
+        if found is None:
+            raise PiAgentError(GONE_FRAME)
+        return found
+
+    def _bind(self, agent: Agent[AgentTurnDeps, str], fill: dict[str, Any] | None) -> None:
+        """A fill turn has the library and the fill tool only; any other turn all but the latter."""
+        from xuntu.agent.tools_topic_canvas import FILL_PACKS
+
+        if fill is not None:
+            self._registry.bind_tools(agent, FILL_PACKS)
+            return
+        others = [p.pack_id for p in self._registry.packs() if p.pack_id != "topic_canvas"]
+        self._registry.bind_tools(agent, others)
+
+    def _build_instructions(
+        self, current_paper_id: str | None, fill: dict[str, Any] | None = None
+    ) -> str:
+        if fill is not None:
+            from xuntu.agent.tools_topic_canvas import fill_instructions
+
+            return f"{_BASE_INSTRUCTIONS}\n{fill_instructions(fill)}"
         if not current_paper_id:
             return _BASE_INSTRUCTIONS
         try:
@@ -572,23 +613,7 @@ class PiAgentService:
                     )
 
             for prop in deps.proposals:
-                db.execute(
-                    """
-                    INSERT INTO agent_proposals (
-                        id, session_id, action_type, title, summary,
-                        payload_json, status, result_json, error, created_at, resolved_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?, NULL)
-                    """,
-                    (
-                        prop.proposal_id,
-                        active_sid,
-                        prop.action_type,
-                        prop.title,
-                        prop.summary,
-                        json.dumps(prop.payload, ensure_ascii=False),
-                        prop.created_at,
-                    ),
-                )
+                _insert_proposal(db, prop)
 
             db.execute(
                 """
@@ -687,30 +712,38 @@ class PiAgentService:
         session_id: str | None,
         message: str,
         current_paper_id: str | None = None,
+        topic_frame: TopicFrameRef | None = None,
     ) -> dict[str, Any]:
         prompt = message.strip()
         if not prompt:
             raise HTTPException(422, "消息内容不能为空")
 
+        fill = self.fill_context(topic_frame)
         model, http_client, model_label = self._resolve_model()
         try:
             active_sid, history, needs_title_update, is_new_session = self._prepare_turn_session(
                 prompt, session_id
             )
 
+            from pydantic_ai import Agent
+            from pydantic_ai.exceptions import UsageLimitExceeded
+
             agent: Agent[AgentTurnDeps, str] = Agent(
                 model=model,
                 deps_type=AgentTurnDeps,
-                instructions=answer_in_locale(self._build_instructions(current_paper_id)),
+                instructions=answer_in_locale(self._build_instructions(current_paper_id, fill)),
             )
-            self._registry.bind_tools(agent)
+            self._bind(agent, fill)
             started_at = time.time()
             last_deps: AgentTurnDeps | None = None
 
             def _make_deps() -> AgentTurnDeps:
                 nonlocal last_deps
                 created = self._build_turn_deps(
-                    session_id=active_sid, with_proposal_writer=False, user_prompt=prompt
+                    session_id=active_sid,
+                    with_proposal_writer=False,
+                    user_prompt=prompt,
+                    topic_frame=fill,
                 )
                 last_deps = created
                 return created
@@ -808,13 +841,17 @@ class PiAgentService:
         needs_title_update: bool,
         is_new_session: bool,
         current_paper_id: str | None,
+        fill: dict[str, Any] | None = None,
     ) -> AsyncIterator[str]:
+        from pydantic_ai import Agent
+        from pydantic_ai.exceptions import UsageLimitExceeded
+
         agent: Agent[AgentTurnDeps, str] = Agent(
             model=model,
             deps_type=AgentTurnDeps,
-            instructions=answer_in_locale(self._build_instructions(current_paper_id)),
+            instructions=answer_in_locale(self._build_instructions(current_paper_id, fill)),
         )
-        self._registry.bind_tools(agent)
+        self._bind(agent, fill)
         started_at = time.time()
         queue: asyncio.Queue[tuple[str, Any] | None] = asyncio.Queue()
         loop = asyncio.get_running_loop()
@@ -834,6 +871,7 @@ class PiAgentService:
                         with_proposal_writer=False,
                         on_trace=emit_trace,
                         user_prompt=prompt,
+                        topic_frame=fill,
                     )
                     try:
                         output: Any
@@ -866,6 +904,7 @@ class PiAgentService:
                                         with_proposal_writer=False,
                                         on_trace=emit_trace,
                                         user_prompt=prompt,
+                                        topic_frame=fill,
                                     )
                                     run_res = await agent.run(
                                         prompt,
@@ -1001,11 +1040,13 @@ class PiAgentService:
         session_id: str | None,
         message: str,
         current_paper_id: str | None = None,
+        topic_frame: TopicFrameRef | None = None,
     ) -> AsyncIterator[str]:
         prompt = message.strip()
         if not prompt:
             raise HTTPException(422, "消息内容不能为空")
 
+        fill = self.fill_context(topic_frame)
         model, http_client, model_label = self._resolve_model()
         try:
             active_sid, history, needs_title_update, is_new_session = self._prepare_turn_session(
@@ -1026,10 +1067,11 @@ class PiAgentService:
             needs_title_update=needs_title_update,
             is_new_session=is_new_session,
             current_paper_id=current_paper_id,
+            fill=fill,
         ):
             yield frame
 
-    def confirm_proposal(self, proposal_id: str) -> dict[str, Any]:
+    def confirm_proposal(self, proposal_id: str, keep: list[str] | None = None) -> dict[str, Any]:
         with self._proposal_lock:
             with closing(self._connect()) as db:
                 self._ensure_initialized(db)
@@ -1045,6 +1087,11 @@ class PiAgentService:
 
             deps = self._build_turn_deps(session_id=proposal.session_id)
             now = time.time()
+            if keep is not None:
+                # What the reader kept goes to the executor only; the stored proposal is unchanged.
+                proposal = proposal.model_copy(
+                    update={"payload": {**proposal.payload, "keep": keep}}
+                )
             try:
                 exec_result = self._registry.execute_proposal(deps, proposal)
             except (HTTPException, DomainError) as exc:
@@ -1142,6 +1189,7 @@ def create_pi_agent_router(service: PiAgentService) -> APIRouter:
                 session_id=body.session_id,
                 message=body.message,
                 current_paper_id=body.current_paper_id,
+                topic_frame=body.topic_frame,
             )
         except PiAgentError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -1152,6 +1200,7 @@ def create_pi_agent_router(service: PiAgentService) -> APIRouter:
         if not prompt:
             raise HTTPException(422, "消息内容不能为空")
         try:
+            fill = service.fill_context(body.topic_frame)
             model, http_client, model_label = service._resolve_model()
         except PiAgentError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -1174,6 +1223,7 @@ def create_pi_agent_router(service: PiAgentService) -> APIRouter:
                 needs_title_update=needs_title_update,
                 is_new_session=is_new_session,
                 current_paper_id=body.current_paper_id,
+                fill=fill,
             ),
             media_type="text/event-stream",
             headers={
@@ -1183,8 +1233,8 @@ def create_pi_agent_router(service: PiAgentService) -> APIRouter:
         )
 
     @router.post("/proposals/{proposal_id}/confirm")
-    def confirm_proposal(proposal_id: str) -> dict[str, Any]:
-        return service.confirm_proposal(proposal_id)
+    def confirm_proposal(proposal_id: str, body: ConfirmBody | None = None) -> dict[str, Any]:
+        return service.confirm_proposal(proposal_id, body.keep if body is not None else None)
 
     @router.post("/proposals/{proposal_id}/dismiss")
     def dismiss_proposal(proposal_id: str) -> dict[str, Any]:

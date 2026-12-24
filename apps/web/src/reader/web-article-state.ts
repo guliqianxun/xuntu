@@ -229,6 +229,122 @@ export function blockPlainText(block: WebBlock): string {
   }
 }
 
+/**
+ * The block at the top of the pane and how far into it the top is: in pixels, and as the share of
+ * the block, which stays the same at another width or zoom. Blocks lie one under another, so the
+ * search halves the list instead of measuring all of a long book. A block not on the page stands
+ * for the next one that is.
+ */
+export function blockAtTop(
+  ids: readonly string[],
+  box: (id: string) => { top: number; height: number } | undefined,
+  top: number,
+): { block: string; offset: number; fraction: number } | null {
+  const onPage = (from: number) => {
+    for (let index = from; index < ids.length; index += 1) {
+      const rect = box(ids[index]);
+      if (rect) return { block: ids[index], rect };
+    }
+    return null;
+  };
+  let low = 0;
+  let high = ids.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    const found = onPage(middle);
+    // Nothing on the page from here on counts as below the top, so the halving stays in order.
+    if (!found || found.rect.top + found.rect.height > top) high = middle;
+    else low = middle + 1;
+  }
+  const found = onPage(low);
+  if (!found) return null;
+  const offset = top - found.rect.top; // < height: the block reaches below the top
+  return {
+    block: found.block,
+    offset: Math.round(offset),
+    fraction: Math.min(1, Math.max(0, offset / found.rect.height)),
+  };
+}
+
+/**
+ * Character-weighted whole-book reading progress index (#73 Phase 3).
+ * Precomputes cumulative block weights once per snapshot so each scroll sample resolves in O(1)
+ * without measuring off-screen `content-visibility: auto` blocks, while staying invariant across
+ * font-size, line-height, page-width and screen-width reflows.
+ */
+export function createFlowProgressionIndex(blocks: readonly WebBlock[]) {
+  const indexById = new Map<string, number>();
+  const prefix = new Float64Array(blocks.length);
+  const weights = new Float64Array(blocks.length);
+  let total = 0;
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i];
+    indexById.set(block.block_id, i);
+    prefix[i] = total;
+    const weight = Math.max(16, blockPlainText(block).length);
+    weights[i] = weight;
+    total += weight;
+  }
+  return {
+    total,
+    indexOf: (blockId: string) => indexById.get(blockId),
+    at(blockId: string, fraction: number, atBottom = false): number {
+      if (!blocks.length) return 0;
+      if (atBottom) return 1;
+      const idx = indexById.get(blockId);
+      if (idx === undefined || total <= 0) return 0;
+      const clamped = Math.min(1, Math.max(0, Number.isFinite(fraction) ? fraction : 0));
+      if (idx === 0 && clamped === 0) return 0;
+      return Math.min(1, Math.max(0, (prefix[idx] + clamped * weights[idx]) / total));
+    },
+  };
+}
+
+/**
+ * Binary-searches sorted heading block indices in O(log H) to find the active chapter without
+ * scanning off-screen heading DOM rects (#73 Phase 3).
+ */
+export function activeHeadingIndex(
+  headingBlockIndices: readonly number[],
+  topBlockIndex: number,
+  nextWithinLookahead = false,
+): number {
+  if (!headingBlockIndices.length) return 0;
+  let low = 0;
+  let high = headingBlockIndices.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (headingBlockIndices[mid] <= topBlockIndex) low = mid + 1;
+    else high = mid;
+  }
+  const current = Math.max(0, low - 1);
+  if (nextWithinLookahead && current + 1 < headingBlockIndices.length) {
+    return current + 1;
+  }
+  return current;
+}
+
+/** O(1) intrinsic block height estimate for `contain-intrinsic-size` on deferred blocks. */
+export function estimateWebBlockHeight(block: WebBlock): number {
+  switch (block.kind) {
+    case 'heading':
+      return block.level <= 2 ? 58 : 44;
+    case 'paragraph':
+    case 'blockquote':
+      return Math.max(44, Math.min(560, Math.ceil(Math.max(1, block.text.length) / 42) * 28 + 12));
+    case 'code_block':
+      return Math.max(68, Math.min(640, block.lines.length * 22 + 44));
+    case 'list':
+      return Math.max(52, Math.min(560, block.items.length * 30 + 16));
+    case 'table':
+      return Math.max(88, Math.min(600, (block.rows.length + 1) * 34 + 24));
+    case 'math_block':
+      return 76;
+    case 'figure':
+      return 260;
+  }
+}
+
 export function buildWebOutline(blocks: WebBlock[], highlights: WebHighlight[]): WebOutlineEntry[] {
   const headings: { index: number; blockId: string; title: string; level: number }[] = [];
   blocks.forEach((block, index) => {

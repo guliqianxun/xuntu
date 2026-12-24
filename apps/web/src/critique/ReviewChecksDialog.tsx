@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ModalDialog } from '../ui';
 import { loadReviewChecks, saveReviewChecks, type ReviewCheck } from './review';
+import '../ui/library-dialog.css';
 
 /** A row being edited; `id` only keys the row, a new check is sent with key ''. */
 type Draft = ReviewCheck & { id: string };

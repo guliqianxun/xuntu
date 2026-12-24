@@ -74,6 +74,7 @@ export function PaperParsing({ paper, onChanged }: { paper: LibraryPaper; onChan
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [cfg, setCfg] = useState<ParserSettingsSummary | null>(null);
+  const [serverCloud, setServerCloud] = useState(''); // the address the server's environment gives
   const active = ['queued', 'uploading', 'parsing'].includes(paper.state);
   const progress = paper.parse_progress;
   const progressText = formatProgress(progress);
@@ -89,9 +90,14 @@ export function PaperParsing({ paper, onChanged }: { paper: LibraryPaper; onChan
     if (!open) return;
     const controller = new AbortController();
     setError('');
-    api<{ values: ParserSettingsSummary }>('/settings', { signal: controller.signal })
+    api<{ values: ParserSettingsSummary; default_origins?: { xuntu_cloud?: string } }>(
+      '/settings',
+      { signal: controller.signal },
+    )
       .then((value) => {
-        if (!controller.signal.aborted) setCfg(value.values);
+        if (controller.signal.aborted) return;
+        setCfg(value.values);
+        setServerCloud(value.default_origins?.xuntu_cloud ?? '');
       })
       .catch((failure: Error) => {
         if (!controller.signal.aborted) setError(failure.message);
@@ -101,17 +107,18 @@ export function PaperParsing({ paper, onChanged }: { paper: LibraryPaper; onChan
 
   const configuredMode = cfg?.parser_mode || 'local_vlm';
   const configuredVlmProvider = cfg?.vlm_provider || 'openai_compatible';
+  const gateway = cfg?.vlm_url || serverCloud;
   const configuredVlmTarget =
     configuredVlmProvider === 'xuntu_cloud'
-      ? `${cfg?.vlm_url || 'https://api.xuntu.io/v1'} (${cfg?.vlm_model || 'auto'})`
+      ? gateway && `${gateway} (${cfg?.vlm_model || 'auto'})`
       : cfg?.vlm_model && (configuredVlmProvider !== 'openai_compatible' || cfg?.vlm_url)
         ? `${cfg.vlm_url || `pydantic-ai:${configuredVlmProvider}`} (${cfg.vlm_model})`
         : '';
-  const configuredCloudTarget = cfg?.cloud_parse_url?.trim() || 'https://api.xuntu.io';
+  const configuredCloudTarget = cfg?.cloud_parse_url?.trim() || serverCloud;
   const configuredTarget =
     configuredMode === 'cloud_only'
       ? configuredCloudTarget
-      : configuredMode === 'cloud_hybrid'
+      : configuredMode === 'cloud_hybrid' && configuredCloudTarget
         ? configuredVlmTarget
           ? `${configuredCloudTarget}（未命中回退 ${configuredVlmTarget}）`
           : configuredCloudTarget
@@ -288,7 +295,9 @@ export function PaperParsing({ paper, onChanged }: { paper: LibraryPaper; onChan
               configuredTarget &&
               (paper.parser_provider !== configuredMode ||
                 paper.parse_service_url !==
-                  (configuredMode === 'local_vlm' ? cfg?.vlm_url : configuredCloudTarget)) && (
+                  (configuredMode === 'local_vlm' || !configuredCloudTarget
+                    ? cfg?.vlm_url
+                    : configuredCloudTarget)) && (
                 <button
                   type="button"
                   className="button"
@@ -309,7 +318,8 @@ export function PaperParsing({ paper, onChanged }: { paper: LibraryPaper; onChan
                   ? '提交中…'
                   : paper.state === 'error'
                     ? '重试解析'
-                    : configuredMode === 'local_vlm'
+                    : configuredMode === 'local_vlm' ||
+                        (configuredMode === 'cloud_hybrid' && !configuredCloudTarget)
                       ? '启动 VLM 视觉解析'
                       : '启动云端判重解析'}
               </button>

@@ -68,7 +68,8 @@ def test_the_tables_declared_for_bundles_are_the_ones_the_domains_carry() -> Non
 
 
 def test_a_peer_pull_keeps_rows_of_exactly_the_tables_declared_for_it(tmp_path: Path) -> None:
-    """One row about paper `p` in every carried table, cut down as a pulled category is."""
+    """One row about paper `p` (or canvas `p`, filed in `c`) in every carried table, cut down as
+    category `c` is when pulled."""
     from xuntu.migration.registry import DOMAINS, ensure_tables
     from xuntu.migration_sync import keep_only
 
@@ -88,12 +89,16 @@ def test_a_peer_pull_keeps_rows_of_exactly_the_tables_declared_for_it(tmp_path: 
         "session_id": "s",
         "message_id": "m",
         "cited_papers_json": '[{"id": "p"}]',
+        "paper_ids_json": '["p"]',
+        "space_id": "p",
+        "collection_id": "c",
+        "ref_paper_id": "p",
     }
     tables = {name: [{col: about_p.get(col, "x") for col in cols}] for name, cols in columns.items()}
     tables["material_snapshots"][0]["id"] = "snap"
     tables["agent_sessions"][0]["id"] = "s"
     tables["agent_messages"][0]["id"] = "m"
-    keep_only(tables, {"p"})
+    keep_only(tables, {"p"}, {"c"})
     kept = {name for name, rows in tables.items() if rows}
     declared = {name for name, policy in TABLES.items() if policy.in_peer_sync}
     assert kept == declared - CARRIED_AS_FILES

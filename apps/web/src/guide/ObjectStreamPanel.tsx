@@ -1,7 +1,12 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { InlineMathText, MathView } from '../ui/MathView';
 import { RichMarkdownView, type RichCitationRef } from '../ui/RichMarkdownView';
-import type { DocumentMaterialItem, MaterialKind } from '../reader/document-materials';
+import { askSendToCanvas, type ObjectToSend } from '../app/SendToCanvas';
+import {
+  keptMaterialId,
+  type DocumentMaterialItem,
+  type MaterialKind,
+} from '../reader/document-materials';
 import type { NativeAnnotation } from '../reader/paper-reader-state';
 import {
   addCanvasNode,
@@ -31,6 +36,8 @@ import {
 export type { StreamHighlightItem };
 
 export type ObjectStreamPanelProps = {
+  /** Whose notes these are; with it, each can be sent to a topic canvas (#54). */
+  paperId?: string;
   canvas: ObjectCanvasState | undefined;
   /** The document's notes. This is where they are written and shown. */
   notes?: AtomicInboxItem[];
@@ -160,6 +167,7 @@ function sourceBadgeLabel(source: ReadingSource | undefined): string {
 }
 
 export function ObjectStreamPanel({
+  paperId,
   canvas,
   notes = [],
   onNotesChange,
@@ -619,6 +627,12 @@ export function ObjectStreamPanel({
                         >
                           {node ? '白板查看 ↗' : '放入白板'}
                         </button>
+                        {item && paperId && (
+                          <SendButton
+                            disabled={disabled}
+                            take={() => ({ kind: 'note', paperId, objectId: item.id })}
+                          />
+                        )}
                         {card.source && (
                           <button type="button" onClick={() => onOpenSource(card.source!)}>
                             定位 {sourceBadgeLabel(card.source)}
@@ -705,6 +719,16 @@ export function ObjectStreamPanel({
                     >
                       {existingCanvasNode ? '白板查看 ↗' : '放入白板'}
                     </button>
+                    {paperId && (
+                      <SendButton
+                        disabled={disabled}
+                        take={async () => ({
+                          kind: 'material',
+                          paperId,
+                          objectId: await keptMaterialId(paperId, item),
+                        })}
+                      />
+                    )}
                     <button
                       type="button"
                       onClick={() =>
@@ -749,6 +773,12 @@ export function ObjectStreamPanel({
                   >
                     {existingHlNode ? '白板查看 ↗' : '放入白板'}
                   </button>
+                  {paperId && (
+                    <SendButton
+                      disabled={disabled}
+                      take={() => ({ kind: 'highlight', paperId, objectId: hl.id })}
+                    />
+                  )}
                   <button type="button" onClick={() => onOpenSource(hl.source)}>
                     定位 {hl.locationLabel} ↵
                   </button>
@@ -759,5 +789,24 @@ export function ObjectStreamPanel({
         </div>
       )}
     </section>
+  );
+}
+
+/** 「送入专题画布…」 beside 「放入白板」 (#54): the canvas is picked in a popover, nothing here moves. */
+function SendButton({
+  disabled,
+  take,
+}: {
+  disabled: boolean;
+  take: () => ObjectToSend | Promise<ObjectToSend>;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={(event) => askSendToCanvas(event.currentTarget, async () => take())}
+    >
+      送入专题画布…
+    </button>
   );
 }

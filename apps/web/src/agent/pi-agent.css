@@ -809,3 +809,124 @@
     height: 32px;
   }
 }
+
+/* 寻之填框 (#57): the frame this conversation fills, and its proposal's excerpts. */
+.pi-agent-context-pill.is-fill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pi-agent-context-pill.is-fill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pi-agent-context-pill.is-fill button {
+  flex: none;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.pi-agent-fill {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pi-agent-fill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pi-agent-fill-list label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.pi-agent-fill-list label:hover {
+  background: var(--surface-subtle);
+}
+
+.pi-agent-fill-list input {
+  flex: none;
+  margin-top: 3px;
+}
+
+.pi-agent-fill-list li.is-off .pi-agent-fill-body {
+  opacity: 0.55;
+}
+
+.pi-agent-fill-body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pi-agent-fill-body q {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-body);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  quotes: '“' '”';
+}
+
+.pi-agent-fill-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  color: var(--ink-secondary);
+  font-size: var(--text-aux);
+}
+
+.pi-agent-fill-meta span {
+  overflow-wrap: anywhere;
+}
+
+.pi-agent-fill-meta .is-none,
+.pi-agent-fill-note,
+.pi-agent-fill-dropped,
+.pi-agent-fill-why {
+  color: var(--ink-faint);
+  font-size: var(--text-aux);
+}
+
+.pi-agent-fill-dropped,
+.pi-agent-fill-why,
+.pi-agent-fill-what,
+.pi-agent-fill-done {
+  margin: 0;
+}
+
+.pi-agent-fill-what,
+.pi-agent-fill-done {
+  color: var(--ink-secondary);
+  font-size: var(--text-ui);
+}
+
+/* An excerpt's source: a link to the paper, inside the row's label without ticking it. */
+.pi-agent-fill-meta .pi-agent-ext-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}

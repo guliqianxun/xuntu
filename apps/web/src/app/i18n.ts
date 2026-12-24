@@ -25,9 +25,10 @@ let catalog: Catalog = {};
 let serverCatalog: Catalog = {};
 let serverPatterns: { pattern: RegExp; translation: string; names: boolean[] }[] = [];
 
-/** Names in 「」 that are the interface's own: the system field (see fieldLabel). */
+/** Names in 「」 that are the interface's own: the system field (see fieldLabel), and the name a
+ *  frame without a title goes by in what 寻之 says about it (#57). */
 // i18n-ignore
-const OWN_NAMES = new Set(['文献标签']);
+const OWN_NAMES = new Set(['文献标签', '未命名的框']);
 
 export const currentLocale = () => locale;
 export const languageTag = (value: Locale = locale) => (value === 'zh' ? 'zh-CN' : value);

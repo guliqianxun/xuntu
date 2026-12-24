@@ -8,9 +8,9 @@ import sqlite3
 import time
 from collections.abc import Callable
 
-from xuntu.core import reading_events, reading_time, xunzhi_memory
+from xuntu.core import reading_events, reading_time, save_receipts, xunzhi_memory
 
-LATEST_SCHEMA_VERSION: int = 7
+LATEST_SCHEMA_VERSION: int = 11
 MigrationFn = Callable[[sqlite3.Connection], None]
 
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -266,6 +266,154 @@ def _migrate_v7(db: sqlite3.Connection) -> None:
     reading_time.create(db)
 
 
+# Topic canvases across papers (#51): canvases, frames, cards and lines, one row each. Read and
+# written by xuntu.knowledge.topic_spaces.
+TOPIC_SPACES_SCHEMA = (
+    """
+    CREATE TABLE IF NOT EXISTS topic_spaces (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        collection_id TEXT,
+        attrs_json TEXT NOT NULL DEFAULT '{}',
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_topic_spaces_collection ON topic_spaces(collection_id)",
+    """
+    CREATE TABLE IF NOT EXISTS topic_space_frames (
+        space_id TEXT NOT NULL REFERENCES topic_spaces(id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        x REAL NOT NULL,
+        y REAL NOT NULL,
+        width REAL NOT NULL,
+        height REAL NOT NULL,
+        color TEXT,
+        binding_json TEXT NOT NULL DEFAULT '{}',
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL,
+        PRIMARY KEY (space_id, id)
+    )
+    """,
+    # No foreign key on frame_id: SET NULL on a composite key would empty space_id too.
+    """
+    CREATE TABLE IF NOT EXISTS topic_space_items (
+        space_id TEXT NOT NULL REFERENCES topic_spaces(id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        ref_paper_id TEXT,
+        ref_object_id TEXT,
+        label TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        body_markdown TEXT NOT NULL DEFAULT '',
+        x REAL NOT NULL,
+        y REAL NOT NULL,
+        width REAL,
+        height REAL,
+        color TEXT,
+        frame_id TEXT,
+        attrs_json TEXT NOT NULL DEFAULT '{}',
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL,
+        PRIMARY KEY (space_id, id)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_topic_space_items_paper ON topic_space_items(ref_paper_id)",
+    """
+    CREATE TABLE IF NOT EXISTS topic_space_edges (
+        space_id TEXT NOT NULL REFERENCES topic_spaces(id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        from_item_id TEXT NOT NULL,
+        to_item_id TEXT NOT NULL,
+        from_side TEXT,
+        to_side TEXT,
+        kind TEXT NOT NULL,
+        label TEXT NOT NULL DEFAULT '',
+        attrs_json TEXT NOT NULL DEFAULT '{}',
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL,
+        PRIMARY KEY (space_id, id),
+        FOREIGN KEY (space_id, from_item_id)
+            REFERENCES topic_space_items(space_id, id) ON DELETE CASCADE,
+        FOREIGN KEY (space_id, to_item_id)
+            REFERENCES topic_space_items(space_id, id) ON DELETE CASCADE
+    )
+    """,
+)
+
+
+def create_topic_spaces(db: sqlite3.Connection) -> None:
+    """One statement at a time: it runs inside the migration's transaction."""
+    for statement in TOPIC_SPACES_SCHEMA:
+        db.execute(statement)
+
+
+def _migrate_v8(db: sqlite3.Connection) -> None:
+    create_topic_spaces(db)
+
+
+def _migrate_v9(db: sqlite3.Connection) -> None:
+    """A place can be a block of a flowing document (EPUB, web page, Markdown…), not only a PDF
+    page. Places already kept are PDF pages."""
+    _migrate_v3(db)  # a library whose ledger has 3 without the table gets it now
+    columns = _table_columns(db, "reading_positions")
+    if "locator_kind" not in columns:
+        db.execute(
+            "ALTER TABLE reading_positions ADD COLUMN locator_kind TEXT NOT NULL DEFAULT 'pdf_page'"
+        )
+    if "block_id" not in columns:
+        db.execute("ALTER TABLE reading_positions ADD COLUMN block_id TEXT NOT NULL DEFAULT ''")
+
+
+def _migrate_v10(db: sqlite3.Connection) -> None:
+    """What became of the saves open pages numbered, so that a page can ask (#80)."""
+    db.execute(save_receipts.CREATE_TABLE)
+
+
+def loosen_canvas_lines(db: sqlite3.Connection) -> None:
+    """A line may point at a card that is not there (#80): deleting a card no longer deletes its
+    lines, so that a save changes only the rows it names. They do not show until it is back."""
+    pointed = {row[2] for row in db.execute("PRAGMA foreign_key_list(topic_space_edges)")}
+    if "topic_space_items" not in pointed:
+        return  # done already
+    # SQLite cannot drop a foreign key, so the table is made again: all of it or nothing, whether or
+    # not a transaction has begun, and whatever a stop of an earlier try may have left.
+    new = "topic_space_edges_new"  # only until the rename: no table of the library's own
+    db.execute("SAVEPOINT loosen_canvas_lines")
+    db.execute(f"DROP TABLE IF EXISTS {new}")
+    db.execute(
+        f"""
+        CREATE TABLE {new} (
+            space_id TEXT NOT NULL REFERENCES topic_spaces(id) ON DELETE CASCADE,
+            id TEXT NOT NULL,
+            from_item_id TEXT NOT NULL,
+            to_item_id TEXT NOT NULL,
+            from_side TEXT,
+            to_side TEXT,
+            kind TEXT NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            attrs_json TEXT NOT NULL DEFAULT '{{}}',
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            PRIMARY KEY (space_id, id)
+        )
+        """
+    )
+    columns = (
+        "space_id, id, from_item_id, to_item_id, from_side, to_side, kind, label, attrs_json,"
+        " created_at, updated_at"
+    )
+    db.execute(f"INSERT INTO {new} ({columns}) SELECT {columns} FROM topic_space_edges")
+    db.execute("DROP TABLE topic_space_edges")
+    db.execute(f"ALTER TABLE {new} RENAME TO topic_space_edges")
+    db.execute("RELEASE loosen_canvas_lines")
+
+
+def _migrate_v11(db: sqlite3.Connection) -> None:
+    loosen_canvas_lines(db)
+
+
 MIGRATIONS: tuple[tuple[int, str, MigrationFn], ...] = (
     (1, "v1_baseline_ledger", _migrate_v1),
     (2, "v2_indexes_and_compatibility", _migrate_v2),
@@ -274,6 +422,10 @@ MIGRATIONS: tuple[tuple[int, str, MigrationFn], ...] = (
     (5, "v5_reading_events", _migrate_v5),
     (6, "v6_reading_events_open", _migrate_v6),
     (7, "v7_reading_time", _migrate_v7),
+    (8, "v8_topic_spaces", _migrate_v8),
+    (9, "v9_reading_position_blocks", _migrate_v9),
+    (10, "v10_save_receipts", _migrate_v10),
+    (11, "v11_loose_canvas_lines", _migrate_v11),
 )
 
 

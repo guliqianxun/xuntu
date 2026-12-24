@@ -19,13 +19,13 @@ import time
 import uuid
 from collections.abc import Callable
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
-from pydantic_ai import Agent, BinaryContent, ModelSettings
 
 from xuntu.core.ai_provider import (
     AIProviderError,
@@ -34,6 +34,7 @@ from xuntu.core.ai_provider import (
     resolve_role_model_config,
     run_agent_with_stream_retry,
 )
+from xuntu.core.paper_types import PaperRecord
 from xuntu.library.paper_store import open_verified_pdf, source_pdf_path
 from xuntu.parsing.pdf_vector_crop import (
     render_pdf_region_crop_pdf,
@@ -236,6 +237,8 @@ async def recognize_formula_from_png(
     model_override: Any = None,
 ) -> dict[str, str]:
     """Recognize KaTeX-ready LaTeX from a high-resolution formula crop using configured VLM API."""
+    from pydantic_ai import Agent, BinaryContent, ModelSettings
+
     provider: AIProviderKind = settings_values.get("vlm_provider") or "openai_compatible"
     model_name = str(settings_values.get("vlm_model") or "").strip()
 
@@ -252,14 +255,7 @@ async def recognize_formula_from_png(
                 msg = f"尚未配置 VLM 视觉模型：{msg}"
             raise AIProviderError(msg) from error
         model, http_client, meta = build_pydantic_ai_model(
-            provider=resolved["provider"],
-            model_name=resolved["model_name"],
-            base_url=resolved["base_url"],
-            timeout=min(max(int(resolved["timeout"]), 15), 120),
-            use_proxy=bool(resolved["use_proxy"]),
-            scope="vlm",
-            role="vlm",
-            profile_id=resolved.get("profile_id"),
+            replace(resolved, timeout=min(max(resolved.timeout, 15), 120))
         )
 
     try:
@@ -342,7 +338,7 @@ def create_figure_editor_router(
     *,
     data_root: Callable[[], Path],
     connect: Callable[[], sqlite3.Connection],
-    get_paper: Callable[[str], dict[str, Any]],
+    get_paper: Callable[[str], PaperRecord],
     settings: Any = None,
     formula_ocr_runner: Callable[..., Any] | None = None,
     bbox_refiner: Callable[..., Any] | None = None,

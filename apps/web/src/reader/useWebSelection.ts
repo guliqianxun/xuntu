@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReadingSource } from '../guide/reading-guide';
-import { HIGHLIGHT_COLORS } from './highlight-editor-state';
 import type { InkTool } from './PdfInkLayer';
 import {
   computeDomOffsets,
@@ -17,41 +16,37 @@ import {
 
 /**
  * Selection capture for the web reader: DOM text selections (mouse and coarse-pointer),
- * code-line ranges, whole-block anchors, the context-menu model and the H / Enter / Esc
- * shortcuts. Turning a selection into a saved highlight stays with the caller.
+ * code-line ranges, whole-block anchors and the context-menu model. Keyboard shortcuts are
+ * dispatched centrally by `ReaderShell` (#73 Phase 2).
  */
 export function useWebSelection({
   snapshot,
   highlights,
   inkOpen,
   inkTool,
-  shortcutsSuspended,
   scrollRef,
   blockElsRef,
   onSelectHighlight,
-  onCreateHighlight,
-  onTranslate,
-  onLookup,
-  onKeepGloss,
 }: {
   snapshot: WebSnapshot | null;
   highlights: WebHighlight[];
   inkOpen: boolean;
   inkTool: InkTool;
-  shortcutsSuspended: boolean;
   scrollRef: { current: HTMLDivElement | null };
   blockElsRef: { current: Map<string, HTMLElement> };
   onSelectHighlight: (id: string) => void;
-  onCreateHighlight: (color: string, openComment?: boolean) => void;
-  onTranslate: () => void;
-  onLookup: () => void;
-  onKeepGloss: () => void;
 }) {
   const [selection, setSelection] = useState<WebSelectionDraft | null>(null);
   const [contextMenu, setContextMenu] = useState<WebContextMenuModel | null>(null);
   const [codeLineAnchor, setCodeLineAnchor] = useState<{ blockId: string; line: number } | null>(
     null,
   );
+
+  const clearSelection = useCallback(() => {
+    setSelection(null);
+    setContextMenu(null);
+    setCodeLineAnchor(null);
+  }, []);
 
   const computePopoverPlacement = useCallback(
     (rect: DOMRect | null): { left: number; top: number } | undefined => {
@@ -190,98 +185,72 @@ export function useWebSelection({
     }
   }
 
-  function handleCodeLineClick(block: Extract<WebBlock, { kind: 'code_block' }>, lineNo: number) {
-    if (inkOpen && inkTool !== 'select') return;
-    let startLine = lineNo;
-    let endLine = lineNo;
-    if (codeLineAnchor && codeLineAnchor.blockId === block.block_id) {
-      startLine = Math.min(codeLineAnchor.line, lineNo);
-      endLine = Math.max(codeLineAnchor.line, lineNo);
-      setCodeLineAnchor(null);
-    } else {
-      setCodeLineAnchor({ blockId: block.block_id, line: lineNo });
-    }
-    const fullText = block.code;
-    let charStart = 0;
-    for (let idx = 0; idx < startLine - 1; idx += 1) {
-      charStart += block.lines[idx].length + 1;
-    }
-    let charEnd = charStart;
-    for (let idx = startLine - 1; idx < endLine; idx += 1) {
-      charEnd += block.lines[idx].length + (idx < endLine - 1 ? 1 : 0);
-    }
-    const blockRect = blockElsRef.current.get(block.block_id)?.getBoundingClientRect() || null;
-    setContextMenu(null);
-    setSelection({
-      blockId: block.block_id,
-      start: charStart,
-      end: charEnd,
-      fullText,
-      quote: fullText.slice(charStart, charEnd),
-      kind: 'text',
-      lineRange: [startLine, endLine],
-      placement: computePopoverPlacement(blockRect),
-    });
-  }
-
-  const selectionShortcutRef = useRef<(event: KeyboardEvent) => void>(() => {});
-  selectionShortcutRef.current = (event: KeyboardEvent) => {
-    const target = event.target as HTMLElement | null;
-    if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      if (contextMenu) {
-        setContextMenu(null);
-      } else {
-        setSelection(null);
+  const handleCodeLineClick = useCallback(
+    (block: Extract<WebBlock, { kind: 'code_block' }>, lineNo: number) => {
+      if (inkOpen && inkTool !== 'select') return;
+      let startLine = lineNo;
+      let endLine = lineNo;
+      if (codeLineAnchor && codeLineAnchor.blockId === block.block_id) {
+        startLine = Math.min(codeLineAnchor.line, lineNo);
+        endLine = Math.max(codeLineAnchor.line, lineNo);
         setCodeLineAnchor(null);
+      } else {
+        setCodeLineAnchor({ blockId: block.block_id, line: lineNo });
       }
-    } else if (selection && event.key.toLowerCase() === 'h' && !event.ctrlKey && !event.metaKey) {
-      event.preventDefault();
-      onCreateHighlight(HIGHLIGHT_COLORS[0].color);
-    } else if (selection && event.key === 'Enter' && !event.ctrlKey && !event.metaKey) {
-      event.preventDefault();
-      onCreateHighlight(HIGHLIGHT_COLORS[0].color, true);
-    } else if (selection && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      // 译 / 查 / 留: each is a no-op when there is nothing to translate or keep.
-      if (event.key.toLowerCase() === 't') onTranslate();
-      else if (event.key.toLowerCase() === 'f') onLookup();
-      else if (event.key.toLowerCase() === 'l') onKeepGloss();
-    }
-  };
+      const fullText = block.code;
+      let charStart = 0;
+      for (let idx = 0; idx < startLine - 1; idx += 1) {
+        charStart += block.lines[idx].length + 1;
+      }
+      let charEnd = charStart;
+      for (let idx = startLine - 1; idx < endLine; idx += 1) {
+        charEnd += block.lines[idx].length + (idx < endLine - 1 ? 1 : 0);
+      }
+      const blockRect = blockElsRef.current.get(block.block_id)?.getBoundingClientRect() || null;
+      setContextMenu(null);
+      setSelection({
+        blockId: block.block_id,
+        start: charStart,
+        end: charEnd,
+        fullText,
+        quote: fullText.slice(charStart, charEnd),
+        kind: 'text',
+        lineRange: [startLine, endLine],
+        placement: computePopoverPlacement(blockRect),
+      });
+    },
+    [inkOpen, inkTool, codeLineAnchor, blockElsRef, computePopoverPlacement],
+  );
 
-  const hasActiveInteraction = (Boolean(selection) || Boolean(contextMenu)) && !shortcutsSuspended;
-  useEffect(() => {
-    if (!hasActiveInteraction) return;
-    const handler = (event: KeyboardEvent) => selectionShortcutRef.current(event);
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [hasActiveInteraction]);
-
-  function selectBlockAnchor(
-    block: Extract<WebBlock, { kind: 'math_block' | 'table' | 'figure' }>,
-    kind: 'equation' | 'table' | 'figure',
-  ) {
-    const fullText = blockPlainText(block);
-    const blockRect = blockElsRef.current.get(block.block_id)?.getBoundingClientRect() || null;
-    setContextMenu(null);
-    setSelection({
-      blockId: block.block_id,
-      start: 0,
-      end: fullText.length,
-      fullText,
-      quote: fullText || block.block_id,
-      kind,
-      placement: computePopoverPlacement(blockRect),
-    });
-  }
+  const selectBlockAnchor = useCallback(
+    (
+      block: Extract<WebBlock, { kind: 'math_block' | 'table' | 'figure' }>,
+      kind: 'equation' | 'table' | 'figure',
+    ) => {
+      const fullText = blockPlainText(block);
+      const blockRect = blockElsRef.current.get(block.block_id)?.getBoundingClientRect() || null;
+      setContextMenu(null);
+      setSelection({
+        blockId: block.block_id,
+        start: 0,
+        end: fullText.length,
+        fullText,
+        quote: fullText || block.block_id,
+        kind,
+        placement: computePopoverPlacement(blockRect),
+      });
+    },
+    [blockElsRef, computePopoverPlacement],
+  );
 
   return {
     selection,
     setSelection,
     contextMenu,
     setContextMenu,
+    codeLineAnchor,
     setCodeLineAnchor,
+    clearSelection,
     handleTextMouseUp,
     handleContextMenu,
     handleCodeLineClick,

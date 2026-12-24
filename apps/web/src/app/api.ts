@@ -3,8 +3,10 @@ import { localizeResponse, serverText } from './i18n.ts';
 export class ApiError extends Error {
   readonly status: number;
   readonly detail: unknown;
+  /** The rows a refused save names, by table, and why (#80). */
+  readonly rows: Record<string, { id: string; message: string }[]>;
 
-  constructor(status: number, detail: unknown) {
+  constructor(status: number, detail: unknown, rows: ApiError['rows'] = {}) {
     const message =
       typeof detail === 'string'
         ? detail
@@ -17,6 +19,7 @@ export class ApiError extends Error {
     super(serverText(message));
     this.status = status;
     this.detail = detail;
+    this.rows = rows;
   }
 }
 
@@ -27,7 +30,7 @@ async function request<T>(path: string, options: RequestInit | undefined, locali
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({ detail: `请求失败 (${response.status})` }));
-    throw new ApiError(response.status, body.detail);
+    throw new ApiError(response.status, body.detail, body.rows);
   }
   if (response.status === 204) return undefined as T;
   const body: T = await response.json();

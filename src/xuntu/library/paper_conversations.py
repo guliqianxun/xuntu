@@ -21,6 +21,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from xuntu.core.paper_types import PaperRecord
 from xuntu.library.paper_critique import quote_and_place
 from xuntu.library.paper_hierarchy import table_exists
 
@@ -127,7 +128,7 @@ class LinkBody(BaseModel):
 
 
 def create_conversations_router(
-    *, connect: Callable[[], sqlite3.Connection], get_paper: Callable[[str], dict]
+    *, connect: Callable[[], sqlite3.Connection], get_paper: Callable[[str], PaperRecord]
 ) -> APIRouter:
     router = APIRouter(prefix="/api/papers/{ident}/conversations")
 

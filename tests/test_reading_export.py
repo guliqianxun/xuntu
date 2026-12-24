@@ -309,6 +309,141 @@ def test_closed_wal_drift_refuses_export(paper_reader, monkeypatch):
     assert client.get(URL).status_code == 409
 
 
+def _during_the_copy(monkeypatch, name, happens):
+    """Do this right after the file called `name` was copied for reading, the first time."""
+    original, waiting = reading_export.shutil.copyfile, [happens]
+
+    def copy(source, target):
+        original(source, target)
+        if waiting and source.name == name:
+            waiting.pop()()
+
+    monkeypatch.setattr(reading_export.shutil, "copyfile", copy)
+
+
+@pytest.mark.parametrize("change", ["last one closes", "one opens"])
+def test_a_connection_that_wrote_nothing_does_not_refuse_export(paper_reader, monkeypatch, change):
+    client, paper, _, directory, _ = paper_reader
+    path = directory.parent / "xuntu.sqlite3"
+    wal = directory.parent / "xuntu.sqlite3-wal"
+    with closing(sqlite3.connect(path)) as database:
+        database.execute("PRAGMA journal_mode=WAL")
+    with closing(sqlite3.connect(path, check_same_thread=False)) as other:  # the request's thread
+
+        def look():
+            other.execute("SELECT count(*) FROM papers").fetchone()
+
+        if change == "last one closes":  # SQLite takes the empty -wal and the -shm away with it
+            look()
+        assert wal.exists() == (change == "last one closes")
+        _during_the_copy(monkeypatch, path.name, other.close if wal.exists() else look)
+        response = client.get(URL)
+        assert wal.exists() == (change == "one opens")
+    assert response.status_code == 200, response.text
+    assert response.json()["pdf"]["title"] == paper["title"]
+
+
+def _coarse_clock(monkeypatch):
+    """Two writes within one tick of the file system's clock leave the same times."""
+    original = reading_export._file_state
+    monkeypatch.setattr(
+        reading_export,
+        "_file_state",
+        lambda paths: [state and state[:3] for state in original(paths)],
+    )
+
+
+@pytest.mark.parametrize("after", ["stays open", "closes", "empties the -wal"])
+def test_a_write_during_the_copy_still_refuses_export(paper_reader, monkeypatch, after):
+    client, paper, _, directory, _ = paper_reader
+    path = directory.parent / "xuntu.sqlite3"
+    with closing(sqlite3.connect(path)) as database:
+        database.execute("PRAGMA journal_mode=WAL")
+    with closing(sqlite3.connect(path, check_same_thread=False)) as other:  # the request's thread
+
+        def write():
+            other.execute("UPDATE papers SET payload=?", (json.dumps({**paper, "title": "New"}),))
+            other.commit()
+            if after == "closes":
+                other.close()
+            elif after == "empties the -wal":
+                other.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+        _coarse_clock(monkeypatch)
+        _during_the_copy(monkeypatch, path.name, write)
+        assert client.get(URL).status_code == 409
+        again = client.get(URL)
+    assert again.status_code == 200, again.text
+    assert again.json()["pdf"]["title"] == "New"
+
+
+def test_half_of_each_of_two_writes_is_never_exported(paper_reader, monkeypatch):
+    """The first write moves from the -wal into the library while the second takes its place."""
+    client, paper, _, directory, _ = paper_reader
+    path = directory.parent / "xuntu.sqlite3"
+    with closing(sqlite3.connect(path, check_same_thread=False)) as other:  # the request's thread
+        other.execute("PRAGMA journal_mode=WAL")
+
+        def write(title):
+            other.execute("UPDATE papers SET payload=?", (json.dumps({**paper, "title": title}),))
+            other.commit()
+
+        def next_one():
+            other.execute("PRAGMA wal_checkpoint(RESTART)")
+            write("Two")
+
+        write("One")
+        _coarse_clock(monkeypatch)
+        _during_the_copy(monkeypatch, path.name, next_one)
+        size = (directory.parent / "xuntu.sqlite3-wal").stat().st_size
+        assert client.get(URL).status_code == 409
+        assert (directory.parent / "xuntu.sqlite3-wal").stat().st_size == size
+        assert client.get(URL).json()["pdf"]["title"] == "Two"
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal"])
+def test_a_linked_file_beside_the_library_refuses_export(paper_reader, monkeypatch, suffix):
+    client, _, _, directory, _ = paper_reader
+    with closing(sqlite3.connect(directory.parent / "xuntu.sqlite3")) as database:
+        database.execute("PRAGMA journal_mode=WAL")
+    original = reading_export.Path.is_symlink
+    monkeypatch.setattr(  # Windows makes links only for administrators
+        reading_export.Path,
+        "is_symlink",
+        lambda path: path.name == "xuntu.sqlite3" + suffix or original(path),
+    )
+    assert client.get(URL).status_code == 409
+
+
+def test_export_while_connections_open_and_close(paper_reader):
+    client, _, _, directory, _ = paper_reader
+    path = directory.parent / "xuntu.sqlite3"
+    with closing(sqlite3.connect(path)) as database:
+        database.execute("PRAGMA journal_mode=WAL")
+    started, done = Event(), Event()
+    errors = []
+
+    def poll():
+        try:
+            while not done.is_set():
+                with closing(sqlite3.connect(path)) as database:
+                    database.execute("SELECT count(*) FROM papers").fetchone()
+                started.set()
+        except Exception as error:
+            errors.append(error)
+
+    thread = Thread(target=poll)
+    thread.start()
+    try:
+        assert started.wait(5)
+        answers = [client.get(URL).status_code for _ in range(200)]
+    finally:
+        done.set()
+        thread.join()
+    assert errors == []
+    assert answers == [200] * 200
+
+
 def test_export_does_not_deadlock_writer_waiting_for_annotation_lock(paper_reader, monkeypatch):
     client, _, _, directory, _ = paper_reader
     assert save_notes(client, [note("memo")]).status_code == 200

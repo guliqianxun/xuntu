@@ -25,6 +25,8 @@ type Props = {
   /** 朱批: ✗ 错 / ？ 疑 straight onto the highlight. */
   onMarkProblem?: (annotation: NativeAnnotation, severity: ProblemSeverity) => void;
   onDeleteAnnotation: (id: string) => void;
+  /** 「送入专题画布…」 (#54): a selection is kept as a highlight first. */
+  onSendToCanvas?: (at: { x: number; y: number }, annotation: NativeAnnotation | null) => void;
   onDismiss: () => void;
 };
 
@@ -43,6 +45,7 @@ export function PdfContextMenu({
   onFocusAnnotationComment,
   onMarkProblem,
   onDeleteAnnotation,
+  onSendToCanvas,
   onDismiss,
 }: Props) {
   const root = useRef<HTMLDivElement>(null);
@@ -187,6 +190,22 @@ export function PdfContextMenu({
         >
           <span>新建论点</span>
         </button>
+        {onSendToCanvas && (
+          <button
+            type="button"
+            role="menuitem"
+            className="pdf-context-item"
+            title="高亮这段原文，再把这条高亮送入专题画布"
+            disabled={disabled}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => {
+              onSendToCanvas({ x: placement.left, y: placement.top }, null);
+              onDismiss();
+            }}
+          >
+            <span>送入专题画布…</span>
+          </button>
+        )}
       </div>
     );
   }
@@ -301,6 +320,20 @@ export function PdfContextMenu({
       >
         <span>关联到框架</span>
       </button>
+
+      {onSendToCanvas && (
+        <button
+          type="button"
+          role="menuitem"
+          className="pdf-context-item"
+          onClick={() => {
+            onSendToCanvas({ x: placement.left, y: placement.top }, target);
+            onDismiss();
+          }}
+        >
+          <span>送入专题画布…</span>
+        </button>
+      )}
 
       <button
         type="button"

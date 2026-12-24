@@ -22,25 +22,29 @@ from collections.abc import Callable
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from pydantic_ai import Agent, ModelSettings, PromptedOutput
-from pydantic_ai.models import Model
 
 from xuntu.core.ai_provider import (
+    READY_MADE,
     AIProviderError,
+    ModelConnection,
     build_pydantic_ai_model,
     resolve_role_model_config,
 )
 from xuntu.core.locale import answer_in_locale
+from xuntu.core.paper_types import PaperRecord
 from xuntu.knowledge.graph_synthesis import (
     GraphSynthesisError,
     IndexedSourceUnit,
     load_synthesis_sources,
 )
 from xuntu.library.paper_critique import mark_problem
+
+if TYPE_CHECKING:  # pydantic-ai loads on the first model call, not at startup.
+    from pydantic_ai.models import Model
 
 REVIEW_SCHEMA = """
 CREATE TABLE IF NOT EXISTS review_checks (
@@ -66,6 +70,9 @@ CREATE INDEX IF NOT EXISTS paper_review_suggestions_paper ON paper_review_sugges
 # What a new library starts with: clarity (the gateway standard in Paul & Elder's intellectual
 # standards) and the three criteria informal logic uses for any argument (Johnson & Blair:
 # acceptability, relevance, sufficiency). The reader renames, rewrites or replaces them.
+# An import takes a bundle's checks over these only while a library still has them exactly, in
+# this order (migration/domains/reading.py): rewording one makes older libraries count as edited,
+# which keeps their checks and only adds the other side's own.
 DEFAULT_CHECKS = (
     ("clarity", "清晰", "用词、步骤或指代没有解释清楚，读者得猜它的意思。"),
     ("acceptability", "可信", "拿来当理由的说法本身没有依据，或和文中别处对不上。"),
@@ -73,6 +80,7 @@ DEFAULT_CHECKS = (
     ("sufficiency", "充分", "理由是相关的，但撑不起这么强或这么宽的结论。"),
 )
 
+MAX_CHECKS = 10  # what the editor saves, and what an import adds up to
 MAX_FINDINGS = 8
 # ponytail: one pass over the first REVIEW_CHAR_BUDGET characters; review in windows when
 # documents longer than that matter (the stats say how many units were read).
@@ -122,7 +130,7 @@ class CheckBody(BaseModel):
 
 class ChecksBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    checks: list[CheckBody] = Field(min_length=1, max_length=10)
+    checks: list[CheckBody] = Field(min_length=1, max_length=MAX_CHECKS)
 
 
 class AdoptBody(BaseModel):
@@ -165,7 +173,7 @@ def candidates(db: sqlite3.Connection, paper_id: str) -> list[dict[str, Any]]:
     ]
 
 
-def document_units(data_root: Path, paper: dict[str, Any]) -> list[IndexedSourceUnit]:
+def document_units(data_root: Path, paper: PaperRecord) -> list[IndexedSourceUnit]:
     """The document's own blocks in reading order, without the reader's highlights."""
     try:
         loaded = load_synthesis_sources(data_root, paper, max_units=_ALL_UNITS)
@@ -255,25 +263,18 @@ async def _run_review_agent(
     title: str,
     checks: list[dict[str, Any]],
     units: list[IndexedSourceUnit],
-    model_cfg: dict[str, Any],
+    model_cfg: ModelConnection,
     model_override: Model | None,
 ) -> tuple[ReviewOutput, dict[str, Any]]:
+    from pydantic_ai import Agent, ModelSettings, PromptedOutput
+
     http_client = None
     if model_override is not None:
         model: Model = model_override
         meta: dict[str, Any] = {"provider": "override", "model": "override"}
     else:
         try:
-            model, http_client, meta = build_pydantic_ai_model(
-                provider=model_cfg["provider"],
-                model_name=model_cfg["model_name"],
-                base_url=model_cfg["base_url"],
-                timeout=model_cfg["timeout"],
-                use_proxy=model_cfg["use_proxy"],
-                scope=model_cfg["scope"],
-                role="synthesis",
-                profile_id=model_cfg.get("profile_id"),
-            )
+            model, http_client, meta = build_pydantic_ai_model(model_cfg)
         except AIProviderError as error:
             raise ReviewError(str(error)) from error
     agent = Agent(
@@ -281,7 +282,7 @@ async def _run_review_agent(
         output_type=PromptedOutput(ReviewOutput),
         instructions=answer_in_locale(REVIEW_INSTRUCTIONS),
         model_settings=ModelSettings(
-            max_tokens=max(int(model_cfg.get("max_output_tokens", 4096)), 4096),
+            max_tokens=max(model_cfg.max_output_tokens, 4096),
             temperature=0.1,
         ),
         retries=1,
@@ -314,7 +315,7 @@ async def _run_review_agent(
 def review_document(
     *,
     data_root: Path,
-    paper: dict[str, Any],
+    paper: PaperRecord,
     checks: list[dict[str, Any]],
     settings: dict[str, Any],
     model_override: Model | None = None,
@@ -322,7 +323,7 @@ def review_document(
     """Read the document against the checks: (candidates in reading order, stats)."""
     all_units = document_units(data_root, paper)
     units = _within_budget(all_units)
-    model_cfg: dict[str, Any] = {}
+    model_cfg = READY_MADE
     if model_override is None:
         try:
             model_cfg = resolve_role_model_config(settings, "synthesis")
@@ -354,7 +355,7 @@ def create_review_router(
     *,
     data_root: Callable[[], Path],
     connect: Callable[[], sqlite3.Connection],
-    get_paper: Callable[[str], dict],
+    get_paper: Callable[[str], PaperRecord],
     settings: Any,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/papers/{ident}/review")

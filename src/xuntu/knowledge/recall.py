@@ -33,7 +33,7 @@ from typing import Any
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from xuntu.core import xunzhi_memory
+from xuntu.core import paper_records, xunzhi_memory
 from xuntu.core.errors import NotFound
 from xuntu.core.reading_events import GLOSS_COLOR, is_readers_note, note_time
 from xuntu.library.paper_hierarchy import table_exists
@@ -242,12 +242,9 @@ def recall(db: sqlite3.Connection, *, now: float, tz_offset_minutes: int, zotero
     today = datetime.fromtimestamp(now, tz).date()
     quotes = collect(db)
     memory = _memory(db)
-    titles: dict[str, str] = {}
-    for pid, payload in db.execute("SELECT id, payload FROM papers"):
-        try:
-            titles[str(pid)] = str(json.loads(payload).get("title") or pid)
-        except ValueError:
-            continue
+    titles = {
+        pid: paper.get("title") or pid for pid, paper in paper_records.load_all(db).items()
+    }
     quotes = [quote for quote in quotes if quote.paper_id in titles]
     categories_of: dict[str, set[str]] = {}
     if table_exists(db, "local_memberships"):

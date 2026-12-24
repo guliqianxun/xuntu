@@ -4,11 +4,13 @@ This is a portable reading view, not a restore package. The graph is copied as
 stored: a later annotation edit must never replace a note's fixed excerpt.
 """
 
+import filecmp
 import hashlib
 import json
 import re
 import shutil
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,7 +18,9 @@ from tempfile import TemporaryDirectory
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from xuntu.core import paper_records
 from xuntu.core.locale import tr
+from xuntu.core.paper_types import PaperRecord
 from xuntu.knowledge import note_graph
 from xuntu.knowledge.knowledge_types import MergeProposal, Note, NoteLink, Revision
 from xuntu.parsing.web_snapshot import WebSnapshotError, load_verified_web_snapshot
@@ -45,6 +49,7 @@ def _path(root: Path, relative: str) -> Path:
 
 
 def _file_state(paths: list[Path]) -> list[tuple | None]:
+    """How each file is now. An empty one is as good as none: it holds nothing."""
     result = []
     for path in paths:
         if path.is_symlink():
@@ -53,6 +58,8 @@ def _file_state(paths: list[Path]) -> list[tuple | None]:
             stat = path.stat()
             result.append(
                 (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+                if stat.st_size
+                else None
             )
         except FileNotFoundError:
             result.append(None)
@@ -60,38 +67,52 @@ def _file_state(paths: list[Path]) -> list[tuple | None]:
 
 
 def _read_rows(path: Path, statement: str, parameters: tuple = ()) -> list:
+    return _read(path, lambda database: database.execute(statement, parameters).fetchall())
+
+
+def _read[T](path: Path, query: Callable[[sqlite3.Connection], T]) -> T:
     with path.open("rb") as file:
         header = file.read(100)
     if len(header) != 100 or header[:16] != b"SQLite format 3\0":
         raise ValueError("Invalid saved knowledge database")
-    sidecars = [path, *(Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal"))]
+    # Not the -shm: it only indexes the -wal. Any connection makes it, and an empty -wal, on
+    # opening, and the last one to close takes both away, without a word of the library changed.
+    sidecars = [path, *(Path(str(path) + suffix) for suffix in ("-wal", "-journal"))]
+    if Path(str(path) + "-shm").is_symlink():
+        raise ValueError("Linked SQLite sidecar is not supported")
     before = _file_state(sidecars)
     if header[18:20] == b"\x02\x02":
         # SQLite's read-only WAL connections may still update shared-memory read
         # marks. Read a stable copy instead; all SQLite side effects stay in /tmp.
         with TemporaryDirectory(prefix="xuntu-reading-export-") as temporary:
             copied = Path(temporary) / path.name
-            shutil.copyfile(path, copied)
-            if before[1] is not None and before[1][2]:
-                shutil.copyfile(sidecars[1], Path(str(copied) + "-wal"))
-            if _file_state(sidecars) != before:
+            copies = [(path, copied)]
+            if before[1] is not None:
+                copies.append((sidecars[1], Path(str(copied) + "-wal")))
+            for source, copy in copies:
+                shutil.copyfile(source, copy)
+            # Times alone miss a write within one tick of the clock. Files that still read as they
+            # were copied, after the last copy was made, all had this content at one moment.
+            if _file_state(sidecars) != before or not all(
+                filecmp.cmp(source, copy, shallow=False) for source, copy in copies
+            ):
                 raise ValueError("Reading storage changed during export; retry")
-            rows = _query(copied, statement, parameters)
+            found = _query(copied, query)
     elif header[18:20] == b"\x01\x01":
         # Unlike immutable mode, a real read transaction respects concurrent
         # note_graph commits in the default rollback-journal database.
-        rows = _query(path, statement, parameters)
+        found = _query(path, query)
     else:
         raise ValueError("Unsupported SQLite journal format")
-    return rows
+    return found
 
 
-def _query(path: Path, statement: str, parameters: tuple) -> list:
+def _query[T](path: Path, query: Callable[[sqlite3.Connection], T]) -> T:
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as database:
         database.execute("PRAGMA trusted_schema=OFF")
         database.execute("PRAGMA query_only=ON")
         database.execute("BEGIN")
-        return database.execute(statement, parameters).fetchall()
+        return query(database)
 
 
 def _read_graph(path: Path) -> dict:
@@ -182,16 +203,11 @@ def _load_saved_reading_guide(
     }
 
 
-def _web_reading_snapshot(data_root: Path, catalog: Path, ident: str, paper: dict) -> dict:
+def _web_reading_snapshot(data_root: Path, catalog: Path, ident: str, paper: PaperRecord) -> dict:
     from xuntu.knowledge.workbench_store import snapshot_id_for
 
-    digest = paper.get("sha256")
-    if (
-        paper.get("id") != ident
-        or not isinstance(digest, str)
-        or not re.fullmatch(r"[0-9a-f]{64}", digest)
-        or not isinstance(paper.get("title"), str)
-    ):
+    digest = paper.get("sha256") or ""
+    if not re.fullmatch(r"[0-9a-f]{64}", digest) or paper.get("title") is None:
         raise ValueError("Invalid web paper identity")
 
     snap_file = _path(_path(data_root.resolve(), ident), "web_snapshot.json")
@@ -294,27 +310,24 @@ def reading_snapshot(data_root: Path, ident: str) -> dict:
             catalog = _path(data_root.resolve(), "xuntu.sqlite3")
             if not catalog.exists():
                 raise HTTPException(404, "论文库不存在")
-            rows = _read_rows(catalog, "SELECT payload FROM papers WHERE id=?", (ident,))
-            if not rows:
+            here, paper = _read(
+                catalog,
+                lambda database: (
+                    database.execute("SELECT 1 FROM papers WHERE id=?", (ident,)).fetchone(),
+                    paper_records.load(database, ident),
+                ),
+            )
+            if here is None:
                 raise HTTPException(404, "论文不存在")
-            if len(rows) != 1:
-                raise ValueError("Duplicate paper identity")
-            paper = json.loads(rows[0][0])
-            if not isinstance(paper, dict):
+            if paper is None:
                 raise ValueError("Invalid saved paper record")
             if paper.get("media_kind") == "web":
                 return _web_reading_snapshot(data_root, catalog, ident, paper)
-            if not isinstance(paper.get("pdf_info"), dict):
-                raise ValueError("Invalid saved paper record")
-            digest = paper.get("sha256")
-            pages = paper.get("pdf_info", {}).get("pages")
-            if (
-                paper.get("id") != ident
-                or not isinstance(digest, str)
-                or not re.fullmatch(r"[0-9a-f]{64}", digest)
-            ):
+            digest = paper.get("sha256") or ""
+            if not re.fullmatch(r"[0-9a-f]{64}", digest):
                 raise ValueError("Invalid paper identity")
-            if not isinstance(pages, list) or not pages or not isinstance(paper.get("title"), str):
+            pages = paper.get("pdf_info", {}).get("pages")
+            if not isinstance(pages, list) or not pages or paper.get("title") is None:
                 raise ValueError("Invalid saved PDF metadata")
             directory = _path(data_root.resolve(), ident)
             pdf = _path(directory, "source.pdf")

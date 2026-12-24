@@ -14,7 +14,16 @@ from contextlib import closing
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "xuntu"
-DOMAINS = ["papers", "organization", "knowledge", "reading", "agent", "rss", "custom_fields"]
+DOMAINS = [
+    "papers",
+    "organization",
+    "knowledge",
+    "topic_spaces",
+    "reading",
+    "agent",
+    "rss",
+    "custom_fields",
+]
 # What main, peer_sync and the tests imported from data_migration before the split.
 OLD_NAMES = [
     "BACKUP_SCHEMA",

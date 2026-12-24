@@ -45,6 +45,13 @@ def test_local_credentials_write_only_api_and_resolution(tmp_path, monkeypatch):
                 "vlm_api_key": secret_vlm,
                 "google_api_key": secret_google,
                 "parser_api_key": "ignored-legacy",
+                "key_services": {
+                    "vlm_api_key": {
+                        "provider": "openai_compatible",
+                        "base_url": "https://api.openai.com/v1",
+                    },
+                    "google_api_key": {"provider": "google"},
+                },
             },
         )
         assert saved.status_code == 200
@@ -85,6 +92,7 @@ def test_local_credentials_write_only_api_and_resolution(tmp_path, monkeypatch):
 
         # Environment variables take precedence over local keys
         monkeypatch.setenv("XUNTU_VLM_API_KEY", "sk-env-override-9999")
+        monkeypatch.setenv("XUNTU_VLM_BASE_URL", "https://api.openai.com/v1")
         assert (
             resolve_ai_api_key("openai_compatible", "https://api.openai.com/v1")
             == "sk-env-override-9999"
@@ -97,6 +105,10 @@ def test_local_credentials_write_only_api_and_resolution(tmp_path, monkeypatch):
             json={"vlm_api_key": "sk-bad key with space"},
         )
         assert bad.status_code == 422
+        too_long = "sk-" + "x" * 600
+        bad = client.put("/api/settings/credentials", json={"vlm_api_key": too_long})
+        assert bad.status_code == 422
+        assert too_long not in bad.text
 
         # Clear keys cleanly
         cleared = client.put(
@@ -127,6 +139,10 @@ def test_profile_credentials_isolation_fallback_and_cleanup(tmp_path, monkeypatc
         secret_shared = "sk-shared-fallback-9999"
         secret_alpha = "sk-alpha-profile-1111"
         secret_beta = "sk-beta-profile-2222"
+
+        def service(host: str) -> dict[str, str]:
+            return {"provider": "openai_compatible", "base_url": f"https://{host}/v1"}
+
         saved = client.put(
             "/api/settings/credentials",
             json={
@@ -134,6 +150,11 @@ def test_profile_credentials_isolation_fallback_and_cleanup(tmp_path, monkeypatc
                 "profile_keys": {
                     "m_alpha": secret_alpha,
                     "m_beta": secret_beta,
+                },
+                "key_services": {"vlm_api_key": service("api.third.com")},
+                "profile_key_services": {
+                    "m_alpha": service("api.example.com"),
+                    "m_beta": service("api.other.com"),
                 },
             },
         )

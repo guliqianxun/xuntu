@@ -6,7 +6,9 @@ import type { NativeAnnotation } from './paper-reader-state';
 type Props = {
   annotation: NativeAnnotation;
   commentRef?: Ref<HTMLTextAreaElement>;
+  /** A save or a read is running. */
   busy: boolean;
+  conflict?: boolean;
   readOnlyReason?: string | null;
   deleteDisabledReason?: string | null;
   onChange: (id: string, patch: HighlightPatch) => void;
@@ -19,13 +21,15 @@ export function HighlightEditor({
   annotation,
   commentRef,
   busy,
+  conflict = false,
   readOnlyReason,
   deleteDisabledReason,
   onChange,
   onDelete,
   onBlur,
 }: Props) {
-  const disabled = busy || !!readOnlyReason;
+  const locked = busy || conflict;
+  const disabled = locked || !!readOnlyReason;
   const area = annotation.type === 'image';
   const label = area ? '区域标注' : '高亮';
   return (
@@ -35,7 +39,8 @@ export function HighlightEditor({
       onBlur={(event) => {
         // Internal color/delete actions save the latest controlled comment too.
         // Starting a save before their click would disable the intended action.
-        if (!event.currentTarget.contains(event.relatedTarget)) onBlur?.();
+        // Locked, nothing was typed here: a save now would only cross the one (or the read) running.
+        if (!locked && !event.currentTarget.contains(event.relatedTarget)) onBlur?.();
       }}
     >
       <p>
@@ -72,7 +77,10 @@ export function HighlightEditor({
           aria-label={`当前${label}的批注`}
           rows={3}
           value={annotation.comment || ''}
-          disabled={disabled}
+          // Not `disabled` while saving: that would drop the caret on the page.
+          disabled={!!readOnlyReason}
+          readOnly={locked}
+          aria-busy={busy}
           onChange={(event) => onChange(annotation.id, { comment: event.target.value })}
           placeholder="记录自己的解释或疑问；上方原文保持不变"
         />

@@ -8,13 +8,13 @@ recorded and what is not is decided where it is written (`xuntu.core.reading_eve
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+from xuntu.core import paper_records
 from xuntu.core.reading_time import DAY_SECONDS
 from xuntu.library.paper_hierarchy import table_exists
 
@@ -102,15 +102,10 @@ def read_library(db: sqlite3.Connection) -> Library:
         timed_from = float(row[0]) if row else None
     titles: dict[str, str] = {}
     parents: dict[str, str] = {}
-    for row in db.execute("SELECT id, payload FROM papers"):
-        try:
-            paper = json.loads(row[1])
-        except ValueError:
-            continue
-        pid = str(row[0])
-        titles[pid] = str(paper.get("title") or pid)
+    for pid, paper in paper_records.load_all(db).items():
+        titles[pid] = paper.get("title") or pid
         parent = paper.get("parent_paper_id")
-        if isinstance(parent, str) and parent and parent != pid:
+        if parent and parent != pid:
             parents[pid] = parent
     parents = {child: parent for child, parent in parents.items() if parent in titles}
 

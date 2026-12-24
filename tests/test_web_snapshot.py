@@ -347,7 +347,7 @@ def test_background_web_url_import_job_queue(tmp_path, monkeypatch):
         ],
     )
     monkeypatch.setattr(
-        "xuntu.reader.web_reader.fetch_safe_url",
+        "xuntu.library.web_import_jobs.fetch_safe_url",
         lambda url, **kwargs: (
             url,
             "text/html; charset=utf-8",
@@ -489,7 +489,7 @@ def test_web_import_subprocess_isolation_crash_timeout_and_cancel(tmp_path, monk
     import sys
     import time
 
-    from xuntu.reader.web_reader import WebImportJobs
+    from xuntu.library.web_import_jobs import WebImportJobs
 
     monkeypatch.setattr(
         socket,

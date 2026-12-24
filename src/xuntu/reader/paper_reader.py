@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from xuntu.core import reading_events
+from xuntu.core.paper_types import PaperRecord
 from xuntu.knowledge import note_graph, selection_assist
 from xuntu.knowledge.canvas_export import (
     CanvasExportError,
@@ -120,7 +121,7 @@ def create_paper_reader_router(
             ident, data_root=data_root(), get_paper=get_paper, evidence_sources=evidence_sources
         )
 
-    def _verify_material(ident: str) -> dict[str, Any]:
+    def _verify_material(ident: str) -> PaperRecord:
         paper = get_paper(ident)
         if paper.get("media_kind") == "web":
             try:
@@ -341,7 +342,7 @@ def create_paper_reader_router(
     async def translate_selection(ident: str, body: selection_assist.TranslateSelectionRequest):
         """Runs on the server's event loop, where the model client it keeps warm lives."""
 
-        def prepare() -> tuple[dict[str, Any], dict[str, Any]]:
+        def prepare() -> tuple[PaperRecord, dict[str, Any]]:
             paper = _verify_material(ident)
             if settings is None:
                 raise HTTPException(503, "当前服务未挂载运行时模型设置")

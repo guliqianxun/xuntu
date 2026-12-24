@@ -11,7 +11,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from xuntu.core.paper_types import is_web_paper, paper_origin_url, paper_source_domain
+from xuntu.core import paper_records
+from xuntu.core.paper_types import PaperRecord, is_web_paper, paper_origin_url, paper_source_domain
 from xuntu.library.custom_fields import (
     load_projection_inputs,
     resolve_paper_fields,
@@ -116,7 +117,7 @@ def _block_text_and_page(block: dict[str, Any]) -> tuple[str, int | None, str | 
     return "\n".join(parts), page, block_id
 
 
-def load_pdf_blocks_safe(data_root: Path, paper: dict[str, Any]) -> list[dict[str, Any]]:
+def load_pdf_blocks_safe(data_root: Path, paper: PaperRecord) -> list[dict[str, Any]]:
     if paper.get("parser_provider") in CANONICAL_PROVIDERS and paper.get("state") == "ready":
         try:
             parsed = load_verified_parse(data_root, paper)
@@ -137,7 +138,7 @@ def load_pdf_blocks_safe(data_root: Path, paper: dict[str, Any]) -> list[dict[st
 def iter_paper_chunks(
     data_root: Path,
     db: sqlite3.Connection,
-    paper: dict[str, Any],
+    paper: PaperRecord,
     collection_names: list[str],
     fields_text: str,
 ) -> Iterator[dict[str, Any]]:
@@ -277,7 +278,7 @@ def iter_paper_chunks(
 
 def _paper_fingerprint(
     db: sqlite3.Connection,
-    paper: dict[str, Any],
+    paper: PaperRecord,
     collection_names: list[str],
     fields_text: str,
 ) -> str:
@@ -343,7 +344,7 @@ def _paper_fingerprint(
 def sync_search_index(
     db: sqlite3.Connection,
     data_root: Path,
-    papers: dict[str, dict[str, Any]],
+    papers: dict[str, PaperRecord],
     paper_col_names: dict[str, list[str]],
 ) -> None:
     ensure_search_schema(db)
@@ -399,7 +400,7 @@ def sync_search_index(
 def search_indexed_chunks(
     db: sqlite3.Connection,
     data_root: Path,
-    papers: dict[str, dict[str, Any]],
+    papers: dict[str, PaperRecord],
     paper_col_names: dict[str, list[str]],
     query: str,
     allowed_paper_ids: set[str] | None = None,
@@ -469,7 +470,7 @@ def load_library_state(
     *,
     exclude_flagged: bool = False,
 ) -> tuple[
-    dict[str, dict[str, Any]],
+    dict[str, PaperRecord],
     dict[str, Any],
     dict[str, dict[str, Any]],
     dict[str, list[str]],
@@ -497,12 +498,7 @@ def load_library_state(
     # Papers the user gave a problem grade stay out of browsing and search by default;
     # tools that take an explicit paper id still read them, with the verdict attached.
     flagged = flagged_paper_ids(db) if exclude_flagged else set()
-    papers: dict[str, dict[str, Any]] = {}
-    if table_exists(db, "papers"):
-        for row in db.execute("SELECT id, payload FROM papers"):
-            if row["id"] in flagged:
-                continue
-            item = json.loads(row["payload"])
-            papers[row["id"]] = item
+    papers = paper_records.load_all(db) if table_exists(db, "papers") else {}
+    papers = {pid: paper for pid, paper in papers.items() if pid not in flagged}
 
     return papers, org, col_by_id, paper_col_names, paper_col_ids

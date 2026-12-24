@@ -27,6 +27,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from xuntu.core import reading_events
+from xuntu.core.paper_types import PaperRecord
+from xuntu.library.answers import CritiqueSummary, Grade
 
 CRITIQUE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS paper_verdicts (
@@ -137,7 +139,7 @@ def _has_tables(db: sqlite3.Connection) -> bool:
 
 def _grade(
     key: str, seal: str, label: str, negative: object, reference_only: object = False
-) -> dict[str, Any]:
+) -> Grade:
     return {
         "key": key,
         "seal": seal,
@@ -147,7 +149,7 @@ def _grade(
     }
 
 
-def grades(db: sqlite3.Connection) -> list[dict[str, Any]]:
+def grades(db: sqlite3.Connection) -> list[Grade]:
     """The grades the user offers, in their order."""
     return [
         _grade(*row)
@@ -158,14 +160,14 @@ def grades(db: sqlite3.Connection) -> list[dict[str, Any]]:
     ]
 
 
-def grade_map(db: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+def grade_map(db: sqlite3.Connection) -> dict[str, Grade]:
     """Every grade a verdict may carry: the built-in ones, overridden by the user's."""
     known = {key: _grade(key, *builtin) for key, builtin in BUILTIN_GRADES.items()}
     known.update({grade["key"]: grade for grade in grades(db)})
     return known
 
 
-def _resolve(known: dict[str, dict[str, Any]], key: str) -> dict[str, Any]:
+def _resolve(known: dict[str, Grade], key: str) -> Grade:
     # ponytail: an undefined key cannot be written (PUT and import both check); if one appears
     # anyway it reads as negative, so 「寻之」 never leans on a judgement nobody can read.
     return known.get(key) or _grade(key, "？", key, True)
@@ -183,10 +185,10 @@ def flagged_paper_ids(db: sqlite3.Connection) -> set[str]:
     }
 
 
-def verdicts(db: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+def verdicts(db: sqlite3.Connection) -> dict[str, CritiqueSummary]:
     """paper_id → {verdict, grade, reason, problem_count} for every paper with either."""
     known = grade_map(db)
-    out: dict[str, dict[str, Any]] = {
+    out: dict[str, CritiqueSummary] = {
         row[0]: {
             "verdict": row[1],
             "grade": _resolve(known, row[1]),
@@ -383,7 +385,7 @@ _GONE = "这条朱批已不存在（可能已在别处删除），已刷新"
 
 
 def create_critique_router(
-    *, connect: Callable[[], sqlite3.Connection], get_paper: Callable[[str], dict]
+    *, connect: Callable[[], sqlite3.Connection], get_paper: Callable[[str], PaperRecord]
 ) -> APIRouter:
     router = APIRouter(prefix="/api/papers/{ident}")
 

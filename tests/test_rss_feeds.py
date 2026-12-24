@@ -21,7 +21,9 @@ from pypdf import PdfWriter
 
 from xuntu import main
 from xuntu.agent import tools_discovery
-from xuntu.library import citation_map, rss_feeds, topic_recommend
+from xuntu.library import citation_map, topic_recommend
+from xuntu.library.rss import fetch, parse, save, schedule
+from xuntu.parsing import web_snapshot
 
 RSS2_SAMPLE = b"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -108,7 +110,7 @@ def _pdf_bytes() -> bytes:
 
 
 def test_rss_parsers_xxe_guard_and_opml_roundtrip():
-    r2 = rss_feeds.parse_feed_payload(RSS2_SAMPLE, "application/rss+xml")
+    r2 = parse.parse_feed_payload(RSS2_SAMPLE, "application/rss+xml")
     assert r2["title"] == "Precipitation & Vision Blog"
     assert len(r2["entries"]) == 1
     e0 = r2["entries"][0]
@@ -120,16 +122,16 @@ def test_rss_parsers_xxe_guard_and_opml_roundtrip():
     assert e0["published_at"] == "2026-02-10"
     assert "<p>" not in e0["summary"]
 
-    rdf = rss_feeds.parse_feed_payload(RSS1_RDF_SAMPLE, "application/rdf+xml")
+    rdf = parse.parse_feed_payload(RSS1_RDF_SAMPLE, "application/rdf+xml")
     assert rdf["title"] == "cs.CV updates on arXiv.org"
     assert rdf["entries"][0]["arxiv_id"] == "2603.00123"
     assert rdf["entries"][0]["published_at"] == "2026-03-04"
 
-    atom = rss_feeds.parse_feed_payload(ATOM_SAMPLE, "application/atom+xml")
+    atom = parse.parse_feed_payload(ATOM_SAMPLE, "application/atom+xml")
     assert atom["title"] == "AI Systems Atom Feed"
     assert atom["entries"][0]["pdf_url"] == "https://example.org/papers/layout.pdf"
 
-    jf = rss_feeds.parse_feed_payload(JSON_FEED_SAMPLE, "application/feed+json")
+    jf = parse.parse_feed_payload(JSON_FEED_SAMPLE, "application/feed+json")
     assert jf["title"] == "ML Research Notes"
     assert jf["entries"][0]["authors"] == ["Eve Liu"]
     assert jf["entries"][0]["pdf_url"] == "https://example.org/ml/note-1.pdf"
@@ -139,9 +141,9 @@ def test_rss_parsers_xxe_guard_and_opml_roundtrip():
     <rss version="2.0"><channel><title>&xxe;</title></channel></rss>
     """
     with pytest.raises(ValueError, match="安全边界拦截"):
-        rss_feeds.parse_feed_payload(xxe_payload)
+        parse.parse_feed_payload(xxe_payload)
 
-    opml_out = rss_feeds.export_opml_xml(
+    opml_out = parse.export_opml_xml(
         [
             {
                 "title": "cs.CV",
@@ -151,7 +153,7 @@ def test_rss_parsers_xxe_guard_and_opml_roundtrip():
             }
         ]
     )
-    parsed_opml = rss_feeds.parse_opml_feeds(opml_out)
+    parsed_opml = parse.parse_opml_feeds(opml_out)
     assert len(parsed_opml) == 1
     assert parsed_opml[0]["category"] == "arXiv"
     assert parsed_opml[0]["feed_url"] == "https://rss.arxiv.org/rss/cs.CV"
@@ -179,7 +181,7 @@ def test_rss_two_tier_flow_ssrf_conditional_poll_and_xunzhi_proposals(
     sample_pdf = _pdf_bytes()
 
     def _fake_fetch_conditional(url: str, *, etag: str = "", last_modified: str = "", **_kwargs):
-        rss_feeds.validate_public_url(url)
+        web_snapshot.validate_public_url(url)
         poll_state["calls"] += 1
         if "atom.xml" in url:
             if etag == poll_state["etag"]:
@@ -209,7 +211,7 @@ def test_rss_two_tier_flow_ssrf_conditional_poll_and_xunzhi_proposals(
         }
 
     def _fake_fetch_safe(url: str, **_kwargs):
-        rss_feeds.validate_public_url(url)
+        web_snapshot.validate_public_url(url)
         return url, "application/pdf", sample_pdf
 
     submitted_web_jobs: list[dict] = []
@@ -230,8 +232,8 @@ def test_rss_two_tier_flow_ssrf_conditional_poll_and_xunzhi_proposals(
         submitted_web_jobs.append(job)
         return job
 
-    monkeypatch.setattr(rss_feeds, "fetch_rss_conditional", _fake_fetch_conditional)
-    monkeypatch.setattr(rss_feeds, "fetch_safe_url", _fake_fetch_safe)
+    monkeypatch.setattr(schedule, "fetch_rss_conditional", _fake_fetch_conditional)
+    monkeypatch.setattr(save, "fetch_safe_url", _fake_fetch_safe)
     monkeypatch.setattr(main.WEB_IMPORTER, "submit", _fake_web_submit)
 
     with TestClient(main.app) as client:
@@ -380,7 +382,7 @@ def test_fetch_rss_conditional_pinned_ip_redirects_and_gzip_bomb_guard(monkeypat
     thread.start()
     try:
         pinned_calls: list[tuple[str, str | None]] = []
-        real_build_pinned = rss_feeds.build_pinned_opener
+        real_build_pinned = fetch.build_pinned_opener
 
         def _spy_pinned(host: str, ip: str | None):
             pinned_calls.append((host, ip))
@@ -394,11 +396,11 @@ def test_fetch_rss_conditional_pinned_ip_redirects_and_gzip_bomb_guard(monkeypat
         def _forbid_dns(*_args, **_kwargs):
             raise AssertionError("DNS lookup must not happen after IP pinning")
 
-        monkeypatch.setattr(rss_feeds, "validate_public_url_target", _fake_target)
-        monkeypatch.setattr(rss_feeds, "build_pinned_opener", _spy_pinned)
+        monkeypatch.setattr(fetch, "validate_public_url_target", _fake_target)
+        monkeypatch.setattr(fetch, "build_pinned_opener", _spy_pinned)
         monkeypatch.setattr(socket, "getaddrinfo", _forbid_dns)
 
-        res = rss_feeds.fetch_rss_conditional(
+        res = fetch.fetch_rss_conditional(
             f"http://feed1.example.com:{port}/redirect", max_bytes=65536
         )
         assert res["not_modified"] is False
@@ -411,14 +413,14 @@ def test_fetch_rss_conditional_pinned_ip_redirects_and_gzip_bomb_guard(monkeypat
         assert seen_hosts == [f"feed1.example.com:{port}", f"feed2.example.com:{port}"]
 
         with pytest.raises(ValueError, match="订阅源解压后体积超过限制"):
-            rss_feeds.fetch_rss_conditional(
+            fetch.fetch_rss_conditional(
                 f"http://feed1.example.com:{port}/bomb.xml", max_bytes=2048
             )
 
         # Fake-IP target passes pinned_ip=None to build_pinned_opener.
         fake_pins: list[tuple[str, str | None]] = []
         monkeypatch.setattr(
-            rss_feeds,
+            fetch,
             "validate_public_url_target",
             lambda u: (u, "fake.example.com", ["198.18.1.10"], True),
         )
@@ -428,12 +430,12 @@ def test_fetch_rss_conditional_pinned_ip_redirects_and_gzip_bomb_guard(monkeypat
                 raise urllib.error.URLError("stop")
 
         monkeypatch.setattr(
-            rss_feeds,
+            fetch,
             "build_pinned_opener",
             lambda host, ip: fake_pins.append((host, ip)) or _FailOpener(),
         )
         with pytest.raises(ValueError, match="无法连接订阅源"):
-            rss_feeds.fetch_rss_conditional("https://fake.example.com/rss.xml")
+            fetch.fetch_rss_conditional("https://fake.example.com/rss.xml")
         assert fake_pins == [("fake.example.com", None)]
     finally:
         server.shutdown()
@@ -521,7 +523,7 @@ def test_collection_recommendations_explain_themselves_and_file_what_is_saved(
         elif kind == "title_and_abstract.search":
             if throttled:
                 throttled.clear()
-                raise rss_feeds.FeedFetchError("HTTP 429", status=429, retry_after="0")
+                raise fetch.FeedFetchError("HTTP 429", status=429, retry_after="0")
             found = [works[12], works[14]]
         else:
             found = [works[int(ref[1:])] for ref in value.split("|")]
@@ -533,7 +535,7 @@ def test_collection_recommendations_explain_themselves_and_file_what_is_saved(
         submitted.append({"url": url, "entry": rss_entry_id, "collection": collection_id})
         return {"job_id": "job1"}
 
-    monkeypatch.setattr(rss_feeds, "fetch_rss_conditional", fake_fetch)
+    monkeypatch.setattr(fetch, "fetch_rss_conditional", fake_fetch)
     monkeypatch.setattr(main.WEB_IMPORTER, "submit", fake_submit)
 
     with TestClient(main.app) as client:
@@ -648,7 +650,7 @@ def test_recommendations_say_which_papers_were_not_asked_about_and_keep_old_dois
         mine, "", in_library=lambda _w: False, get=get, now=1.8e9
     )
     assert (network["unresolved"], network["left_out"]) == (2, 10)
-    assert rss_feeds._enrich_entry(entries[0])["doi"] == old_doi
+    assert parse._enrich_entry(entries[0])["doi"] == old_doi
 
 
 def test_citation_map_finds_the_trunk_and_dates_preprints_by_their_number():

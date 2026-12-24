@@ -8,6 +8,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
+from xuntu.core.paper_types import PaperRecord
 from xuntu.core.source_pdf import open_verified_pdf, source_pdf_path
 from xuntu.parsing.document import normalize, normalize_structure
 
@@ -43,13 +44,13 @@ def _read(path: Path, expected: str) -> bytes:
     return raw
 
 
-def load_verified_parse(data_root: Path, paper: dict) -> VerifiedParse:
+def load_verified_parse(data_root: Path, paper: PaperRecord) -> VerifiedParse:
     """Never use mutable document.json, previews, notes, or unrelated snapshots."""
     provider = paper.get("parser_provider")
     if paper.get("state") != "ready" or provider not in CANONICAL_PROVIDERS:
         raise ValueError("请先完成标准协议解析（metrail / 本机 VLM / 云端解析），再运行抽取")
     try:
-        provenance = paper["parse_provenance"]
+        provenance = paper["parse_provenance"] or {}
         snapshot = paper["structure_snapshot"]
         for value in (
             snapshot,

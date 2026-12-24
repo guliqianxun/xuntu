@@ -28,6 +28,13 @@ _PER_MACHINE = "per-installation counter or state; an import bumps or keeps its 
 TABLES: dict[str, TablePolicy] = {
     # Papers and how they are filed
     "papers": TablePolicy("xuntu.library.paper_store", "xuntu.main", True, True),
+    "library_instance": TablePolicy(
+        "xuntu.main",
+        "xuntu.main",
+        False,
+        False,
+        "names this data directory to its pages (#50); an import keeps the target's own",
+    ),
     "collections": TablePolicy(
         "xuntu.library.organization", "xuntu.library.organization", True, True
     ),
@@ -45,9 +52,7 @@ TABLES: dict[str, TablePolicy] = {
     ),
     # The workbench
     **{
-        name: TablePolicy(
-            "xuntu.knowledge.workbench_store", "xuntu.knowledge.workbench_store", True, True
-        )
+        name: TablePolicy("xuntu.knowledge.workbench_store", "xuntu.core.materials", True, True)
         for name in (
             "materials",
             "material_snapshots",
@@ -70,6 +75,18 @@ TABLES: dict[str, TablePolicy] = {
         True,
         "the free-notes graph lives in each paper's data/knowledge.sqlite3 and travels as that file",
     ),
+    # Across papers: a partial bundle takes a matrix only with all its papers (#39)
+    "comparison_matrices": TablePolicy(
+        "xuntu.knowledge.multi_paper", "xuntu.knowledge.multi_paper", True, True
+    ),
+    # Topic canvases across papers: a partial bundle takes the canvases filed in the picked
+    # categories, whole, cards on papers left behind included (#51)
+    **{
+        name: TablePolicy(
+            "xuntu.knowledge.topic_spaces", "xuntu.core.schema_migrations", True, True
+        )
+        for name in ("topic_spaces", "topic_space_frames", "topic_space_items", "topic_space_edges")
+    },
     # What the reader put on a paper
     **{
         name: TablePolicy("xuntu.reader.figure_editor", "xuntu.reader.figure_editor", True, True)
@@ -81,6 +98,9 @@ TABLES: dict[str, TablePolicy] = {
     "latex_macros": TablePolicy("xuntu.reader.latex_macros", "xuntu.reader.latex_macros", True, True),
     "verdict_grades": TablePolicy(
         "xuntu.library.paper_critique", "xuntu.library.paper_critique", True, True
+    ),
+    "review_checks": TablePolicy(
+        "xuntu.knowledge.critique_review", "xuntu.knowledge.critique_review", True, True
     ),
     "paper_verdicts": TablePolicy(
         "xuntu.library.paper_critique", "xuntu.library.paper_critique", True, True
@@ -124,7 +144,7 @@ TABLES: dict[str, TablePolicy] = {
     ),
     # Subscriptions: a whole-library bundle takes them, a pulled category does not
     **{
-        name: TablePolicy("xuntu.library.rss_feeds", "xuntu.library.rss_feeds", True, False)
+        name: TablePolicy("xuntu.library.rss.store", "xuntu.library.rss.store", True, False)
         for name in ("rss_feeds", "rss_scheduler_state", "rss_entries")
     },
     # 寻之 (table names are the compatibility contract of AGENTS.md §3)
@@ -171,6 +191,13 @@ TABLES: dict[str, TablePolicy] = {
         )
         for name in ("usage_counts", "usage_errors", "usage_events", "usage_prefs")
     },
+    "save_receipts": TablePolicy(
+        "xuntu.core.save_receipts",
+        "xuntu.core.save_receipts",
+        False,
+        False,
+        "which saves this machine took from its open pages; they mean nothing on another",
+    ),
     "schema_migrations": TablePolicy(
         "xuntu.core.schema_migrations",
         "xuntu.core.schema_migrations",
@@ -201,19 +228,5 @@ TABLES: dict[str, TablePolicy] = {
         False,
         False,
         "a model's candidates, not yet the reader's judgement; an adopted one travels as a problem",
-    ),
-    "review_checks": TablePolicy(
-        "xuntu.knowledge.critique_review",
-        "xuntu.knowledge.critique_review",
-        False,
-        False,
-        "not carried yet (#39): the reader's own review checks stay on this machine",
-    ),
-    "comparison_matrices": TablePolicy(
-        "xuntu.knowledge.multi_paper",
-        "xuntu.knowledge.multi_paper",
-        False,
-        False,
-        "not carried yet (#39): a matrix spans several papers, so no partial bundle owns it",
     ),
 }

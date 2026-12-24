@@ -2337,7 +2337,7 @@ def test_r3_del_is_a_control_character_and_listings_show_clean_names(
 def test_r3_ci_saving_a_paper_never_rewrites_an_unchanged_tags_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """mr-hetero-review P1: an explicit clear (null) met an empty payload tags list."""
+    """An explicit clear (null) met an empty payload tags list."""
     with _on(tmp_path, monkeypatch):
         with closing(main.connect()) as db, db:
             db.execute(

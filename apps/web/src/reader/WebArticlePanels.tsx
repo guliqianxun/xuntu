@@ -78,6 +78,7 @@ export function WebHighlightsPanel({
   onCommentChange,
   onCommentBlur,
   onSendToGuide,
+  onSendToCanvas,
   onDelete,
   extra,
 }: {
@@ -92,6 +93,8 @@ export function WebHighlightsPanel({
   onCommentChange: (id: string, comment: string) => void;
   onCommentBlur: (hl: WebHighlight) => void;
   onSendToGuide: (hl: WebHighlight, tab: ReadingTab, autoCreateClaim?: boolean) => void;
+  /** 「送入专题画布…」 (#54). */
+  onSendToCanvas?: (from: Element, hl: WebHighlight) => void;
   onDelete: (id: string) => void;
   /** What else belongs on one highlight's card, under its 批注. */
   extra?: (hl: WebHighlight) => ReactNode;
@@ -228,7 +231,9 @@ export function WebHighlightsPanel({
                 rows={2}
                 placeholder="添加随手批注…"
                 value={hl.comment}
-                disabled={busy}
+                // Not `disabled`: that would drop the caret on the page.
+                readOnly={busy}
+                aria-busy={busy}
                 onFocus={() => onSelectHighlight(hl.id)}
                 onChange={(event) => onCommentChange(hl.id, event.target.value)}
                 onBlur={() => onCommentBlur(hl)}
@@ -267,6 +272,15 @@ export function WebHighlightsPanel({
             >
               关联到框架
             </button>
+            {onSendToCanvas && (
+              <button
+                type="button"
+                className="button small"
+                onClick={(event) => onSendToCanvas(event.currentTarget, selectedHighlight)}
+              >
+                送入专题画布…
+              </button>
+            )}
             <button
               type="button"
               className="button small"

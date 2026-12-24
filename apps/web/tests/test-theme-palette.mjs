@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { PREFERENCES_KEY, THEME_SNAPSHOT_KEY } from '../src/app/app-preferences.ts';
 import {
   ACCENT_PRESETS,
   ALLOWED_ACCENT_TOKENS,
@@ -319,18 +321,71 @@ assert.match(read('../src/library/LibrarySidebar.tsx'), /data-card-surface="pane
 assert.match(read('../src/library/RssFeedView.tsx'), /data-view-surface="workbench"/);
 assert.match(read('../src/library/RssFeedView.tsx'), /data-card-surface="list"/);
 assert.match(read('../src/library/AnalyticsCenterDialog.tsx'), /viewSurface="workbench"/);
-assert.match(read('../src/reader/PaperReader.tsx'), /data-view-surface="reading"/);
-assert.match(read('../src/reader/WebArticleReader.tsx'), /data-view-surface="reading"/);
+assert.match(read('../src/reader/ReaderShell.tsx'), /data-view-surface="reading"/);
+assert.match(read('../src/reader/PaperReader.tsx'), /<ReaderShell\b/);
+assert.match(read('../src/reader/WebArticleReader.tsx'), /<ReaderShell\b/);
 assert.match(read('../src/guide/InfiniteObjectCanvas.tsx'), /data-view-surface="canvas"/);
 assert.match(read('../src/library/RecommendMap.tsx'), /data-view-surface="canvas"/);
 assert.match(read('../src/ui/ModalDialog.tsx'), /data-card-surface="panel"/);
 assert.match(read('../src/app/AppToolbar.tsx'), /data-card-surface="panel"/);
 
+// #32: the desktop shell sends `script-src 'self'`, which blocks inline scripts.
+// The boot script must be a same-origin file, loaded synchronously before the app module.
 const indexHtml = read('../index.html');
+const scriptTags = [...indexHtml.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)];
+for (const [tag, body] of scriptTags) {
+  assert.match(tag, /\ssrc="\//, `index.html must not carry inline scripts: ${tag.slice(0, 60)}`);
+  assert.equal(body.trim(), '', 'a <script src> must have an empty body');
+}
+const bootTag = scriptTags.find(([tag]) => tag.includes('src="/theme-boot.js"'));
+assert.ok(bootTag, 'index.html must load /theme-boot.js');
+assert.doesNotMatch(bootTag[0], /\b(type="module"|defer|async)\b/, 'theme-boot.js must block');
 assert.ok(
-  indexHtml.includes('xuntu:theme-snapshot:v1') && indexHtml.includes('root.style.setProperty'),
-  'index.html boot script must synchronously hydrate cached accent tokens before mount',
+  indexHtml.indexOf('/theme-boot.js') < indexHtml.indexOf('</head>') &&
+    indexHtml.indexOf('/theme-boot.js') < indexHtml.indexOf('/src/boot.ts'),
+  'theme-boot.js must run in <head>, before the app module',
 );
+
+// Run the boot script the way the browser would, before React exists.
+const bootSource = read('../public/theme-boot.js');
+function runThemeBoot(storage, prefersDark = false) {
+  const style = new Map();
+  const metaAttrs = new Map();
+  const root = { dataset: {}, style: { setProperty: (k, v) => style.set(k, v) } };
+  const sandbox = {
+    localStorage: { getItem: (key) => (key in storage ? storage[key] : null) },
+    document: {
+      documentElement: root,
+      getElementById: (id) =>
+        id === 'xuntu-theme-color' ? { setAttribute: (k, v) => metaAttrs.set(k, v) } : null,
+    },
+  };
+  sandbox.window = { matchMedia: () => ({ matches: prefersDark }) };
+  runInNewContext(bootSource, sandbox);
+  return { root, style, metaAttrs };
+}
+
+const darkIndigo = runThemeBoot({
+  [PREFERENCES_KEY]: JSON.stringify({
+    version: 1,
+    themeMode: 'dark',
+    pdfPageTone: 'warm',
+    theme: { ...DEFAULT_THEME_SPEC, accentPreset: 'indigo' },
+  }),
+  [THEME_SNAPSHOT_KEY]: JSON.stringify(indigoSnapshot),
+});
+assert.equal(darkIndigo.root.dataset.theme, 'dark', 'boot script applies the saved theme');
+assert.equal(darkIndigo.root.dataset.pdfTone, 'warm');
+assert.equal(darkIndigo.root.style.colorScheme, 'dark');
+assert.equal(darkIndigo.metaAttrs.get('content'), '#111715');
+assert.equal(darkIndigo.style.get('--accent'), indigoSnapshot.tokens.dark['--accent']);
+
+const systemDark = runThemeBoot({}, true);
+assert.equal(systemDark.root.dataset.theme, 'dark', 'no saved preference follows the system');
+assert.equal(systemDark.style.size, 0, 'default accent leaves tokens to the stylesheet');
+
+const corrupt = runThemeBoot({ [PREFERENCES_KEY]: '{not json' });
+assert.equal(corrupt.root.dataset.theme, undefined, 'corrupt storage must not throw');
 
 console.log(
   `Theme palette contract passed: ${specsToCheck.length} accents x ${BASES.length} bases, WCAG AA contrast, semantic isolation, surface mapping & DOM contracts`,

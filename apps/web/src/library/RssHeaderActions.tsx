@@ -10,6 +10,8 @@ import {
   type RssCollectRunResult,
 } from './rss-inbox-state';
 import type { RssFeedsResponse } from './rss-types';
+import '../ui/popover.css';
+import './rss-header-actions.css';
 
 function TimerClockIcon() {
   return (

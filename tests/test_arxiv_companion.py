@@ -13,10 +13,10 @@ from fastapi.testclient import TestClient
 
 from xuntu import data_migration, main
 from xuntu.core.settings import SettingsStore
-from xuntu.library import rss_feeds
+from xuntu.library import web_import_jobs
+from xuntu.library.rss import save, schedule
 from xuntu.parsing import arxiv_companion, web_snapshot
 from xuntu.parsing.web_snapshot import WebSnapshotError
-from xuntu.reader import web_reader
 
 # Valid 1x1 transparent PNG bytes.
 _PNG_1X1 = base64.b64decode(
@@ -170,7 +170,7 @@ def test_rss_auto_mode_defaults_to_pdf_and_colocates_companion_html(
     pdf_bytes = _build_2page_arxiv_pdf(arxiv_tag="2602.12345v1")
 
     def _fake_fetch_cond(url: str, **_kwargs):
-        rss_feeds.validate_public_url(url)
+        web_snapshot.validate_public_url(url)
         return {
             "not_modified": False,
             "final_url": url,
@@ -190,9 +190,9 @@ def test_rss_auto_mode_defaults_to_pdf_and_colocates_companion_html(
             return url, "text/html; charset=utf-8", _ARXIV_HTML_DOC
         raise AssertionError(f"Unexpected URL fetch: {url}")
 
-    monkeypatch.setattr(rss_feeds, "fetch_rss_conditional", _fake_fetch_cond)
-    monkeypatch.setattr(rss_feeds, "fetch_safe_url", _fake_fetch_safe)
-    monkeypatch.setattr(web_reader, "fetch_safe_url", _fake_fetch_safe)
+    monkeypatch.setattr(schedule, "fetch_rss_conditional", _fake_fetch_cond)
+    monkeypatch.setattr(save, "fetch_safe_url", _fake_fetch_safe)
+    monkeypatch.setattr(web_import_jobs, "fetch_safe_url", _fake_fetch_safe)
     monkeypatch.setattr(web_snapshot, "fetch_safe_url", _fake_fetch_safe)
 
     with TestClient(main.app) as client:
@@ -318,7 +318,7 @@ def test_arxiv_url_import_pdf_first_and_html_404_fallback(
             return url, "text/html; charset=utf-8", _ARXIV_HTML_DOC
         raise AssertionError(f"Unexpected URL fetch: {url}")
 
-    monkeypatch.setattr(web_reader, "fetch_safe_url", _fake_fetch_safe)
+    monkeypatch.setattr(web_import_jobs, "fetch_safe_url", _fake_fetch_safe)
     monkeypatch.setattr(web_snapshot, "fetch_safe_url", _fake_fetch_safe)
 
     with TestClient(main.app) as client:
@@ -419,7 +419,7 @@ def test_companion_sync_vlm_merge_and_backup_roundtrip(
             return url, "text/html; charset=utf-8", _ARXIV_HTML_DOC
         raise AssertionError(f"Unexpected URL fetch: {url}")
 
-    monkeypatch.setattr(web_reader, "fetch_safe_url", _fake_fetch_safe)
+    monkeypatch.setattr(web_import_jobs, "fetch_safe_url", _fake_fetch_safe)
     monkeypatch.setattr(web_snapshot, "fetch_safe_url", _fake_fetch_safe)
 
     with TestClient(main.app) as client:
@@ -587,7 +587,7 @@ def test_companion_restart_recovery_and_export_sanitization(tmp_path: Path):
                 (item["id"], json.dumps(item, ensure_ascii=False)),
             )
 
-    jobs = web_reader.WebImportJobs(
+    jobs = web_import_jobs.WebImportJobs(
         data_root=lambda: data,
         connect=_connect,
         public=lambda p: p,
@@ -643,7 +643,7 @@ def test_companion_anchor_pin_verification_and_ink_page_isolation(
             return url, "text/html; charset=utf-8", _ARXIV_HTML_DOC
         raise AssertionError(f"Unexpected URL fetch: {url}")
 
-    monkeypatch.setattr(web_reader, "fetch_safe_url", _fake_fetch_safe)
+    monkeypatch.setattr(web_import_jobs, "fetch_safe_url", _fake_fetch_safe)
     monkeypatch.setattr(web_snapshot, "fetch_safe_url", _fake_fetch_safe)
 
     with TestClient(main.app) as client:

@@ -22,6 +22,7 @@ import {
   type SinglePaperAssets,
 } from './library-state';
 import { rowFieldDisplays, type FieldDefinition, type PaperGroup } from './custom-fields';
+import './paper-list.css';
 
 const TEX_SYMBOL_REPLACEMENTS: readonly [RegExp, string][] = [
   [/\\sum\b/g, '∑'],

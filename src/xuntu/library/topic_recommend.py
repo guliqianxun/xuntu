@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from xuntu.core.paper_types import PaperRecord
 from xuntu.library.citation_map import citation_map, first_seen
 from xuntu.library.scholarly_sources import (
     OPENALEX_WORKS_URL,
@@ -63,11 +64,11 @@ def _refs(work: Work) -> set[str]:
     return set(work.get("referenced_works") or [])
 
 
-def _arxiv_id(paper: dict[str, Any]) -> str:
+def _arxiv_id(paper: PaperRecord) -> str:
     return _strip_arxiv_version(str(paper.get("arxiv_id") or "").strip().lower())
 
 
-def _seed_doi(paper: dict[str, Any]) -> str | None:
+def _seed_doi(paper: PaperRecord) -> str | None:
     arxiv_id = _arxiv_id(paper)
     doi = str(paper.get("doi") or "").strip().lower()
     doi = doi or (f"10.48550/arxiv.{arxiv_id}" if arxiv_id else "")
@@ -156,7 +157,7 @@ def _network(
 
 
 def recommend(
-    papers: list[dict[str, Any]],
+    papers: list[PaperRecord],
     keywords: str,
     *,
     in_library: Callable[[Work], bool],

@@ -47,7 +47,6 @@ export type CardSurfacePolicy = {
 
 export type AccentPresetOption = {
   id: Exclude<AccentPresetId, 'custom'>;
-  label: string;
   hex: string;
 };
 
@@ -55,26 +54,21 @@ export const DEFAULT_ACCENT_HEX = '#176d59';
 export const DEFAULT_BRAND_SEAL_NODE = '#ffd97d';
 export const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
 
+// Their names are in AppearanceSettings: this file loads before the translations do (#101).
 export const ACCENT_PRESETS: readonly AccentPresetOption[] = [
-  { id: 'default', label: '寻途墨绿', hex: DEFAULT_ACCENT_HEX },
-  { id: 'indigo', label: '青黛靛蓝', hex: '#2b4f81' },
-  { id: 'slate-blue', label: '松烟石青', hex: '#2c6478' },
-  { id: 'ochre', label: '赭石暖棕', hex: '#8a5230' },
-  { id: 'plum', label: '绛梅紫', hex: '#6c3f6b' },
-  { id: 'amber-bronze', label: '琥珀铜', hex: '#8c6223' },
-  { id: 'burgundy', label: '海棠绛', hex: '#8b3a4f' },
-  { id: 'ink-gray', label: '墨灰', hex: '#45514d' },
+  { id: 'default', hex: DEFAULT_ACCENT_HEX },
+  { id: 'indigo', hex: '#2b4f81' },
+  { id: 'slate-blue', hex: '#2c6478' },
+  { id: 'ochre', hex: '#8a5230' },
+  { id: 'plum', hex: '#6c3f6b' },
+  { id: 'amber-bronze', hex: '#8c6223' },
+  { id: 'burgundy', hex: '#8b3a4f' },
+  { id: 'ink-gray', hex: '#45514d' },
 ];
 
 export const BACKGROUND_PRESETS: readonly {
   id: Exclude<BackgroundPresetId, 'none'>;
-  label: string;
-}[] = [
-  { id: 'dots', label: '点阵稿纸' },
-  { id: 'grid', label: '方格稿纸' },
-  { id: 'glow', label: '晨光柔晕' },
-  { id: 'mist', label: '远山薄雾' },
-];
+}[] = [{ id: 'dots' }, { id: 'grid' }, { id: 'glow' }, { id: 'mist' }];
 
 export const DEFAULT_THEME_SPEC: ThemeSpec = {
   schema: THEME_SPEC_SCHEMA,

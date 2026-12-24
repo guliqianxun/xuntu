@@ -1,6 +1,6 @@
 # Xuntu（寻途）开发协作规范（AGENTS.md）
 
-本文件为在 `E:\codes\xuntu` 仓库内工作的开发者与编程智能体提供项目架构、工程约束、安全边界与 UI 规范指南。
+本文件为在本仓库内工作的开发者与编程智能体提供项目架构、工程约束、安全边界与 UI 规范指南。
 
 ## 1. 核心定位与产品原则
 
@@ -28,13 +28,13 @@
 - 品牌名称为 **「寻之」**（用户可见文案、无障碍标签、系统指令与报错提示均使用「寻之」）。
 - **向后兼容约束（不可破坏）**：
   - 保持 SQLite 表名（`agent_sessions`、`agent_messages`、`agent_proposals`）、后端服务类/路由前缀（`PiAgentService`、`/api/agent/*`）与迁移包 JSON schema 不变，确保已有会话与跨机迁移包 100% 无损兼容。
-  - 所有变更本地数据或外部抓取的动作必须走 `propose_*` 两步预览确认流（Preview-then-Confirm）。
+  - 所有变更本地数据或外部抓取的动作必须走 `propose_*` 两步预览确认流（Preview-then-Confirm）。新加一种建议，在 `src/xuntu/agent/proposal_versions.py` 登记确认时会盖掉什么（只加不盖写 `None`），确认时统一比。
 
 ## 4. 网络与解析安全边界
 
 - 任何用户或 RSS/Web 抓取提供的 URL 及其重定向每一跳都必须经过 `src/xuntu/parsing/web_snapshot.py` 的 `validate_public_url()`，拦截回环、私网、链路本地与云元数据 IP；XML 解析须拦截 DTD/Entity（防 XXE）。
-- 所有模型调用与解析服务仅使用已配置且脱敏隔离凭据的 Role-based AI Provider（`src/xuntu/core/ai_provider.py`），不得向前端明文回显 API Key。
-- **测试离线 DNS 约束**：凡覆盖 `validate_public_url()` 或 URL 抓取链路的后端测试（如 `web_reader`、`rss_feeds`、`web_snapshot`、`cloud_parse`），必须 monkeypatch `socket.getaddrinfo`（如 `_mock_public_dns`），禁止依赖本机代理/Fake-IP DNS 解析虚构域名（如 `*.example.org`），避免在干净的 GitHub Actions Runner 上报 NXDOMAIN 失败。
+- 所有模型调用与解析服务仅使用已配置且脱敏隔离凭据的 Role-based AI Provider（`src/xuntu/core/ai_provider.py`），不得向前端明文回显 API Key。密钥只发往填写它时的服务地址：读取密钥只走 `resolve_ai_api_key()`，由它核对，别处不直接读（`tests/invariants/test_key_readers.py`）。
+- **测试离线 DNS 约束**：凡覆盖 `validate_public_url()` 或 URL 抓取链路的后端测试（如 `web_import_jobs`、`library/rss`、`web_snapshot`、`cloud_parse`），必须 monkeypatch `socket.getaddrinfo`（如 `_mock_public_dns`），禁止依赖本机代理/Fake-IP DNS 解析虚构域名（如 `*.example.org`），避免在干净的 GitHub Actions Runner 上报 NXDOMAIN 失败。
 
 ## 5. 前端 UI Craft 规范
 
@@ -52,10 +52,18 @@
 
 ## 7. 质量门禁（提交前必须全绿）
 
+每行都从仓库根目录执行（带 `cd` 的行不要连着粘贴）。
+
 ```bash
 uv run --frozen ruff check .
 uv run --frozen mypy
 uv run --frozen pytest -q
 cd apps/web && npm run format && npm run check
+cd apps/desktop && node --test tests/*.mjs
+uv run --frozen python tests/container_smoke.py   # 在仓库根目录，需先有 npm run check 构建出的 apps/web/dist
 ```
 
+- 环境准备：`uv sync --frozen --group dev`，再在 `apps/web` 执行 `npm ci`。`orca.yaml` 的 setup 做的就是这两步，但要先在 Orca 里批准本仓库的 setup 才会在新建 worktree 时自动执行；没批准时会跳过，脚本内容改了还要重新批准。没自动执行时手动跑 `orca vm env doctor --run-setup`，或新建时加 `orca worktree create … --setup run`。
+- 架构红线的必红检查在 `tests/invariants/`（迁移账本的编号与写法、`setup-uv` 与 uv 镜像 tag 的写法；安装命令里的 uv 版本约束不检查）与 `tests/test_layering.py`、`apps/web/tests/test-layering.mjs`（前后端分层棘轮），随 `pytest -q` / `npm run check` 运行。
+- 大小只减不增：`src/xuntu` 与 `apps/web/src` 的源文件不超过 1,500 行，函数不超过 300 行；已经超过的连同行数登记在 `tests/invariants/test_file_size.py` 与 `apps/web/tests/test-file-size.mjs`，变大就红。改小了要在同一个提交里把登记的数一起改小，不许新增或调大。
+- 数据在入口认一次：文献记录只用 `src/xuntu/core/paper_records.py` 的 `load` / `load_all` / `save` / `check` 读写，新代码不直接读 `papers.payload`（`tests/invariants/test_paper_records_door.py`）；函数之间传 `PaperRecord`，不传没有名字的字典。

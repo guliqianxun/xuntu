@@ -5,6 +5,7 @@ import { CollectionNavigation } from './CollectionNavigation';
 import { LibraryDialog } from './LibraryDialog';
 import { ZoteroDirectoryImport } from './ZoteroDirectoryImport';
 import { collectionOptions, type Collection, type LibraryPaper } from './library-state';
+import './zotero-import.css';
 
 type LibraryItem = {
   id: string;

@@ -7,7 +7,7 @@ import * as geometry from '../src/reader/continuous-pdf-state.ts';
 
 const identity = { paperId: 'paper-A', sourceSha256: 'a'.repeat(64), pageCount: 6 };
 const saved = {
-  schema: 'xuntu-reading-progress@2',
+  schema: 'xuntu-reading-progress@3',
   paper_id: identity.paperId,
   source_sha256: identity.sourceSha256,
   page_count: 6,
@@ -15,10 +15,25 @@ const saved = {
   fraction: 0.42,
   zoom: 1.25,
   updated_at: 1000,
+  block_id: '',
 };
-// As browsers kept it before places had a time.
-const legacy = { ...saved, schema: 'xuntu-reading-progress@1' };
+// As browsers kept it before places could be blocks, and before places had a time.
+const v2 = { ...saved, schema: 'xuntu-reading-progress@2' };
+delete v2.block_id;
+const legacy = { ...v2, schema: 'xuntu-reading-progress@1' };
 delete legacy.updated_at;
+// A flowing document (EPUB, web page, Markdown, LaTeX, DOCX): a block and how far into it.
+const book = { paperId: 'book-A', sourceSha256: 'c'.repeat(64), pageCount: 1, blocks: true };
+const atBlock = {
+  ...saved,
+  paper_id: book.paperId,
+  source_sha256: book.sourceSha256,
+  page_count: 1,
+  page_index: 0,
+  fraction: 0.3,
+  zoom: 1.3,
+  block_id: 'b-0012',
+};
 const values = new Map();
 const writes = [];
 const storage = {
@@ -36,6 +51,12 @@ assert.deepEqual(
   progress.readReadingProgress(identity, () => storage).progress,
   { ...saved, updated_at: 0 },
   'a place without a time is read, as one of unknown age',
+);
+values.set(key, JSON.stringify(v2));
+assert.deepEqual(
+  progress.readReadingProgress(identity, () => storage).progress,
+  saved,
+  'a page kept before places could be blocks is still the same page',
 );
 values.set(key, JSON.stringify({ ...saved, updated_at: Date.now() / 1000 + 3600 }));
 assert.equal(
@@ -61,8 +82,34 @@ for (const patch of [
   { page_count: 7 },
   { paper_id: 'other' },
   { source_sha256: 'b'.repeat(64) },
+  { block_id: 'b-0001' },
+  { block_id: undefined },
 ])
   assert.equal(progress.validReadingProgress({ ...saved, ...patch }, identity), false);
+assert.equal(progress.validReadingProgress(atBlock, book), true);
+for (const patch of [
+  { block_id: '' },
+  { block_id: 'b 1' },
+  { block_id: '<b>' },
+  { block_id: 'b'.repeat(121) },
+  { block_id: 7 },
+  { page_index: 1 },
+  { zoom: 1.25 },
+])
+  assert.equal(progress.validReadingProgress({ ...atBlock, ...patch }, book), false);
+for (const zoom of progress.WEB_ZOOM_LEVELS)
+  assert.equal(progress.validReadingProgress({ ...atBlock, zoom }, book), true, 'every text size');
+assert.equal(
+  progress.validReadingProgress(atBlock, { ...book, blocks: undefined }),
+  false,
+  'a page reader does not take a block',
+);
+assert.equal(
+  progress.samePlace(atBlock, { ...atBlock, block_id: 'b-0013' }),
+  false,
+  'the same distance into another block is another place',
+);
+assert.equal(progress.samePlace(atBlock, { ...atBlock, fraction: 0.302 }), true);
 for (const raw of [
   '{',
   'null',
@@ -115,15 +162,19 @@ function createLibrary() {
   return library;
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+const among = (selector, name) => selector.split(',').some((part) => part.trim() === name);
 class Element {
-  constructor(inPages) {
+  /** In a PDF's pane by default; `web` puts it in a flowing document's pane. */
+  constructor(inPages, web = false) {
     this.inPages = inPages;
+    this.pane = web ? '.web-reader-scroll' : '.paper-reader-canvas';
+    this.content = web ? '.web-article-canvas' : '.continuous-pdf-pages';
   }
   closest(selector) {
-    return selector === '.paper-reader-canvas' ? this : null;
+    return among(selector, this.pane) ? this : null;
   }
   querySelector(selector) {
-    return this.inPages && selector === '.continuous-pdf-pages' ? {} : null;
+    return this.inPages && among(selector, this.content) ? {} : null;
   }
 }
 function mountReader(
@@ -194,7 +245,8 @@ function mountReader(
   });
   return {
     library,
-    touch: (inPages = true) => listeners.get('wheel')({ target: new Element(inPages) }),
+    touch: (inPages = true, web = false) =>
+      listeners.get('wheel')({ target: new Element(inPages, web) }),
     runTimers: () => timers.splice(0).forEach((fn) => fn?.()),
     render(active = true) {
       cursor = 0;
@@ -365,6 +417,99 @@ opened.unmount();
 await opened.library.say(late);
 assert.deepEqual(local(), saved);
 
+// A flowing document opens at its block, and what is read there is kept as a block.
+const bookKey = progress.readingProgressKey(book);
+values.clear();
+values.set(bookKey, JSON.stringify(atBlock));
+const bookReader = mountReader(book);
+state = bookReader.render();
+assert.deepEqual(
+  [state.navigation.block, state.navigation.fraction, state.zoom, state.placed],
+  ['b-0012', 0.3, 1.3, true],
+);
+const read = (it, block, fraction) =>
+  it.onReadingPosition({
+    anchor: { index: 0, fraction },
+    block,
+    navigationRequest: it.navigation.request,
+  });
+read(state, 'b-0012', 0.3);
+bookReader.flush();
+assert.equal(bookReader.library.saved.length, 0, 'coming to rest on the kept block is not reading');
+bookReader.touch(true, true); // scrolling the article
+read(state, 'b-0013', 0.1);
+bookReader.flush();
+assert.deepEqual(
+  [JSON.parse(values.get(bookKey)).block_id, bookReader.library.saved.at(-1).block_id],
+  ['b-0013', 'b-0013'],
+);
+bookReader.unmount();
+// Without a place here, the library's block is the one opened at.
+values.clear();
+let bookOpened = mountReader(book);
+bookOpened.render();
+await bookOpened.library.say({ ...atBlock, block_id: 'b-0020', fraction: 0.6, updated_at: 2000 });
+state = bookOpened.render();
+assert.deepEqual([state.navigation.block, state.navigation.fraction], ['b-0020', 0.6]);
+assert.equal(JSON.parse(values.get(bookKey)).block_id, 'b-0020');
+bookOpened.unmount();
+// Scrolling the article before the library answers keeps the reader where they are.
+for (const [web, moved] of [
+  [true, false],
+  [false, true],
+]) {
+  values.clear();
+  values.set(bookKey, JSON.stringify(atBlock));
+  bookOpened = mountReader(book);
+  bookOpened.render();
+  bookOpened.touch(web, true);
+  await bookOpened.library.say({ ...atBlock, block_id: 'b-0020', updated_at: Date.now() / 1000 });
+  assert.equal(bookOpened.render().navigation.block === 'b-0020', moved, String(web));
+  bookOpened.unmount();
+}
+// A jump the reader asked for while the library is still answering is not undone by it.
+values.clear();
+values.set(bookKey, JSON.stringify(atBlock));
+bookOpened = mountReader(book);
+bookOpened.render().beginReading();
+await bookOpened.library.say({ ...atBlock, block_id: 'b-0020', updated_at: Date.now() / 1000 });
+assert.equal(bookOpened.render().navigation.block, 'b-0012');
+bookOpened.unmount();
+// A flowing document is laid out again on its own (images, fonts, widths): only reading writes.
+values.clear();
+values.set(bookKey, JSON.stringify(atBlock));
+bookOpened = mountReader(book);
+state = bookOpened.render();
+read(state, 'b-0012', 0.3);
+read(state, 'b-0012', 0.6);
+read(state, 'b-0014', 0.2);
+bookOpened.flush();
+assert.deepEqual(
+  [bookOpened.library.saved.length, JSON.parse(values.get(bookKey)).updated_at],
+  [0, atBlock.updated_at],
+  'a place nobody read to is not newer than the one kept',
+);
+bookOpened.touch(true, true);
+// Once the reader does something, a move made without input before it is still a move.
+read(state, 'b-0014', 0.2);
+bookOpened.flush();
+assert.equal(bookOpened.library.saved.at(-1)?.block_id, 'b-0014');
+read(state, 'b-0015', 0.1);
+bookOpened.flush();
+assert.equal(bookOpened.library.saved.at(-1).block_id, 'b-0015');
+bookOpened.unmount();
+// No browser storage and no library: the book still opens, with a word that the place is not kept.
+bookOpened = mountReader(book, denied);
+bookOpened.render();
+await bookOpened.library.say(new Error('offline'));
+state = bookOpened.render();
+assert.deepEqual([state.placed, state.navigation.block], [true, '']);
+assert.match(state.progressNotice, /无法保存/);
+read(state, 'b-0003', 0.5);
+bookOpened.flush();
+assert.equal(bookOpened.library.saved.length, 0, 'a page that was not read is not sent');
+bookOpened.unmount();
+
 // What goes over the wire, and that a failed save stays quiet.
 const requests = [];
 globalThis.fetch = async (url, options) => {
@@ -388,6 +533,26 @@ assert.deepEqual(Object.keys(JSON.parse(requests[1][1].body)), [
   'zoom',
   'updated_at',
 ]);
+const onTheWire = Object.fromEntries(
+  Object.entries(atBlock).filter(([name]) => !['schema', 'paper_id', 'page_count'].includes(name)),
+);
+globalThis.fetch = async (url, options) => {
+  requests.push([url, options]);
+  if (options.method === 'PUT') return new Response(null, { status: 204 });
+  return Response.json(
+    url.includes('book-A')
+      ? { ...onTheWire, locator_kind: 'web_block' }
+      : { ...onTheWire, source_sha256: identity.sourceSha256, locator_kind: 'web_block' },
+  );
+};
+assert.deepEqual(await progress.loadLibraryProgress(book), atBlock);
+assert.equal(await progress.loadLibraryProgress(identity), null, 'a block is no place in a PDF');
+progress.saveLibraryProgress(book, atBlock);
+await settle();
+assert.deepEqual(JSON.parse(requests.at(-1)[1].body), {
+  ...onTheWire,
+  locator_kind: 'web_block',
+});
 
 // Run the production ContinuousPdfPages measurement/layout callbacks, including browser clamping.
 const component = ts.createSourceFile(

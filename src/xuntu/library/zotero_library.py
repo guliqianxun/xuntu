@@ -10,7 +10,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from xuntu.library.custom_fields import normalize_issns
+from xuntu.parsing.doi_lookup import normalize_issns
 
 
 class ZoteroLibraryError(ValueError):
@@ -81,7 +81,7 @@ def normalize_zotero_annotation_type(raw_type: object) -> str:
 
 def build_citation_key(
     authors: list[str],
-    year: str | None,
+    year: str | int | None,
     title: str | None,
     extra: str | None = None,
 ) -> str | None:
@@ -98,7 +98,7 @@ def build_citation_key(
             parts = first.split()
             surname = parts[-1] if parts else ""
     surname_clean = re.sub(r"[^a-z0-9]", "", surname.lower()) or "paper"
-    year_clean = re.sub(r"[^0-9]", "", year or "")[:4] or "nd"
+    year_clean = re.sub(r"[^0-9]", "", str(year or ""))[:4] or "nd"
     word_clean = ""
     for tok in re.findall(r"[A-Za-z0-9]+", (title or "").lower()):
         if tok not in _STOPWORDS and len(tok) >= 2:

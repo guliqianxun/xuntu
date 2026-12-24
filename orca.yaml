@@ -1,0 +1,8 @@
+# Orca worktree setup (https://orca.dev/docs/model/orca-yaml). Runs in the new worktree under
+# .cmd on native Windows and Bash elsewhere; both stop at the first failing line, and uv / npm say
+# on stderr what failed. Installs only into this worktree, from the lock files; safe to run again.
+scripts:
+  setup: |
+    uv sync --frozen --group dev
+    npm ci --prefix apps/web --no-audit --no-fund
+setupAgentStartupPolicy: wait-for-setup

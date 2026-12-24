@@ -2,12 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../app/api';
 import { copyTextToClipboard } from '../app/clipboard';
 import { InlineMathText, MathView } from '../ui/MathView';
+import { askSendToCanvas } from '../app/SendToCanvas';
 import { FORMULA_OVERRIDES_EVENT } from './ParsedDocumentView';
 import { buildPdfCropUrl, sanitizeTargetKey } from './figure-editor-state';
 import { validateAndCleanLatex, type LatexValidationResult } from '../ui/latex-validate';
 import { useLatexMacros } from '../ui/latex-macros';
 import type { CompanionHtmlInfo } from '../library/library-state';
 import {
+  keptMaterialId,
+  materialToKeep,
   suggestNextMaterialLabel,
   type DocumentMaterialItem,
   type MaterialKind,
@@ -1222,6 +1225,32 @@ export function DocumentMaterialsPanel({
                               }}
                             >
                               关联到框架
+                            </button>
+                          )}
+                          {paperId && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              title={
+                                item.fromCustom
+                                  ? undefined
+                                  : '先把这一条存成你自己的条目，再送入专题画布；自动识别的这条仍留在列表里'
+                              }
+                              onClick={(event) => {
+                                setOpenMenuId(null);
+                                askSendToCanvas(event.currentTarget, async () => {
+                                  const objectId = await keptMaterialId(paperId, item);
+                                  if (!item.fromCustom)
+                                    setCustomRecords((prev) =>
+                                      prev.some((kept) => kept.id === objectId)
+                                        ? prev
+                                        : [...prev, { id: objectId, ...materialToKeep(item) }],
+                                    );
+                                  return { kind: 'material', paperId, objectId };
+                                });
+                              }}
+                            >
+                              送入专题画布…
                             </button>
                           )}
                           {paperId && (

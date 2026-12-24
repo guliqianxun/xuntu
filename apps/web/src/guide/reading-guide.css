@@ -1315,6 +1315,32 @@
   display: flex;
   gap: 6px;
 }
+/* Saved notes that have not been read: not the look of a document without notes. */
+.reading-unread {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 7px;
+  font-size: var(--text-ui);
+  color: var(--status-warn-ink);
+  background: var(--status-warn-bg);
+}
+.reading-unread p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* A read usually takes a few hundredths of a second: nothing flashes for those. */
+.reading-unread[role='status'] {
+  color: var(--ink-muted);
+  background: var(--surface-subtle);
+  animation: reading-unread-in 0.15s 0.25s both;
+}
+@keyframes reading-unread-in {
+  from {
+    opacity: 0;
+  }
+}
 .reading-source-meta {
   display: flex;
   flex-wrap: wrap;
@@ -1888,4 +1914,10 @@
   background: var(--accent-solid);
   border-color: var(--accent-solid);
   color: var(--ink-on-accent);
+}
+
+/* 「送入专题画布…」 above a claim (#54). */
+.reading-claim-send {
+  display: flex;
+  justify-content: flex-end;
 }

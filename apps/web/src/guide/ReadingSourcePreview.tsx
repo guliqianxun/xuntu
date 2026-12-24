@@ -93,6 +93,7 @@ export function ReadingSourcePreview({
   liveAnnotationExists,
   onConfirmPin,
   pinBusy = false,
+  onSendToCanvas,
 }: {
   source: ReadingSource;
   pdf: PDFDocumentProxy | null;
@@ -101,6 +102,8 @@ export function ReadingSourcePreview({
   liveAnnotationExists?: boolean;
   onConfirmPin?: (source: ReadingSource) => void;
   pinBusy?: boolean;
+  /** 「送入专题画布…」 for a locked source (#54). */
+  onSendToCanvas?: (from: Element, anchorId: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   // Keep the geometry arrays stable while notes or graph positions change.
@@ -200,6 +203,15 @@ export function ReadingSourcePreview({
               onClick={() => onConfirmPin(source)}
             >
               {pinBusy ? '锁定中…' : '锁定出处'}
+            </button>
+          )}
+          {onSendToCanvas && confirmed && source.anchorId && (
+            <button
+              className="reading-pin-source"
+              title="把这条锁定的出处送入专题画布；它的原话不会再变"
+              onClick={(event) => onSendToCanvas(event.currentTarget, source.anchorId!)}
+            >
+              送入专题画布…
             </button>
           )}
         </div>

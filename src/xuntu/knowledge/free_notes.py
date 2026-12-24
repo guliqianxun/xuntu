@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from xuntu.core import paper_records
 from xuntu.knowledge.graph_synthesis import blank_guide
 from xuntu.knowledge.knowledge_types import Actor, Note
 from xuntu.knowledge.note_graph import append, invalidate, token, transaction
@@ -124,9 +125,9 @@ def carry_free_notes(
 ) -> int:
     """Carry every live free note over once. Safe to run again; a paper that fails is left as it is."""
     with closing(connect()) as db:
-        papers = [json.loads(row["payload"]) for row in db.execute("SELECT payload FROM papers")]
+        papers = paper_records.load_all(db)
     carried = 0
-    for paper in papers:
+    for paper in papers.values():
         directory = data_root / str(paper["id"])
         store = directory / "data/knowledge.sqlite3"
         if not store.is_file() or store.is_symlink():

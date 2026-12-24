@@ -1,0 +1,31 @@
+/* Form dialogs: library/LibraryDialog and the dialogs that borrow its look (TaskCenterDialog,
+   critique/ReviewChecksDialog). Imported by each, so the per-dialog rules that come later win;
+   not in primitives.css, which loads last and would override them. */
+.library-dialog form > label {
+  display: grid;
+  gap: 8px;
+  font-size: var(--text-ui);
+  margin: 14px 0;
+}
+.library-dialog input:not([type='checkbox']),
+.library-dialog select,
+.library-dialog textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+}
+.library-dialog .ui-dialog-body footer {
+  display: flex;
+  gap: 8px;
+  justify-content: end;
+  align-items: center;
+  margin-top: 20px;
+}
+.library-dialog .danger {
+  color: var(--status-danger-ink);
+  margin-right: auto;
+}

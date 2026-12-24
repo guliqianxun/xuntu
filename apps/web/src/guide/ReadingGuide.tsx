@@ -1,3 +1,4 @@
+import { askSendToCanvas } from '../app/SendToCanvas';
 import {
   useEffect,
   useLayoutEffect,
@@ -15,6 +16,7 @@ import {
   attachInboxItemToClaim,
   collectLegacyLocalGuides,
   createInboxItem,
+  emptyGuide,
   fetchRemoteReadingGuide,
   GUIDE_DRAFT_PREFIX,
   guideContents,
@@ -119,6 +121,13 @@ type Props = {
   infiniteCanvasComponent?: ComponentType<InfiniteObjectCanvasProps>;
 };
 
+/** Whether the last change is kept. `error` also says why a pin, an import or an AI request failed. */
+const NOTHING_YET = { saving: false, saved: false, unsaved: false, error: '' };
+const SAVED = { saved: true, unsaved: false, error: '' };
+const notSaved = (error: string) => ({ saved: false, unsaved: true, error });
+const messageOf = (error: unknown, otherwise: string) =>
+  error instanceof Error ? error.message : otherwise;
+
 function download(text: string, filename: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type }));
   const link = document.createElement('a');
@@ -162,7 +171,6 @@ export function ReadingGuide({
   const [synthesisMode, setSynthesisMode] = useState<'stream' | 'canvas' | 'classic'>(() =>
     ObjectStreamView && InfiniteCanvasView ? 'stream' : 'classic',
   );
-  const effectiveSynthesisMode = hasObjectWorkspace ? synthesisMode : 'classic';
   const [canvasFullscreenOpen, setCanvasFullscreenOpen] = useState(false);
   const [canvasFocusReq, setCanvasFocusReq] = useState<{ nodeId?: string; nonce: string } | null>(
     null,
@@ -195,10 +203,6 @@ export function ReadingGuide({
     activeTab === 'outline' || activeTab === 'materials' || activeTab === 'annotations';
   const inSynthesis = !inReadingView;
   const hideManualSynthesisChrome = inReadingView;
-  const showNotes = inSynthesis && effectiveSynthesisMode === 'stream';
-  // Once opened the list stays mounted, so a half-written note survives a look at another view.
-  const notesOpened = useRef(false);
-  if (showNotes) notesOpened.current = true;
   const notesTab = useRef<HTMLButtonElement>(null);
   const notesScroll = useRef(0);
   const remoteFetcher =
@@ -208,8 +212,21 @@ export function ReadingGuide({
   const remoteEnabled = remoteFetcher !== null;
   const storageKey = `${LEGACY_GUIDE_PREFIX}${paperId}:${sourceSha256}`;
   const draftKey = `${GUIDE_DRAFT_PREFIX}${paperId}:${sourceSha256}`;
-  /** The saved version the draft was made from: a later one holds things the draft never saw. */
+  /**
+   * The saved version the draft was made from: a later one holds things the draft never saw. 'new'
+   * is a draft written after reading that nothing was saved. 0, or no base at all, comes from
+   * before #85, when a draft could be written while the saved record had not been read.
+   */
   const draftBaseKey = `${draftKey}:base`;
+  /** Drafts written while the saved record had not been read, set aside until the reader decides. */
+  const asideKey = `${draftKey}:aside`;
+  function storedAsides(): unknown[] {
+    try {
+      return ([] as unknown[]).concat(JSON.parse(localStorage.getItem(asideKey) || '[]'));
+    } catch {
+      return [];
+    }
+  }
   const [loaded] = useState(() => {
     try {
       const draftRaw = remoteEnabled ? localStorage.getItem(draftKey) : null;
@@ -228,24 +245,36 @@ export function ReadingGuide({
         guide: initialGuide(sourceSha256, pageCount),
         fromDraft: false,
         fromLegacy: false,
-        error: error instanceof Error ? error.message : '无法读取浏览器中的阅读记录。',
+        error: messageOf(error, '无法读取浏览器中的阅读记录。'),
       };
     }
   });
   const [guide, setGuide] = useState<Guide>(loaded.guide);
   const guideRef = useRef<Guide>(guide);
   guideRef.current = guide;
+  // Until the saved record has been read, what is in it is not known (#85): `guide` is then only a
+  // blank, so it is neither shown nor written to, whether the read failed or is still on its way.
   const [remoteHydrated, setRemoteHydrated] = useState(!remoteEnabled);
   const remoteHydratedRef = useRef(!remoteEnabled);
+  const [readError, setReadError] = useState('');
+  const [readAttempt, setReadAttempt] = useState(0);
+  const readAgain = () => setReadAttempt((attempt) => attempt + 1);
+  /** What the page sent meanwhile, added once the saved record is here. */
+  const [arrivals, setArrivals] = useState<(() => void)[]>([]);
+  const unread = !remoteHydrated && !loaded.error;
+  const effectiveSynthesisMode = unread ? 'unread' : hasObjectWorkspace ? synthesisMode : 'classic';
+  const showNotes = inSynthesis && effectiveSynthesisMode === 'stream';
+  // Once opened the list stays mounted, so a half-written note survives a look at another view.
+  const notesOpened = useRef(false);
+  if (showNotes) notesOpened.current = true;
   const [selectedId, setSelectedId] = useState(loaded.guide.claims[0]?.id || '');
   const [relationId, setRelationId] = useState('');
-  const [saveError, setSaveError] = useState('');
-  const [unsaved, setUnsaved] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [save, setSave] = useState(NOTHING_YET);
+  const noteSave = (change: Partial<typeof save>) => setSave((now) => ({ ...now, ...change }));
   const [synthesizing, setSynthesizing] = useState(false);
   const [pinning, setPinning] = useState(false);
   const [legacyBackup, setLegacyBackup] = useState<Guide | null>(null);
+  const [asideDrafts, setAsideDrafts] = useState(storedAsides);
   const [kind, setKind] = useState<RelationKind>('supports');
   const [evidenceTitle, setEvidenceTitle] = useState('');
   const [reason, setReason] = useState('');
@@ -256,6 +285,7 @@ export function ReadingGuide({
   const baseVersionRef = useRef(0);
   const inFlightRef = useRef(false);
   const queuedGuideRef = useRef<Guide | null>(null);
+  const draftStoredRef = useRef(false);
   const importInputRef = useRef<HTMLInputElement>(null);
   const handledClaimReqRef = useRef('');
   const handledWebReqRef = useRef('');
@@ -275,19 +305,21 @@ export function ReadingGuide({
       handledClaimReqRef.current = incomingAnnotationClaim.id;
       const sources = incomingAnnotationClaim.annotations.map(sourceFromAnnotation);
       if (!loaded.error) {
-        const current = guideRef.current;
         const next = blankClaim(sources[0].page);
         next.statement = sources.map((source) => source.quote || '').join('\n');
         next.source = sources[0];
-        update({
-          ...current,
-          claims: [...current.claims, next],
-          sources: { ...current.sources, [`claim:${next.id}:statement`]: sources },
-        });
-        setSelectedId(next.id);
-        setSynthesisMode('classic');
         if (tab !== 'framework') onTabChange('details');
-        setNotice('已由该标注直接创建新论点。');
+        whenRead(() => {
+          const current = guideRef.current;
+          update({
+            ...current,
+            claims: [...current.claims, next],
+            sources: { ...current.sources, [`claim:${next.id}:statement`]: sources },
+          });
+          setSelectedId(next.id);
+          setSynthesisMode('classic');
+          setNotice('已由该标注直接创建新论点。');
+        });
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fires once per incoming request/load; update/tab/loaded are read at that moment, and update is recreated every render
@@ -302,18 +334,20 @@ export function ReadingGuide({
       // It is asked for in the framework or the relation graph; the other views do not show it.
       setSynthesisMode('classic');
       if (incomingWebSource.autoCreateClaim && !loaded.error) {
-        const current = guideRef.current;
         const next = blankClaim(src.page);
         next.statement = src.quote || '';
         next.source = src;
-        update({
-          ...current,
-          claims: [...current.claims, next],
-          sources: { ...current.sources, [`claim:${next.id}:statement`]: [src] },
-        });
-        setSelectedId(next.id);
         if (tab !== 'framework') onTabChange('details');
-        setNotice('已由网页选文直接创建新论点。');
+        whenRead(() => {
+          const current = guideRef.current;
+          update({
+            ...current,
+            claims: [...current.claims, next],
+            sources: { ...current.sources, [`claim:${next.id}:statement`]: [src] },
+          });
+          setSelectedId(next.id);
+          setNotice('已由网页选文直接创建新论点。');
+        });
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fires once per incoming request/load; update/tab/loaded are read at that moment, and update is recreated every render
@@ -351,7 +385,7 @@ export function ReadingGuide({
   if (isSynthesisTab(activeTab)) {
     lastSynthesisTabRef.current = activeTab;
   }
-  const blocked = !!saveError && unsaved;
+  const blocked = (!!save.error && save.unsaved) || arrivals.length > 0;
 
   function clearStorageKey(key: string) {
     try {
@@ -366,7 +400,7 @@ export function ReadingGuide({
   async function flushRemoteQueue() {
     if (inFlightRef.current || !remoteFetcher) return;
     inFlightRef.current = true;
-    setSaving(true);
+    noteSave({ saving: true });
     try {
       while (queuedGuideRef.current !== null) {
         const currentTarget = queuedGuideRef.current;
@@ -384,30 +418,26 @@ export function ReadingGuide({
             clearStorageKey(draftKey);
             clearStorageKey(draftBaseKey);
             clearStorageKey(storageKey);
-            setSaveError('');
-            setUnsaved(false);
-            setSaved(true);
+            noteSave(SAVED);
           } else rememberDraftBase();
         } catch (error) {
-          setSaveError(
-            error instanceof Error
-              ? error.message
-              : '无法保存到本机数据库。请先下载记录或检查服务状态。',
+          noteSave(
+            notSaved(messageOf(error, '无法保存到本机数据库。请先下载记录或检查服务状态。')),
           );
-          setUnsaved(true);
-          setSaved(false);
           break;
         }
       }
     } finally {
       inFlightRef.current = false;
-      setSaving(false);
+      noteSave({ saving: false });
     }
   }
 
   function rememberDraftBase() {
+    // An older draft still in its place keeps its own base: a newer one would make it trusted.
+    if (!draftStoredRef.current) return;
     try {
-      localStorage.setItem(draftBaseKey, String(baseVersionRef.current));
+      localStorage.setItem(draftBaseKey, String(baseVersionRef.current || 'new'));
     } catch {
       // Without it the draft only gets back notes it may have deleted.
     }
@@ -417,21 +447,59 @@ export function ReadingGuide({
     const normalized: Guide = target.example ? { ...target, example: false } : target;
     try {
       localStorage.setItem(draftKey, JSON.stringify(normalized));
+      draftStoredRef.current = true;
     } catch {
+      draftStoredRef.current = false;
       // Remote SQLite save remains primary even if browser localStorage is full.
     }
     rememberDraftBase();
     queuedGuideRef.current = normalized;
-    if (remoteHydratedRef.current) {
-      void flushRemoteQueue();
+    void flushRemoteQueue();
+  }
+
+  function dropAside(draft: unknown) {
+    const others = (drafts: unknown[]) =>
+      drafts.filter((item) => JSON.stringify(item) !== JSON.stringify(draft));
+    setAsideDrafts(others);
+    const left = others(storedAsides());
+    if (!left.length) return clearStorageKey(asideKey);
+    try {
+      localStorage.setItem(asideKey, JSON.stringify(left));
+    } catch {
+      // It is offered again the next time.
     }
   }
+
+  function whenRead(add: () => void) {
+    if (remoteHydratedRef.current) add();
+    else setArrivals((waiting) => [...waiting, add]);
+  }
+  useEffect(() => {
+    if (!remoteHydrated || !arrivals.length) return;
+    setArrivals([]);
+    for (const add of arrivals) add();
+  }, [remoteHydrated, arrivals]);
+
+  // Back in the window, a read that failed is tried once more.
+  useEffect(() => {
+    if (!readError) return;
+    const onReturn = () => {
+      if (document.visibilityState !== 'hidden') readAgain();
+    };
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
+    return () => {
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, [readError]);
 
   useEffect(() => {
     if (!remoteFetcher || loaded.error) return;
     let active = true;
     remoteHydratedRef.current = false;
     setRemoteHydrated(false);
+    setReadError('');
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const signal = controller?.signal;
     void (async () => {
@@ -463,16 +531,44 @@ export function ReadingGuide({
             readGuide(JSON.stringify(remote.guide), sourceSha256, pageCount),
             pageCount,
           );
+          // Read together, now: another tab may have dealt with the draft since this one opened.
+          const draftRaw = localStorage.getItem(draftKey);
+          const draftBase = localStorage.getItem(draftBaseKey);
+          const stored = draftRaw
+            ? enrichExampleSources(readGuide(draftRaw, sourceSha256, pageCount), pageCount)
+            : null;
+          const draft =
+            queuedGuideRef.current ??
+            (stored && JSON.stringify(stored) !== JSON.stringify(remoteGuide) ? stored : null);
+          // Only now, with nothing left that can fail: open for writing means it has been read.
           baseVersionRef.current = remote.version;
           remoteHydratedRef.current = true;
           setRemoteHydrated(true);
-          const draft =
-            queuedGuideRef.current ??
-            (loaded.fromDraft && JSON.stringify(loaded.guide) !== JSON.stringify(remoteGuide)
-              ? loaded.guide
-              : null);
+          if (draft && !queuedGuideRef.current && (!draftBase || draftBase === '0')) {
+            // Written while what is saved had not been read: its blanks are not deletions. The
+            // saved record stays, the draft's new notes are added, the draft itself is set aside
+            // whatever is in it.
+            const kept = keepGainedNotes(remoteGuide, draft);
+            let aside: unknown = draft;
+            try {
+              aside = JSON.parse(localStorage.getItem(draftKey) || JSON.stringify(draft));
+              // Moved, not copied: a full store has no room for both.
+              clearStorageKey(draftKey);
+              clearStorageKey(draftBaseKey);
+              localStorage.setItem(asideKey, JSON.stringify([...storedAsides(), aside]));
+            } catch {
+              // It is still offered while this page is open.
+            }
+            setAsideDrafts((earlier) => [...earlier, aside]);
+            guideRef.current = kept;
+            setGuide(kept);
+            setSelectedId(kept.claims[0]?.id || '');
+            if (kept !== remoteGuide) queueRemoteSave(kept);
+            else noteSave({ saved: true });
+            return;
+          }
           if (draft) {
-            const upToDate = localStorage.getItem(draftBaseKey) === String(remote.version);
+            const upToDate = draftBase === String(remote.version);
             const merged = upToDate ? draft : keepGainedNotes(draft, remoteGuide);
             guideRef.current = merged;
             setGuide(merged);
@@ -486,7 +582,7 @@ export function ReadingGuide({
           setSelectedId((prev) =>
             remoteGuide.claims.some((c) => c.id === prev) ? prev : remoteGuide.claims[0]?.id || '',
           );
-          setSaved(true);
+          noteSave({ saved: true });
 
           if (loaded.fromLegacy && !loaded.guide.example) {
             if (JSON.stringify(loaded.guide) === JSON.stringify(remoteGuide)) {
@@ -514,9 +610,7 @@ export function ReadingGuide({
         }
       } catch (error) {
         if (!active || signal?.aborted) return;
-        remoteHydratedRef.current = true;
-        setRemoteHydrated(true);
-        setSaveError(error instanceof Error ? error.message : '无法连接本机数据库读取研读框架。');
+        setReadError(messageOf(error, '无法连接本机数据库读取研读框架。'));
       }
     })();
     return () => {
@@ -524,18 +618,10 @@ export function ReadingGuide({
       controller?.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fires once per incoming request/load; update/tab/loaded are read at that moment, and update is recreated every render
-  }, [paperId, sourceSha256, pageCount]);
+  }, [paperId, sourceSha256, pageCount, readAttempt]);
 
-  useEffect(() => {
-    if (
-      !incomingCanvasMaterial ||
-      handledCanvasMatRef.current === incomingCanvasMaterial.id ||
-      loaded.error
-    ) {
-      return;
-    }
-    handledCanvasMatRef.current = incomingCanvasMaterial.id;
-    const item = incomingCanvasMaterial.item;
+  function addMaterial(incoming: NonNullable<Props['incomingCanvasMaterial']>) {
+    const item = incoming.item;
     const current = guideRef.current;
     const currentCanvas: ObjectCanvasState = current.objectCanvas ?? {
       version: 1,
@@ -582,12 +668,23 @@ export function ReadingGuide({
           nodes: [...currentCanvas.nodes, newNode],
         },
       });
-      if (incomingCanvasMaterial.openCanvas) {
+      if (incoming.openCanvas) {
         setSynthesisMode('canvas');
-        setCanvasFocusReq({ nodeId: newNode.id, nonce: incomingCanvasMaterial.id });
+        setCanvasFocusReq({ nodeId: newNode.id, nonce: incoming.id });
       }
       setNotice(`已将新框选的「${item.label}」同步加入笔记与白板。`);
     }
+  }
+  useEffect(() => {
+    if (
+      !incomingCanvasMaterial ||
+      handledCanvasMatRef.current === incomingCanvasMaterial.id ||
+      loaded.error
+    ) {
+      return;
+    }
+    handledCanvasMatRef.current = incomingCanvasMaterial.id;
+    whenRead(() => addMaterial(incomingCanvasMaterial));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fires once per incoming request/load; update/tab/loaded are read at that moment, and update is recreated every render
   }, [incomingCanvasMaterial]);
 
@@ -598,11 +695,15 @@ export function ReadingGuide({
 
     const reloadFromBackend = async () => {
       if (!active || !remoteFetcher) return;
+      if (!remoteHydratedRef.current) {
+        readAgain();
+        return;
+      }
       if (
         midStrokeDragRef.current ||
         inFlightRef.current ||
         queuedGuideRef.current !== null ||
-        unsaved
+        save.unsaved
       ) {
         pendingExternalReloadRef.current = true;
         return;
@@ -631,9 +732,7 @@ export function ReadingGuide({
         setSelectedId((prev) =>
           remoteGuide.claims.some((c) => c.id === prev) ? prev : remoteGuide.claims[0]?.id || '',
         );
-        setSaveError('');
-        setUnsaved(false);
-        setSaved(true);
+        noteSave(SAVED);
       } catch {
         // Keep current in-memory state untouched if background refresh fails.
       }
@@ -658,7 +757,7 @@ export function ReadingGuide({
       window.removeEventListener('xuntu:reading-guide-updated', onExternalGuideUpdated);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fires once per incoming request/load; update/tab/loaded are read at that moment, and update is recreated every render
-  }, [paperId, sourceSha256, pageCount, unsaved]);
+  }, [paperId, sourceSha256, pageCount, save.unsaved]);
 
   useLayoutEffect(() => {
     if (scroll.current) scroll.current.scrollTop = showNotes ? notesScroll.current : 0;
@@ -709,7 +808,7 @@ export function ReadingGuide({
   ) {
     if (loaded.error || pinning || (!target.position && !target.webAnchor)) return;
     setPinning(true);
-    setSaveError('');
+    noteSave({ error: '' });
     try {
       let pinned: { anchor_id: string; pinned_at: number };
       if (remoteFetcher) {
@@ -725,14 +824,14 @@ export function ReadingGuide({
       update(frozen);
       setNotice('出处已锁定，之后删改页面高亮也不影响它。');
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : '锁定出处失败，请重试。');
+      noteSave({ error: messageOf(error, '锁定出处失败，请重试。') });
     } finally {
       setPinning(false);
     }
   }
 
   function update(next: Guide, record = true) {
-    if (loaded.error) return;
+    if (loaded.error || !remoteHydratedRef.current) return;
     next = cleanArgumentGraph(next);
     if (next.example) {
       next = { ...next, example: false };
@@ -751,13 +850,9 @@ export function ReadingGuide({
     }
     try {
       localStorage.setItem(storageKey, JSON.stringify(next));
-      setSaveError('');
-      setUnsaved(false);
-      setSaved(true);
+      noteSave(SAVED);
     } catch {
-      setSaveError('浏览器无法保存。请下载阅读记录后再离开。');
-      setUnsaved(true);
-      setSaved(false);
+      noteSave(notSaved('浏览器无法保存。请下载阅读记录后再离开。'));
     }
   }
   function undo() {
@@ -874,6 +969,9 @@ export function ReadingGuide({
                   : undefined
               }
               pinBusy={pinning}
+              onSendToCanvas={(from, anchorId) =>
+                askSendToCanvas(from, async () => ({ kind: 'anchor', paperId, objectId: anchorId }))
+              }
             />
             <button
               className="reading-remove-source"
@@ -923,9 +1021,9 @@ export function ReadingGuide({
   }
 
   async function runAiSynthesize(mode: 'auto' | 'highlights_only' = 'auto') {
-    if (!remoteFetcher || synthesizing || saving || loaded.error) return;
+    if (!remoteFetcher || synthesizing || save.saving || loaded.error || unread) return;
     setSynthesizing(true);
-    setSaveError('');
+    noteSave({ error: '' });
     setNotice('');
     try {
       const result = await synthesizeRemoteReadingGuide(paperId, undefined, remoteFetcher, mode);
@@ -936,8 +1034,7 @@ export function ReadingGuide({
         setFuture([]);
         guideRef.current = nextGuide;
         setGuide(nextGuide);
-        setUnsaved(false);
-        setSaved(true);
+        noteSave({ saved: true, unsaved: false });
         if (
           nextGuide.claims.length &&
           (!selectedId || !nextGuide.claims.some((c) => c.id === selectedId))
@@ -954,9 +1051,7 @@ export function ReadingGuide({
         );
       }
     } catch (failure) {
-      setSaveError(
-        failure instanceof Error ? failure.message : 'AI 图谱梳理失败，请检查解析状态与模型设置。',
-      );
+      noteSave({ error: messageOf(failure, 'AI 图谱梳理失败，请检查解析状态与模型设置。') });
     } finally {
       setSynthesizing(false);
     }
@@ -967,7 +1062,7 @@ export function ReadingGuide({
     const quote = primarySource?.quote?.trim() || '';
     if (!remoteFetcher || !quote || selectionSuggesting || loaded.error) return;
     setSelectionSuggesting(true);
-    setSaveError('');
+    noteSave({ error: '' });
     setNotice('');
     try {
       const suggestion = await suggestReadingSelection(
@@ -994,9 +1089,7 @@ export function ReadingGuide({
       }
       setNotice('AI 已识别选区语义角色并预填字段，可直接保存或调整。');
     } catch (failure) {
-      setSaveError(
-        failure instanceof Error ? failure.message : 'AI 选区分析失败，请检查模型设置。',
-      );
+      noteSave({ error: messageOf(failure, 'AI 选区分析失败，请检查模型设置。') });
     } finally {
       setSelectionSuggesting(false);
     }
@@ -1089,7 +1182,7 @@ export function ReadingGuide({
     );
   }
 
-  const contents = guideContents(guide);
+  const contents = guideContents(unread ? emptyGuide(sourceSha256) : guide);
   const contentsElsewhere = contents.board > 0 || contents.framework;
 
   function selectTab(nextTab: ReadingTab) {
@@ -1298,7 +1391,7 @@ export function ReadingGuide({
             ))}
           </div>
         )}
-        {renderClaimPicker(hasReadingSurface, !hasReadingSurface)}
+        {renderClaimPicker(hasReadingSurface || unread, !hasReadingSurface)}
         <button
           className="reader-icon-button"
           onClick={onClose}
@@ -1308,7 +1401,7 @@ export function ReadingGuide({
           <ReaderIcon name="close" />
         </button>
       </div>
-      {hasReadingSurface && inSynthesis && !showNotes && (
+      {hasReadingSurface && inSynthesis && !showNotes && !unread && (
         <div className="reading-synthesis-bar">
           {hasObjectWorkspace && (
             <div className="reading-view-head">
@@ -1360,7 +1453,7 @@ export function ReadingGuide({
                   <button
                     type="button"
                     className="reading-ai-synth-button"
-                    disabled={synthesizing || saving || !!loaded.error}
+                    disabled={synthesizing || save.saving || !!loaded.error}
                     title="基于高亮与已解析正文（或网页快照 / 未解析 PDF 的高亮锚点）生成带原文坐标的框架与关系图谱（不覆盖已有手写笔记）"
                     onClick={() => void runAiSynthesize('auto')}
                   >
@@ -1370,7 +1463,7 @@ export function ReadingGuide({
                     <button
                       type="button"
                       className="reading-ai-synth-button is-secondary"
-                      disabled={synthesizing || saving || !!loaded.error}
+                      disabled={synthesizing || save.saving || !!loaded.error}
                       title="仅基于当前文档中的读者高亮与批注锚点整理框架与论点关系（支持未解析 PDF）"
                       onClick={() => void runAiSynthesize('highlights_only')}
                     >
@@ -1451,6 +1544,33 @@ export function ReadingGuide({
             {annotationsPanel}
           </div>
         )}
+        {!unread &&
+          !loaded.error &&
+          !hideManualSynthesisChrome &&
+          asideDrafts.map((draft, index) => (
+            <div className="reading-legacy-banner" role="status" key={index}>
+              <span>
+                浏览器里有一份草稿，是没读到已保存的内容时写的。只把里面新记的笔记补了进来，其余没有放进来，可以下载留底。
+              </span>
+              <div className="reading-legacy-banner-actions">
+                <button
+                  className="button small"
+                  onClick={() =>
+                    download(
+                      JSON.stringify(draft, null, 2),
+                      `${paperId}-reading-draft.json`,
+                      'application/json',
+                    )
+                  }
+                >
+                  下载草稿
+                </button>
+                <button className="button small" onClick={() => dropAside(draft)}>
+                  不要这份草稿
+                </button>
+              </div>
+            </div>
+          ))}
         {notesOpened.current && ObjectStreamView && (
           <div
             role="tabpanel"
@@ -1459,6 +1579,7 @@ export function ReadingGuide({
             hidden={!showNotes}
           >
             <ObjectStreamView
+              paperId={paperId}
               canvas={guide.objectCanvas}
               materials={materials}
               annotations={annotations}
@@ -1547,9 +1668,35 @@ export function ReadingGuide({
           <span>PASS 0{safeTabIndex + 1}</span>
           <h3>{availableTabs[safeTabIndex].question}</h3>
         </div>
-        {(loaded.error || saveError) && (
+        {unread && (readError || inSynthesis || arrivals.length > 0) && (
+          <div className="reading-unread" role={readError ? 'alert' : 'status'}>
+            <strong>
+              {readError ? '没读到已保存的笔记、白板和论点' : '正在读取已保存的笔记、白板和论点…'}
+            </strong>
+            {readError && <p>{readError}</p>}
+            <p>读到之前不能写。</p>
+            {arrivals.length > 0 && (
+              <p>{`刚从页面送来的 ${arrivals.length} 条，读到以后会加上。`}</p>
+            )}
+            {(readError || arrivals.length > 0) && (
+              <div className="reading-legacy-banner-actions">
+                {readError && (
+                  <button type="button" className="button small primary" onClick={readAgain}>
+                    重新读取
+                  </button>
+                )}
+                {arrivals.length > 0 && (
+                  <button type="button" className="button small" onClick={() => setArrivals([])}>
+                    不加了
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {(loaded.error || save.error) && (
           <p role="alert" className="error">
-            {loaded.error || saveError}
+            {loaded.error || save.error}
           </p>
         )}
         {legacyBackup && !hideManualSynthesisChrome && (
@@ -1775,6 +1922,23 @@ export function ReadingGuide({
         >
           {claim ? (
             <div className="reading-detail-fields">
+              <div className="reading-claim-send">
+                <button
+                  type="button"
+                  className="reading-pin-source"
+                  disabled={!!loaded.error}
+                  title="把这条论点送入专题画布；画布上只记它在哪，改了这里，卡片跟着变"
+                  onClick={(event) =>
+                    askSendToCanvas(event.currentTarget, async () => ({
+                      kind: 'claim',
+                      paperId,
+                      objectId: claim.id,
+                    }))
+                  }
+                >
+                  送入专题画布…
+                </button>
+              </div>
               <label>
                 论点名称
                 <input
@@ -1871,16 +2035,16 @@ export function ReadingGuide({
       </div>
       <footer
         className="reading-guide-footer"
-        hidden={hideManualSynthesisChrome || effectiveSynthesisMode === 'canvas'}
+        hidden={hideManualSynthesisChrome || unread || effectiveSynthesisMode === 'canvas'}
       >
         <span role="status">
-          {saveError
+          {save.error
             ? '尚未保存'
             : loaded.error
               ? '读取失败'
-              : saving
+              : save.saving
                 ? '保存中…'
-                : saved
+                : save.saved
                   ? remoteEnabled
                     ? '已存本机库'
                     : '已保存'
@@ -1908,9 +2072,7 @@ export function ReadingGuide({
                   setNotice('已导入阅读记录 JSON 并保存到本机数据库。');
                 })
                 .catch((error) => {
-                  setSaveError(
-                    error instanceof Error ? error.message : '导入的阅读记录 JSON 无效。',
-                  );
+                  noteSave({ error: messageOf(error, '导入的阅读记录 JSON 无效。') });
                 });
             }}
           />
@@ -1942,7 +2104,7 @@ export function ReadingGuide({
                 `${paperId}-reading-guide.json`,
                 'application/json',
               );
-              setUnsaved(false);
+              noteSave({ unsaved: false });
             }}
           >
             下载记录

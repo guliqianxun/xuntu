@@ -7,13 +7,13 @@ import json
 import math
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from pydantic_ai import Agent, BinaryContent, ModelSettings
-
 from xuntu.core.ai_provider import (
     AIProviderError,
+    KeyNotSentError,
     build_pydantic_ai_model,
     resolve_role_model_config,
     run_agent_with_stream_retry,
@@ -668,6 +668,8 @@ async def refine_material_bbox_loop(
     crop-screenshot verification rounds passing both the red-boxed full page and crop PNG.
     Gracefully falls back to deterministic PDF anchor snapping if VLM is unconfigured.
     """
+    from pydantic_ai import Agent, BinaryContent, ModelSettings
+
     if is_cancelled and is_cancelled():
         raise (on_cancel_error() if on_cancel_error else asyncio.CancelledError())
 
@@ -733,15 +735,10 @@ async def refine_material_bbox_loop(
             try:
                 resolved = resolve_role_model_config(cfg, "vlm")
                 model, http_client, _ = build_pydantic_ai_model(
-                    provider=resolved["provider"],
-                    model_name=resolved["model_name"],
-                    base_url=resolved["base_url"],
-                    timeout=min(max(int(resolved["timeout"]), 15), 90),
-                    use_proxy=bool(resolved["use_proxy"]),
-                    scope="vlm",
-                    role="vlm",
-                    profile_id=resolved.get("profile_id"),
+                    replace(resolved, timeout=min(max(resolved.timeout, 15), 90))
                 )
+            except KeyNotSentError as error:
+                reason = str(error)
             except AIProviderError:
                 model = None
 
@@ -752,9 +749,12 @@ async def refine_material_bbox_loop(
                 "title": best_title or title,
                 "method": "pdf_anchor" if matched_anchor else "snap_only",
                 "iterations": 0,
-                "reason": "使用 PDF 原生图元与题注锚点精准对齐"
-                if matched_anchor
-                else "已完成局部边界贴合",
+                "reason": reason
+                or (
+                    "使用 PDF 原生图元与题注锚点精准对齐"
+                    if matched_anchor
+                    else "已完成局部边界贴合"
+                ),
                 "page_width": pw,
                 "page_height": ph,
             }

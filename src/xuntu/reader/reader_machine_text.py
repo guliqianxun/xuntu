@@ -19,12 +19,13 @@ from pathlib import Path
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
+from xuntu.core.paper_types import PaperRecord
 from xuntu.library.paper_store import MAX_PDF_BYTES
 from xuntu.parsing.mineru_layout import MAX_PAGES, MinerULayoutError, parse_layout
 from xuntu.parsing.mineru_result import MAX_ARCHIVE_BYTES, MinerUResultError, read_layout_member
 from xuntu.parsing.parse_artifacts import CANONICAL_PROVIDERS, MAX_ARTIFACT_BYTES
 
-PaperLookup = Callable[[str], dict]
+PaperLookup = Callable[[str], PaperRecord]
 IDENTITY_FIELDS = (
     "id",
     "sha256",
@@ -46,7 +47,7 @@ class MachineTextConflict(ValueError):
     """Saved parse identity or retained source files failed verification."""
 
 
-def _identity(paper: dict) -> dict:
+def _identity(paper: PaperRecord) -> dict:
     return deepcopy({key: paper.get(key) for key in IDENTITY_FIELDS})
 
 
@@ -84,7 +85,7 @@ def _read_file(path: Path, maximum: int) -> tuple[bytes, tuple[int, ...]]:
     return content, before
 
 
-def _pdf_geometry(content: bytes, paper: dict) -> dict:
+def _pdf_geometry(content: bytes, paper: PaperRecord) -> dict:
     if not content.startswith(b"%PDF-"):
         raise MachineTextConflict("原文副本不是有效 PDF")
     pdf = PdfReader(io.BytesIO(content))
@@ -122,7 +123,7 @@ def _pdf_geometry(content: bytes, paper: dict) -> dict:
 
 
 def load_machine_text(
-    data_root: Path, paper: dict, *, get_paper: PaperLookup | None = None
+    data_root: Path, paper: PaperRecord, *, get_paper: PaperLookup | None = None
 ) -> dict:
     """Verify and return the active layout, optionally rechecking its DB identity.
 
@@ -315,7 +316,7 @@ def _build_canonical_layout(
 
 
 def _load_canonical(
-    data_root: Path, paper: dict, identity: dict, get_paper: PaperLookup | None
+    data_root: Path, paper: PaperRecord, identity: dict, get_paper: PaperLookup | None
 ) -> dict:
     ident = paper["id"]
     provider = paper.get("parser_provider")
@@ -379,7 +380,7 @@ def _load_canonical(
     return result
 
 
-def _load(data_root: Path, paper: dict, get_paper: PaperLookup | None) -> dict:
+def _load(data_root: Path, paper: PaperRecord, get_paper: PaperLookup | None) -> dict:
     ident = paper.get("id")
     if not isinstance(ident, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", ident):
         raise MachineTextConflict("论文标识无效")

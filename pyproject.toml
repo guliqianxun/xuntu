@@ -1,6 +1,6 @@
 [project]
 name = "xuntu"
-version = "0.2.0b5"
+version = "0.2.0b6"
 description = "Local paper reading, evidence tracking and research object organization"
 readme = "README.md"
 license = "MIT"
@@ -53,6 +53,8 @@ disallow_incomplete_defs = false
 ignore_missing_imports = true
 files = [
     "src/xuntu/core/limits.py",
+    "src/xuntu/core/materials.py",
+    "src/xuntu/core/paper_records.py",
     "src/xuntu/core/paper_types.py",
     "src/xuntu/core/settings.py",
     "src/xuntu/core/ai_provider.py",
@@ -79,17 +81,28 @@ files = [
     "src/xuntu/knowledge/recall.py",
     "src/xuntu/knowledge/canvas_export.py",
     "src/xuntu/knowledge/multi_paper.py",
+    "src/xuntu/knowledge/topic_spaces.py",
     "src/xuntu/knowledge/selection_assist.py",
     "src/xuntu/knowledge/selection_lookup.py",
+    "src/xuntu/knowledge/workbench_store.py",
+    "src/xuntu/library/answers.py",
     "src/xuntu/library/custom_fields.py",
     "src/xuntu/library/custom_fields_routes.py",
     "src/xuntu/library/paper_batch.py",
     "src/xuntu/library/paper_critique.py",
+    "src/xuntu/library/paper_store.py",
     "src/xuntu/knowledge/critique_review.py",
+    "src/xuntu/library/rss",
     "src/xuntu/library/rss_adapters.py",
-    "src/xuntu/library/rss_feeds.py",
     "src/xuntu/library/search_index.py",
+    "src/xuntu/library/web_import_jobs.py",
+    "src/xuntu/library/web_papers.py",
     "src/xuntu/parsing/cloud_parse.py",
+    "src/xuntu/parsing/doi_lookup.py",
+    "src/xuntu/parsing/parse_jobs.py",
+    "src/xuntu/parsing/parse_result.py",
+    "src/xuntu/reader/web_highlights.py",
+    "src/xuntu/reader/web_reader.py",
 ]
 
 [[tool.mypy.overrides]]

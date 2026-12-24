@@ -7,6 +7,7 @@ import type { Organization } from './library-state';
 import { uploadSingleLocalFile } from './UploadPaper';
 import { useFormatPlugins } from './useFormatPlugins';
 import type { WebImportJob } from './WebImportDialog';
+import './batch-import.css';
 
 type BatchImportApiResult = {
   queued: WebImportJob[];

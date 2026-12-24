@@ -209,12 +209,12 @@ const cloudReady = mountParsing(
   {
     ...ready,
     parser_provider: 'cloud_parse',
-    parse_service_url: 'https://api.xuntu.io',
+    parse_service_url: 'https://cloud.example.com',
     parse_provenance: { backend: 'cloud_cache', protocol: 'metrail-source@1' },
   },
   {
     parser_mode: 'cloud_hybrid',
-    cloud_parse_url: 'https://api.xuntu.io',
+    cloud_parse_url: 'https://cloud.example.com',
     cloud_upload_on_miss: false,
   },
 );
@@ -236,18 +236,31 @@ const cloudLookupActive = mountParsing(
     ...ready,
     state: 'parsing',
     parser_provider: 'cloud_hybrid',
-    parse_service_url: 'https://api.xuntu.io',
+    parse_service_url: 'https://cloud.example.com',
     parse_progress: { phase: 'cloud_lookup', done: 0, total: 15 },
   },
   {
     parser_mode: 'cloud_hybrid',
-    cloud_parse_url: 'https://api.xuntu.io',
+    cloud_parse_url: 'https://cloud.example.com',
   },
 );
 nodes = await open(cloudLookupActive, '解析中 0/15');
 assert.match(content(nodes[0]), /云端 SHA-256 缓存核对/);
 assert.match(content(nodes[0]), /0 \/ 15 页/);
 cloudLookupActive.unmount();
+
+// Without a cloud address (#107): "cloud only" has nowhere to go; the other mode names the model.
+const imported = { ...ready, state: 'imported', parser_provider: null, parse_service_url: null };
+const nowhere = mountParsing(imported, { parser_mode: 'cloud_only' });
+nodes = await open(nowhere, '解析文档');
+assert.match(content(nodes[0]), /目标服务：尚未配置，请先打开顶部设置/);
+assert.equal(button(nodes, '启动云端判重解析').props.disabled, true);
+nowhere.unmount();
+const modelOnly = mountParsing(imported, { parser_mode: 'cloud_hybrid' });
+nodes = await open(modelOnly, '解析文档');
+assert.match(content(nodes[0]), /目标服务：http:\/\/127\.0\.0\.1:11434\/v1 \(qwen2\.5vl:7b\)/);
+assert.equal(button(nodes, '启动 VLM 视觉解析').props.disabled, false);
+modelOnly.unmount();
 
 console.log(
   'Parsing dialog: status-only surface, local_vlm, cloud_parse, cloud_lookup, cancel, progress and guarded retry preserved',

@@ -282,13 +282,14 @@ assert.equal(
 for (const extra of [{ busy: true }, { readOnlyReason: 'Another annotator' }]) {
   nodes = elements(HighlightEditor({ ...props, ...extra }));
   assert.equal(nodes.find((item) => item.type === 'fieldset').props.disabled, true);
-  assert.equal(nodes.find((item) => item.type === 'textarea').props.disabled, true);
+  // During a save the comment box itself stays focusable: test-reader-focus.mjs.
   assert.equal(
     nodes.find((item) => item.type === 'button' && item.props.children === '删除高亮').props
       .disabled,
     true,
   );
 }
+assert.equal(nodes.find((item) => item.type === 'textarea').props.disabled, true);
 nodes = elements(
   HighlightEditor({ ...props, deleteDisabledReason: 'Derived version depends on this source' }),
 );

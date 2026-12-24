@@ -3,7 +3,6 @@ partial bundle, and finding missing PDFs again in the configured library folders
 
 from __future__ import annotations
 
-import json
 import os
 import sqlite3
 from collections.abc import Callable
@@ -11,6 +10,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from xuntu.core import paper_records
+from xuntu.core.paper_types import PaperRecord
 from xuntu.core.settings import SettingsStore
 from xuntu.library.paper_store import (
     MAX_PDF_BYTES,
@@ -27,7 +28,6 @@ from xuntu.migration.common import (
     SAFE_ASSET_RE,
     SHA256_RE,
     MigrationError,
-    fetch_dicts,
     safe_regular_file,
     sha256_file,
     table_exists,
@@ -75,15 +75,13 @@ def migration_status(
     highlights_count = 0
     guides_count = 0
     agent_sessions_count = 0
-    papers_by_id: dict[str, dict[str, Any]] = {}
+    papers_by_id: dict[str, PaperRecord] = {}
 
     with closing(connect()) as db:
-        papers_rows = fetch_dicts(db, "papers") if table_exists(db, "papers") else []
-        for row in papers_rows:
-            paper_id = str(row["id"])
+        papers = paper_records.load_all(db) if table_exists(db, "papers") else {}
+        for paper_id, paper in papers.items():
             if not PAPER_ID_RE.fullmatch(paper_id):
                 continue
-            paper = json.loads(row["payload"])
             papers_by_id[paper_id] = paper
             media_kind = paper.get("media_kind", "pdf")
             paper_dir = root / paper_id
@@ -231,11 +229,10 @@ def relink_missing_pdfs_from_library(
 
     with closing(connect()) as db:
         if table_exists(db, "papers"):
-            for row in db.execute("SELECT id, payload FROM papers"):
-                paper = json.loads(row["payload"])
+            for pid, paper in paper_records.load_all(db).items():
                 if paper.get("media_kind", "pdf") == "web":
                     continue
-                if safe_regular_file(root / row["id"] / "source.pdf"):
+                if safe_regular_file(root / pid / "source.pdf"):
                     continue
                 sha = paper.get("sha256")
                 if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha):

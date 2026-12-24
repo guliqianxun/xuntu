@@ -1,0 +1,1252 @@
+/* The topic canvas page (#53): a whole page, or the whole window in full screen. */
+
+.topic-canvas-page {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 420px;
+  height: calc(100dvh - 72px);
+  padding: 0 4px 8px;
+}
+
+.topic-canvas-page.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  height: 100dvh;
+  padding: 8px 10px 10px;
+  background: var(--bg-app);
+}
+
+.topic-canvas-page.is-message {
+  height: auto;
+  min-height: 0;
+  padding: 16px;
+}
+
+/* The way back from a canvas that is gone: a button of its own size, under what is said. */
+.topic-canvas-page.is-message > .button {
+  align-self: flex-start;
+}
+
+.topic-canvas-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.topic-canvas-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+/* The name gives way, the tag after it does not. */
+.topic-canvas-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.topic-canvas-name > .ui-badge {
+  flex: none;
+}
+
+.topic-canvas-title h1,
+.topic-canvas-title-input {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topic-canvas-title-input {
+  /* As wide as the name, so the tag follows it. */
+  field-sizing: content;
+  min-width: 0;
+  max-width: 520px;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  font-family: inherit;
+}
+
+@supports not (field-sizing: content) {
+  .topic-canvas-title-input {
+    width: min(520px, 100%);
+  }
+}
+
+.topic-canvas-title-input:hover {
+  border-color: var(--line);
+}
+
+.topic-canvas-title-input:focus {
+  border-color: var(--accent-border);
+  background: var(--surface);
+  outline: none;
+}
+
+.topic-canvas-title small {
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+}
+
+.topic-canvas-save.is-offline,
+.topic-canvas-save.is-refused {
+  color: var(--status-danger-ink);
+  font-weight: 600;
+}
+
+.topic-canvas-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.topic-canvas-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--status-warn-bg, var(--surface-subtle));
+  color: var(--ink);
+  font-size: var(--text-ui);
+}
+
+.topic-canvas-viewport {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.topic-canvas-hint {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  transform: translate(-50%, -50%);
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: var(--text-ui);
+  pointer-events: none;
+}
+
+.object-canvas-empty-hint.topic-canvas-hint {
+  max-width: min(340px, calc(100% - 32px));
+  padding: 14px 16px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  background: var(--surface-translucent);
+  color: var(--ink);
+  text-align: center;
+  line-height: 1.6;
+}
+
+.object-canvas-empty-hint.topic-canvas-hint span {
+  color: var(--ink-muted);
+}
+
+.topic-canvas-narrow-note {
+  margin: 0;
+  padding: 0 12px;
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+}
+
+/* Frames: behind the cards, a title bar to drag them by. */
+
+.topic-frame {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+}
+
+.topic-frame:hover > .object-canvas-resize-handle {
+  opacity: 0.9;
+}
+
+.topic-frame.is-selected {
+  border-color: var(--accent);
+  border-style: solid;
+}
+
+.topic-frame-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  cursor: grab;
+  user-select: none;
+}
+
+.topic-frame-title {
+  font-size: var(--text-ui);
+  font-weight: 650;
+  color: var(--ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topic-frame.tone-teal {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.topic-frame.tone-amber {
+  background: color-mix(in srgb, #d97706 8%, transparent);
+}
+.topic-frame.tone-rose {
+  background: color-mix(in srgb, #e11d48 7%, transparent);
+}
+.topic-frame.tone-violet {
+  background: color-mix(in srgb, #7c3aed 7%, transparent);
+}
+
+/* Cards */
+
+.topic-card {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-top-width: 3px;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+  cursor: grab; /* the mouse moves it from anywhere on it */
+  user-select: text; /* a press of the mouse selects none: the board takes it */
+}
+
+/* Read-only, all of a card pans, and only a note longer than its card has a scroll of its own. */
+.is-read-only .topic-card {
+  user-select: none;
+}
+
+.is-read-only .topic-card-markdown {
+  touch-action: none;
+}
+
+.is-read-only .topic-card-markdown.is-finger-scrolled {
+  touch-action: pan-y;
+}
+
+.topic-card.is-selected {
+  z-index: 5;
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 2px var(--focus-glow),
+    var(--shadow-md);
+}
+
+.topic-card.is-connect-target {
+  outline: 2.5px dashed var(--accent);
+  outline-offset: 3px;
+}
+
+.topic-card.tone-teal {
+  border-top-color: #176d59;
+}
+.topic-card.tone-amber {
+  border-top-color: #d97706;
+}
+.topic-card.tone-rose {
+  border-top-color: #e11d48;
+}
+.topic-card.tone-slate {
+  border-top-color: #475569;
+}
+.topic-card.tone-violet {
+  border-top-color: #7c3aed;
+}
+
+.topic-card.is-missing {
+  border-style: dashed;
+  border-top-style: solid;
+  background: var(--surface-subtle);
+  box-shadow: none;
+}
+
+.topic-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-width: 0;
+  height: 30px;
+  box-sizing: border-box;
+  padding: 4px 8px 4px 10px;
+  user-select: none;
+}
+
+.topic-card-kind {
+  flex: none;
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+  font-weight: 600;
+}
+
+.topic-card-note-title {
+  flex: 1;
+  min-width: 0;
+  min-height: 1.4em; /* untitled, it still takes a double press */
+  font-size: var(--text-ui);
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topic-card-delete {
+  margin-left: auto;
+}
+
+/* Delete stays out of sight until the card or frame is pointed at or chosen. */
+.topic-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.topic-card:hover .topic-mini-btn,
+.topic-card.is-selected .topic-mini-btn,
+.topic-frame-head:hover .topic-mini-btn,
+.topic-frame.is-selected .topic-mini-btn,
+.topic-mini-btn:focus-visible {
+  opacity: 1;
+}
+
+.topic-mini-btn:hover {
+  background: var(--status-danger-bg);
+  color: var(--status-danger-ink);
+}
+
+.topic-card-title-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--accent-border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-ui);
+}
+
+.topic-card-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 10px 6px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* As many whole lines as the card's height has room for (`titleLines` in topic-canvas.ts counts with
+   the heights here: border 4, head 30, gap 2, authors 17, bottom 6, and 20 a line). */
+.topic-card-title {
+  flex: none;
+  display: -webkit-box;
+  -webkit-line-clamp: var(--title-lines, 3);
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-body);
+  font-weight: 650;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.topic-card-title:hover {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.topic-card-title.is-missing {
+  color: var(--ink-secondary);
+  font-weight: 500;
+  cursor: inherit;
+}
+
+.topic-card-meta {
+  display: flex;
+  flex: none;
+  gap: 0.35em;
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.topic-card-meta span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topic-card-meta small {
+  flex: none;
+  font-size: inherit;
+}
+
+.topic-card-markdown {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  font-size: var(--text-body);
+  line-height: 1.55;
+}
+
+/* A card on one thing inside a paper (#54): its words, then the paper it is in, at the bottom. */
+.topic-object-mark {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-size: var(--text-aux);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.topic-object-mark.is-problem {
+  background: var(--status-danger-bg);
+  color: var(--status-danger-ink);
+  font-weight: 650;
+}
+
+.topic-object-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.topic-object-heading {
+  flex: none;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-ui);
+  font-weight: 650;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topic-object-quote,
+.topic-object-text {
+  min-height: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-body);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.topic-object-quote {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  padding-left: 8px;
+  border-left: 3px solid var(--quote-mark, var(--line));
+  color: var(--ink-secondary);
+}
+
+.topic-object-text:not(.rich-md) {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+.topic-object-comment {
+  flex: none;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topic-object-image {
+  flex: 1;
+  min-height: 0;
+  max-width: 100%;
+  object-fit: contain;
+  object-position: left top;
+  border-radius: 4px;
+  background: var(--surface-subtle);
+}
+
+.topic-object-tex {
+  min-height: 0;
+  overflow: hidden;
+  font-size: var(--text-body);
+}
+
+.topic-object-gone {
+  flex: 1;
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: var(--text-ui);
+}
+
+/* The way back to the source: ↗, the paper and the page, like a link. Hover and focus underline it
+   and colour it, as a paper card's title. */
+.topic-object-source {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 4px;
+  align-self: flex-start;
+  max-width: 100%;
+  margin-top: 4px;
+  padding: 1px 4px 1px 2px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  font-size: var(--text-aux);
+  line-height: 17px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.topic-object-source-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topic-object-source:hover .topic-object-source-text,
+.topic-object-source:focus-visible .topic-object-source-text {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.topic-object-source:hover {
+  background: var(--accent-soft);
+}
+
+.topic-object-source:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.topic-card-placeholder {
+  color: var(--ink-muted);
+  font-size: var(--text-ui);
+}
+
+.topic-card-editor {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
+  padding: 6px;
+  border: 1px solid var(--accent-border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-body);
+}
+
+.topic-card-colors {
+  position: absolute;
+  left: 8px;
+  bottom: -26px;
+  display: flex;
+  gap: 4px;
+}
+
+.topic-color-dot {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 2px solid var(--surface);
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px var(--line);
+  cursor: pointer;
+}
+.topic-color-dot[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.topic-color-dot.tone-teal {
+  background: #176d59;
+}
+.topic-color-dot.tone-amber {
+  background: #d97706;
+}
+.topic-color-dot.tone-rose {
+  background: #e11d48;
+}
+.topic-color-dot.tone-slate {
+  background: #475569;
+}
+.topic-color-dot.tone-violet {
+  background: #7c3aed;
+}
+
+/* Lines */
+
+.topic-edge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: var(--text-aux);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+}
+
+.topic-edge-pill.is-selected {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.topic-edge-editor {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-sm);
+}
+
+.topic-edge-editor select,
+.topic-edge-editor input,
+.topic-edge-editor button {
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-ui);
+}
+
+.topic-edge-editor input {
+  width: 110px;
+  padding: 0 6px;
+}
+
+/* Its prompt shows whole, in every language. */
+.topic-edge-editor .topic-own-kind {
+  width: 250px;
+}
+
+/* A row a save had to replace with what was saved elsewhere. */
+.is-flashed {
+  outline: 3px solid var(--brand-spark, var(--accent));
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .topic-card.is-flashed,
+  .topic-frame.is-flashed,
+  .topic-edge-pill.is-flashed {
+    animation: topic-flash 0.8s ease-in-out 3;
+  }
+}
+
+@keyframes topic-flash {
+  50% {
+    outline-color: transparent;
+  }
+}
+
+@media (max-width: 640px) {
+  .topic-canvas-page {
+    height: calc(100dvh - 64px);
+    padding: 0 0 6px;
+  }
+  .topic-canvas-head .back-button-label {
+    display: none;
+  }
+  .topic-canvas-title h1 {
+    font-size: 15px;
+  }
+}
+
+.topic-add-papers {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 50vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.topic-add-papers label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 4px;
+  border-radius: 6px;
+  font-size: var(--text-ui);
+  cursor: pointer;
+}
+
+.topic-add-papers label:hover {
+  background: var(--surface-subtle);
+}
+
+.topic-add-papers small {
+  margin-left: auto;
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+}
+
+/* What the server would not save (#80 S8): marked, with why, until it is put right or deleted. */
+.topic-card.is-refused,
+.topic-frame.is-refused,
+.topic-edge-pill.is-refused {
+  outline: 2px dashed var(--status-danger-solid);
+  outline-offset: 2px;
+}
+
+.topic-refused-note {
+  max-width: 260px;
+  margin: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--status-danger-border);
+  border-radius: 6px;
+  background: var(--status-danger-bg);
+  color: var(--status-danger-ink);
+  font-size: var(--text-aux);
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+/* Under a card; under a frame's title bar. A line's sits under its label, in the label's column. */
+.topic-card > .topic-refused-note,
+.topic-frame > .topic-refused-note {
+  position: absolute;
+  left: 0;
+  z-index: 6;
+}
+
+.topic-card > .topic-refused-note {
+  top: calc(100% + 6px);
+}
+
+.topic-frame > .topic-refused-note {
+  top: 40px;
+  left: 10px;
+}
+
+/* A card whose source changed since it was last seen (#56): a badge in its head, and the one popover
+   every badge opens. */
+/* It gives way first when the head is short of room: its words end in 「…」, the bolt stays. */
+.topic-change-badge {
+  flex: 0 1 auto;
+  min-width: calc(2em + 12px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--status-warn-bg);
+  color: var(--status-warn-ink);
+  font: inherit;
+  font-size: var(--text-aux);
+  font-weight: 650;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.topic-change-badge:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.topic-canvas-changed {
+  color: var(--status-warn-ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.topic-change-pop[popover] {
+  --target-anchor: --topic-change-active;
+  width: min(300px, calc(100vw - 16px));
+  padding: 10px 12px;
+}
+
+.topic-change-pop p {
+  margin: 0 0 6px;
+  font-size: var(--text-body);
+  line-height: 1.5;
+}
+
+.topic-change-pop .topic-change-also {
+  color: var(--ink-muted);
+  font-size: var(--text-aux);
+}
+
+.topic-change-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.topic-change-actions .object-canvas-btn.is-primary {
+  border-color: var(--accent-solid);
+  background: var(--accent-solid);
+  color: var(--ink-on-accent);
+}
+
+.topic-change-actions .object-canvas-btn.is-primary:hover {
+  background: var(--accent-solid-hover);
+}
+
+/* Under the card it speaks of, over it when there is no room below; inside the screen either way. */
+@supports (anchor-name: --x) and (position-area: bottom span-left) {
+  .topic-change-pop[popover] {
+    position-area: bottom;
+    position-try-fallbacks:
+      bottom span-right,
+      bottom span-left,
+      top,
+      top span-right,
+      top span-left;
+    margin: 6px 8px;
+  }
+}
+
+/* Lens frames (#55): a frame bound to axes, its axes, its tray, and its cards drawn small. */
+
+.topic-lens-pill {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: var(--text-aux);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.topic-lens-pill.is-bound {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.topic-lens-pill.is-static {
+  cursor: default;
+}
+
+.topic-lens-pill:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.topic-lens-lines {
+  position: absolute;
+  z-index: 2;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.topic-lens-lines line {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.topic-lens-tick,
+.topic-lens-lane {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  overflow: hidden;
+  color: var(--ink-secondary);
+  font-size: var(--text-aux);
+  line-height: 20px;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.topic-lens-lane {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+/* A lane down the side: its name to the right of the column, by the lane. */
+.topic-lens-lane[style*='height'] {
+  justify-content: flex-end;
+  text-align: right;
+}
+
+.topic-lens-lane-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topic-lens-lane .topic-mini-btn {
+  opacity: 0.45; /* the lane's name takes no pointer, so its × shows a little all the time */
+  pointer-events: auto;
+}
+
+.topic-lens-lane .topic-mini-btn:hover,
+.topic-lens-lane .topic-mini-btn:focus-visible {
+  opacity: 1;
+}
+
+.topic-lens-add {
+  position: absolute;
+  z-index: 3;
+}
+
+.topic-lens-add-btn {
+  padding: 1px 8px;
+  font-size: var(--text-aux);
+}
+
+.topic-lens-lane-input {
+  width: 128px;
+  font: inherit;
+  font-size: var(--text-ui);
+}
+
+.topic-lens-tray {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  pointer-events: none;
+}
+
+.topic-lens-tray.is-open {
+  z-index: 3;
+  background: var(--surface-muted);
+  box-shadow: var(--shadow-sm);
+  pointer-events: auto; /* its wheel scrolls it */
+}
+
+.topic-lens-tray-label {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  width: 92px;
+  color: var(--ink-secondary);
+  font-size: var(--text-aux);
+  line-height: 32px;
+}
+
+.topic-lens-more {
+  position: absolute;
+  z-index: 5;
+  box-sizing: border-box;
+  padding: 0 8px;
+  font-size: var(--text-aux);
+}
+
+.topic-lens-note,
+.topic-lens-missing {
+  position: absolute;
+  z-index: 6;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: var(--text-ui);
+  text-align: center;
+  pointer-events: none;
+}
+
+.topic-lens-note {
+  border: 1px solid var(--status-warn-border);
+  background: var(--status-warn-bg);
+  color: var(--status-warn-ink);
+}
+
+.topic-lens-missing {
+  color: var(--ink-muted);
+}
+
+/* Cards of a lens frame: their head and one line; in its tray, one line only. */
+
+.topic-card.is-lens,
+.topic-card.is-chip {
+  /* Not clipped: a refused card's reason and the line ports hang outside it. */
+  box-shadow: var(--shadow-xs);
+}
+
+.topic-card.is-lens .topic-card-head,
+.topic-card.is-chip .topic-card-head {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.topic-card.is-chip {
+  flex-direction: row;
+  align-items: center;
+  border-top-width: 1px;
+  border-left-width: 3px;
+  border-radius: 6px;
+}
+
+.topic-card.is-chip.tone-teal {
+  border-left-color: #176d59;
+}
+.topic-card.is-chip.tone-amber {
+  border-left-color: #d97706;
+}
+.topic-card.is-chip.tone-rose {
+  border-left-color: #e11d48;
+}
+.topic-card.is-chip.tone-slate {
+  border-left-color: #475569;
+}
+.topic-card.is-chip.tone-violet {
+  border-left-color: #7c3aed;
+}
+
+.topic-card.is-lens .topic-card-head {
+  height: 22px;
+  padding: 1px 6px 0 8px;
+}
+
+.topic-card.is-chip .topic-card-head {
+  /* Shrinks to the chip: a long reason is cut short, never spills onto the next chip. */
+  flex: 0 1 auto;
+  max-width: 100%;
+  height: auto;
+  padding: 0 4px 0 6px;
+}
+
+.topic-card.is-lens .topic-card-kind,
+.topic-card.is-chip .topic-card-kind {
+  font-size: var(--text-aux);
+}
+
+.topic-lens-line {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 8px 4px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-ui);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.topic-card.is-chip .topic-lens-line {
+  flex: 1;
+  padding: 0 6px 0 0;
+  font-size: var(--text-aux);
+}
+
+span.topic-lens-line {
+  cursor: inherit;
+}
+
+.topic-card.is-under {
+  z-index: 3; /* under its pile's top: only its edge shows */
+}
+
+.topic-lens-pile {
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--ink-secondary);
+  font-size: var(--text-aux);
+  line-height: 16px;
+}
+
+.topic-lens-own {
+  padding: 0 4px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-xs);
+  color: var(--accent-ink);
+  font-size: var(--text-aux);
+  line-height: 16px;
+}
+
+.topic-lens-beyond {
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.topic-lens-why {
+  overflow: hidden;
+  color: var(--status-warn-ink);
+  font-size: var(--text-aux);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topic-lens-menu[popover] {
+  box-sizing: border-box;
+  width: min(380px, calc(100vw - 16px));
+  max-width: min(380px, calc(100vw - 16px));
+  padding: 12px;
+}
+
+.topic-lens-menu[popover]:popover-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.topic-lens-base {
+  display: flex;
+  gap: 16px;
+  font-size: var(--text-ui);
+}
+
+.topic-lens-base label,
+.topic-lens-axis label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.topic-lens-axis {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  font-size: var(--text-ui);
+}
+
+.topic-lens-axis select {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+}
+
+.topic-lens-axis > label > span {
+  flex: none;
+  width: 3em;
+  color: var(--ink-secondary);
+}
+
+.topic-lens-ends {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding-left: calc(3em + 6px);
+}
+
+.topic-lens-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.topic-lens-end input {
+  flex: 1;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+}
+
+.topic-lens-hint {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: var(--text-aux);
+  line-height: 1.5;
+}
+
+/* 寻之填框 (#57): on the frame head, quieter than the base pill; without a model it stays to be
+   hovered, saying why, but does nothing. */
+.topic-fill-btn {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: var(--text-aux);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.topic-fill-btn:hover:not([aria-disabled='true']) {
+  border-color: var(--accent-border);
+  color: var(--accent-ink);
+}
+
+.topic-fill-btn[aria-disabled='true'] {
+  color: var(--ink-faint);
+  cursor: not-allowed;
+}
+
+.topic-fill-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}

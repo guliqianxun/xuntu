@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, session, shell } = require('electron');
 const { spawn, execFile } = require('node:child_process');
 const path = require('node:path');
 const readline = require('node:readline');
@@ -52,6 +52,10 @@ let sidecarOrigin = null;
 let splashErrorMessage = null;
 let isShuttingDown = false;
 let shutdownPromise = null;
+let sidecarStopped = false;
+let updater = null;
+// Writes on their way to the backend, by request id: the last save a closing page sends.
+const pendingWrites = new Set();
 
 function resolveWindowIcon() {
   const iconsDir = path.join(__dirname, '..', 'build', 'icons');
@@ -172,7 +176,16 @@ function installSecurityHeaders() {
     item.setSaveDialogOptions({ title: t('保存到…') });
   });
 
-  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+  const { webRequest } = session.defaultSession;
+  webRequest.onSendHeaders((details) => {
+    if (details.method !== 'GET' && sidecarOrigin && details.url.startsWith(`${sidecarOrigin}/`)) {
+      pendingWrites.add(details.id);
+    }
+  });
+  webRequest.onCompleted((details) => pendingWrites.delete(details.id));
+  webRequest.onErrorOccurred((details) => pendingWrites.delete(details.id));
+
+  webRequest.onHeadersReceived((details, callback) => {
     if (!sidecarOrigin || !details.url.startsWith(sidecarOrigin)) {
       callback({ responseHeaders: details.responseHeaders });
       return;
@@ -226,6 +239,23 @@ function createMainWindow() {
     if (decision === 'external') {
       void shell.openExternal(url);
     }
+  });
+
+  // A page with changes it could not save asks before it is left (the reader, the reading guide).
+  // A browser shows the question itself; Electron shows nothing, and the window would not close.
+  win.webContents.on('will-prevent-unload', (event) => {
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      buttons: [t('留下'), t('离开')],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: t('还有改动没存下'),
+      message: t('还有改动没存下'),
+      detail: t('离开的话，这些改动可能会丢。'),
+    });
+    if (choice === 1) event.preventDefault();
+    else updater?.stayed();
   });
 
   // Allow DevTools toggle via F12 / Ctrl+Shift+I even without a visible Windows/Linux menu bar.
@@ -313,6 +343,20 @@ function forceTerminateChild(child) {
   });
 }
 
+/**
+ * A closing page's last save can reach the network a little after its window is gone, and on a busy
+ * machine connecting takes a while; a backend that has stopped listening refuses it.
+ */
+async function waitForPageWrites() {
+  // A fixed 300 ms floor for a save not sent yet (seen up to 85 ms late with every core busy),
+  // then the ones on their way; 2 s at most, the same as the backend gets to stop.
+  const started = Date.now();
+  const waited = () => Date.now() - started;
+  while (waited() < 2000 && (waited() < 300 || pendingWrites.size)) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 function shutdownSidecar() {
   if (shutdownPromise) return shutdownPromise;
   isShuttingDown = true;
@@ -323,7 +367,8 @@ function shutdownSidecar() {
     return shutdownPromise;
   }
 
-  shutdownPromise = new Promise((resolve) => {
+  shutdownPromise = waitForPageWrites().then(() => new Promise((resolve) => {
+    if (child.exitCode !== null) return resolve();
     let settled = false;
     const finish = () => {
       if (settled) return;
@@ -349,16 +394,16 @@ function shutdownSidecar() {
         finish();
       });
     }
-  });
+  }));
   return shutdownPromise;
 }
 
 function installUpdater() {
   const mode = SMOKE_EXIT_ON_READY ? 'off' : resolveUpdateMode({ isPackaged: app.isPackaged });
-  const updater = createUpdater({
+  updater = createUpdater({
     autoUpdater: mode === 'off' ? null : require('electron-updater').autoUpdater,
     mode,
-    stopBackend: shutdownSidecar,
+    quit: () => app.quit(),
     relaunch: () => {
       app.relaunch();
       app.exit(0);
@@ -509,6 +554,8 @@ function startSidecar() {
 
 if (gotSingleInstanceLock) {
   app.on('second-instance', () => {
+    // Quitting or installing: no new window on a backend that is about to stop.
+    if (isShuttingDown) return;
     if (!mainWindow || mainWindow.isDestroyed()) {
       createMainWindow();
       return;
@@ -533,6 +580,7 @@ if (gotSingleInstanceLock) {
     }
 
     app.on('activate', () => {
+      if (isShuttingDown) return;
       if (BrowserWindow.getAllWindows().length === 0) {
         createMainWindow();
       } else if (mainWindow && !mainWindow.isDestroyed()) {
@@ -548,17 +596,24 @@ if (gotSingleInstanceLock) {
     }
   });
 
-  app.on('before-quit', (event) => {
-    if (isShuttingDown) return;
+  // Electron closes every window before will-quit (a page that stays cancels the quit), so the
+  // backend is still there for the last save each page sends as it goes. Then the installer starts
+  // if that is what the quit was for.
+  // A second quit while the backend is stopping waits for it too (the first one quits afterwards).
+  app.on('will-quit', (event) => {
+    if (sidecarStopped) return;
     event.preventDefault();
+    if (isShuttingDown) return;
     void shutdownSidecar().finally(() => {
-      app.quit();
+      sidecarStopped = true;
+      updater?.installIfAsked();
+      // electron-updater quits on the next turn, after it has heard whether the installer started
+      // (and has asked for elevation or come back up on failure); this ends the quit if it does not.
+      setImmediate(() => app.quit());
     });
   });
 
   for (const sig of ['SIGINT', 'SIGTERM']) {
-    process.on(sig, () => {
-      void shutdownSidecar().finally(() => app.quit());
-    });
+    process.on(sig, () => app.quit());
   }
 }

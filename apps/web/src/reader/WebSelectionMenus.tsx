@@ -116,6 +116,7 @@ export function WebContextMenu({
   onFocusComment,
   onMarkProblem,
   onDeleteHighlight,
+  onSendToCanvas,
   onDismiss,
 }: {
   menu: WebContextMenuModel;
@@ -130,6 +131,8 @@ export function WebContextMenu({
   onFocusComment: (id: string) => void;
   onMarkProblem?: (highlight: WebHighlight, severity: ProblemSeverity) => void;
   onDeleteHighlight: (id: string) => void;
+  /** 「送入专题画布…」 (#54): a selection is kept as a highlight first. */
+  onSendToCanvas?: (at: { x: number; y: number }, highlight: WebHighlight | null) => void;
   onDismiss: () => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -309,6 +312,25 @@ export function WebContextMenu({
       >
         <span>{menu.kind === 'selection' ? '新建论点' : '升格为论点'}</span>
       </button>
+      {onSendToCanvas && (
+        <button
+          type="button"
+          role="menuitem"
+          className="pdf-context-item"
+          title={menu.kind === 'selection' ? '高亮这段原文，再把这条高亮送入专题画布' : undefined}
+          disabled={disabled}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => {
+            onSendToCanvas(
+              { x: placement.left, y: placement.top },
+              menu.kind === 'selection' ? null : highlight,
+            );
+            onDismiss();
+          }}
+        >
+          <span>送入专题画布…</span>
+        </button>
+      )}
 
       {menu.kind === 'annotation' && highlight && (
         <>

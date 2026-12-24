@@ -6,17 +6,19 @@ an existing paper or cause another upload.
 """
 
 import hashlib
-import json
 import sqlite3
 import time
 import uuid
 from collections.abc import AsyncIterable, Callable, Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
+from typing import Any, cast
 
 from pypdf.errors import PdfReadError
 
+from xuntu.core import materials, paper_records
 from xuntu.core.limits import COPY_CHUNK_BYTES, MAX_PDF_BYTES
+from xuntu.core.paper_types import PaperRecord
 from xuntu.core.source_pdf import SourceIntegrityError, open_verified_pdf, source_pdf_path
 from xuntu.library.custom_fields import absorb_paper_tags
 from xuntu.parsing.document import inspect_pdf
@@ -84,7 +86,7 @@ class PaperStore:
         finally:
             snapshot.unlink(missing_ok=True)
 
-    def import_snapshot(self, snapshot: Path, metadata: dict, parse: bool = False) -> dict:
+    def import_snapshot(self, snapshot: Path, metadata: dict, parse: bool = False) -> PaperRecord:
         """Validate, deduplicate and publish a complete local source copy."""
         size = snapshot.stat().st_size
         if size > MAX_PDF_BYTES:
@@ -98,33 +100,35 @@ class PaperStore:
         ident = digest[:24]
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT payload FROM papers WHERE id=?", (ident,)).fetchone()
-            if row is not None:
-                paper = json.loads(row["payload"])
+            known = paper_records.load(db, ident)
+            if known is not None:
+                paper = known
                 if paper.get("sha256") != digest:
                     raise PaperImportError("文档标识冲突，未覆盖已有论文")
             else:
                 now = time.time()
-                paper = {
-                    **metadata,
-                    "id": ident,
-                    "sha256": digest,
-                    "bytes": size,
-                    "state": "imported",
-                    "remote_id": None,
-                    "created_at": now,
-                    "updated_at": now,
-                    "page_count": len(info["pages"]),
-                    "pdf_info": info,
-                    "error": None,
-                }
+                paper = cast(PaperRecord, dict(metadata))
+                paper.update(
+                    {
+                        "id": ident,
+                        "sha256": digest,
+                        "bytes": size,
+                        "state": "imported",
+                        "remote_id": None,
+                        "created_at": now,
+                        "updated_at": now,
+                        "page_count": len(info["pages"]),
+                        "pdf_info": info,
+                        "error": None,
+                    }
+                )
 
             source = source_pdf_path(self.data, ident)
             restored = False
             # Existing records and orphaned copies are never silently repaired.
             # Detached metadata-only migrations allow explicit verified restoration.
             if (
-                row is not None
+                known is not None
                 and paper.get("pdf_detached") is True
                 and not source.exists()
                 and not source.is_symlink()
@@ -134,16 +138,16 @@ class PaperStore:
                 paper.pop("pdf_detached", None)
                 paper["updated_at"] = time.time()
                 restored = True
-            elif row is not None or source.exists() or source.is_symlink():
+            elif known is not None or source.exists() or source.is_symlink():
                 with open_verified_pdf(self.data, paper):
                     pass
             else:
                 source.parent.mkdir(exist_ok=True)
                 snapshot.replace(source)
-            should_queue = parse and paper["state"] == "imported"
+            should_queue = parse and paper.get("state") == "imported"
             if should_queue:
-                paper.update(state="queued", error=None, updated_at=time.time())
-            if row is None or should_queue or restored:
+                paper.update({"state": "queued", "error": None, "updated_at": time.time()})
+            if known is None or should_queue or restored:
                 self._save(db, paper)
         return paper
 
@@ -173,50 +177,45 @@ class PaperStore:
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if expected_paper_id is not None:
-                target_row = db.execute(
-                    "SELECT payload FROM papers WHERE id=?", (expected_paper_id,)
-                ).fetchone()
-                if target_row is not None:
-                    target_paper = json.loads(target_row["payload"])
-                    if (
-                        target_paper.get("media_kind") != "web"
-                        and target_paper.get("pdf_detached") is True
-                        and not str(target_paper.get("sha256") or "").strip()
+                target_paper = paper_records.load(db, expected_paper_id)
+                if (
+                    target_paper is not None
+                    and target_paper.get("media_kind") != "web"
+                    and target_paper.get("pdf_detached") is True
+                    and not str(target_paper.get("sha256") or "").strip()
+                ):
+                    # Unbound DOI metadata stub awaiting its first local PDF.
+                    if any(
+                        other["id"] == ident or other.get("sha256") == digest
+                        for other in paper_records.load_all(db).values()
                     ):
-                        # Unbound DOI metadata stub awaiting its first local PDF.
-                        dup_row = db.execute(
-                            "SELECT id FROM papers WHERE id = ? OR json_extract(payload, '$.sha256') = ?",
-                            (ident, digest),
-                        ).fetchone()
-                        if dup_row is not None:
-                            raise PaperImportError("该 PDF 已存在于文献库中，请勿重复绑定")
-                        source = source_pdf_path(self.data, expected_paper_id)
-                        if source.exists() or source.is_symlink():
-                            raise SourceIntegrityError("目标文献目录已存在原件，未覆盖")
-                        source.parent.mkdir(parents=True, exist_ok=True)
-                        snapshot.replace(source)
-                        target_paper.pop("pdf_detached", None)
-                        target_paper["sha256"] = digest
-                        target_paper["bytes"] = size
-                        target_paper["page_count"] = len(info["pages"])
-                        target_paper["pdf_info"] = info
-                        target_paper["state"] = "imported"
-                        target_paper["error"] = None
-                        if filename:
-                            target_paper["filename"] = upload_filename(filename)
-                        elif not target_paper.get("filename"):
-                            target_paper["filename"] = f"{expected_paper_id}.pdf"
-                        target_paper["updated_at"] = time.time()
-                        self._save(db, target_paper)
-                        return {"status": "restored", "paper": target_paper}
+                        raise PaperImportError("该 PDF 已存在于文献库中，请勿重复绑定")
+                    source = source_pdf_path(self.data, expected_paper_id)
+                    if source.exists() or source.is_symlink():
+                        raise SourceIntegrityError("目标文献目录已存在原件，未覆盖")
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    snapshot.replace(source)
+                    target_paper.pop("pdf_detached", None)
+                    target_paper["sha256"] = digest
+                    target_paper["bytes"] = size
+                    target_paper["page_count"] = len(info["pages"])
+                    target_paper["pdf_info"] = info
+                    target_paper["state"] = "imported"
+                    target_paper["error"] = None
+                    if filename:
+                        target_paper["filename"] = upload_filename(filename)
+                    elif not target_paper.get("filename"):
+                        target_paper["filename"] = f"{expected_paper_id}.pdf"
+                    target_paper["updated_at"] = time.time()
+                    self._save(db, target_paper)
+                    return {"status": "restored", "paper": target_paper}
 
             if expected_paper_id is not None and ident != expected_paper_id:
                 raise PaperImportError("所选 PDF 的内容指纹（SHA-256）与目标文献不匹配")
 
-            row = db.execute("SELECT payload FROM papers WHERE id=?", (ident,)).fetchone()
-            if row is None:
+            paper = paper_records.load(db, ident)
+            if paper is None:
                 return {"status": "unmatched", "sha256": digest, "paper_id": ident}
-            paper = json.loads(row["payload"])
             if paper.get("media_kind") == "web" or paper.get("sha256") != digest:
                 raise SourceIntegrityError("文档标识与记录的 SHA-256 不一致")
             source = source_pdf_path(self.data, ident)
@@ -238,24 +237,28 @@ class PaperStore:
             self._save(db, paper)
             return {"status": "restored", "paper": paper}
 
-    def request_parse(self, ident: str, provider: str = "local_vlm") -> dict:
+    def request_parse(self, ident: str, provider: str = "local_vlm") -> PaperRecord:
         """Idempotently queue an imported paper without restarting existing jobs."""
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT payload FROM papers WHERE id=?", (ident,)).fetchone()
-            if row is None:
+            paper = paper_records.load(db, ident)
+            if paper is None:
                 raise PaperNotFound(ident)
-            paper = json.loads(row["payload"])
             with open_verified_pdf(self.data, paper):
                 pass
-            if paper["state"] in ("queued", "uploading", "parsing", "ready"):
+            if paper.get("state") in ("queued", "uploading", "parsing", "ready"):
                 return paper
-            if paper["state"] == "error":
+            if paper.get("state") == "error":
                 raise ParseRequestConflict("解析失败，请使用重试操作继续已有任务")
-            if paper["state"] != "imported":
+            if paper.get("state") != "imported":
                 raise ParseRequestConflict("当前论文状态不支持请求解析")
             paper.update(
-                state="queued", error=None, parser_provider=provider, updated_at=time.time()
+                {
+                    "state": "queued",
+                    "error": None,
+                    "parser_provider": provider,
+                    "updated_at": time.time(),
+                }
             )
             self._save(db, paper)
             return paper
@@ -268,16 +271,15 @@ class PaperStore:
         expected_remote_id: str | None,
         expected_data_id: str | None,
         expected_provider: str | None,
-    ) -> dict:
+    ) -> PaperRecord:
         """Resume the observed failed task without overwriting a concurrent new attempt."""
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT payload FROM papers WHERE id=?", (ident,)).fetchone()
-            if row is None:
+            paper = paper_records.load(db, ident)
+            if paper is None:
                 raise PaperNotFound(ident)
-            paper = json.loads(row["payload"])
             if (
-                paper["state"] != "error"
+                paper.get("state") != "error"
                 or paper.get("remote_id") != expected_remote_id
                 or paper.get("mineru_data_id") != expected_data_id
                 or paper.get("parser_provider") != expected_provider
@@ -285,11 +287,13 @@ class PaperStore:
                 raise ParseRequestConflict("任务已改变，未重试；请刷新后检查当前任务")
             now = time.time()
             paper.update(
-                state="parsing" if paper.get("remote_id") else "queued",
-                parser_provider=provider,
-                error=None,
-                started_at=now,
-                updated_at=now,
+                {
+                    "state": "parsing" if paper.get("remote_id") else "queued",
+                    "parser_provider": provider,
+                    "error": None,
+                    "started_at": now,
+                    "updated_at": now,
+                }
             )
             self._save(db, paper)
             return paper
@@ -301,7 +305,7 @@ class PaperStore:
         expected_remote_id: str,
         expected_data_id: str,
         remote_state: str,
-    ) -> dict:
+    ) -> PaperRecord:
         """Queue an explicitly requested replacement only if the observed task is unchanged.
 
         The caller just polled this exact remote identity. Compare it again inside
@@ -313,12 +317,11 @@ class PaperStore:
             raise ParseRequestConflict("已有 MinerU 任务仍在处理或已完成，请继续查询原任务")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT payload FROM papers WHERE id=?", (ident,)).fetchone()
-            if row is None:
+            paper = paper_records.load(db, ident)
+            if paper is None:
                 raise PaperNotFound(ident)
-            paper = json.loads(row["payload"])
             if (
-                paper["state"] != "error"
+                paper.get("state") != "error"
                 or paper.get("parser_provider") != "mineru"
                 or paper.get("remote_id") != expected_remote_id
                 or paper.get("mineru_data_id") != expected_data_id
@@ -343,7 +346,8 @@ class PaperStore:
                 "block_count",
                 "region_count",
             )
-            previous = {key: paper[key] for key in attempt_fields if key in paper}
+            fields = cast(dict[str, Any], paper)  # the same record, by names that vary
+            previous = {key: fields[key] for key in attempt_fields if key in fields}
             previous.update(remote_state=remote_state, superseded_at=now)
             paper.setdefault("parse_attempts", []).append(previous)
             for key in (
@@ -356,21 +360,16 @@ class PaperStore:
                 "block_count",
                 "region_count",
             ):
-                paper.pop(key, None)
-            paper.update(state="queued", remote_id=None, error=None, updated_at=now)
+                fields.pop(key, None)
+            fields.update(state="queued", remote_id=None, error=None, updated_at=now)
             self._save(db, paper)
             return paper
 
     @staticmethod
-    def _save(db: sqlite3.Connection, paper: dict) -> None:
+    def _save(db: sqlite3.Connection, paper: PaperRecord) -> None:
         absorb_paper_tags(db, paper)  # tags live in the system field, not in the payload
-        db.execute(
-            "INSERT INTO papers VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
-            (paper["id"], json.dumps(paper, ensure_ascii=False)),
-        )
+        paper_records.save(db, paper)
         if db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='materials'"
         ).fetchone():
-            from xuntu.knowledge.workbench_store import WorkbenchStore
-
-            WorkbenchStore.ensure_material_from_paper(db, paper)
+            materials.ensure_material_from_paper(db, paper)

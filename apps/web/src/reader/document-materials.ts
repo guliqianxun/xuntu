@@ -1,4 +1,5 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { api } from '../app/api.ts';
 import type { ReadingSource } from '../guide/reading-guide.ts';
 import type { PdfPosition, PdfRect } from './paper-reader-state.ts';
 import { extractPdfPageLines, type PdfPageLine } from './pdf-outline.ts';
@@ -1055,4 +1056,55 @@ export function mergePdfMaterials(
   }
 
   return merged.sort((a, b) => a.page - b.page || (a.fraction ?? 0) - (b.fraction ?? 0));
+}
+
+/**
+ * A figure, table or formula as the reader's own entry, for a card on a topic canvas to point at
+ * (#54). Only the reader's own entries have an id that lasts: a parsed one's changes when the paper
+ * is parsed again, a scanned one's each time the page is scanned. So one that is not the reader's is
+ * kept as theirs first, on the same page and box with the same label; the found one stays listed.
+ */
+export function materialToKeep(item: DocumentMaterialItem) {
+  const rect = item.cropRect ?? item.source.position?.rects?.[0];
+  return {
+    kind: item.kind,
+    label: (item.label.trim() || item.kind).slice(0, 80).trim(),
+    title: item.title.slice(0, 600).trim(),
+    page: Math.max(1, Math.round(item.page || 1)),
+    ...(rect && rect[2] > rect[0] && rect[3] > rect[1] ? { rect } : {}),
+    ...(item.blockId ? { block_id: item.blockId.slice(0, 120) } : {}),
+    ...(item.tex ? { tex: item.tex.slice(0, 4000) } : {}),
+    excerpt: item.excerpt.slice(0, 1000).trim(),
+  };
+}
+
+/**
+ * Found items kept while this page is open: the item exactly as it was found (id, page, box,
+ * words) -> the entry kept for it. Only in memory, gone on a reload. A found item's id alone does
+ * not last (parsed again, it may name another figure), so all of it has to be the same.
+ */
+const keptThisVisit = new Map<string, string>();
+
+/** The id of the reader's own entry for this item: itself; the one kept for this same item while
+ *  the page is open, if it is still there; or one kept now. */
+export async function keptMaterialId(paperId: string, item: DocumentMaterialItem) {
+  if (item.fromCustom) return item.id;
+  const body = materialToKeep(item);
+  const key = JSON.stringify([paperId, item.id, body]);
+  const path = `/papers/${encodeURIComponent(paperId)}/materials-curation`;
+  const earlier = keptThisVisit.get(key);
+  if (earlier) {
+    // Deleted or changed since (moved to another box, renamed): kept again, as if it never had
+    // been, so that the figure pressed is the one sent.
+    const { added = [] } = await api<{ added?: Record<string, unknown>[] }>(path);
+    const entry = added.find((kept) => kept.id === earlier);
+    const fields = ['kind', 'label', 'title', 'page', 'rect', 'block_id'] as const;
+    const same = (a: unknown, b: unknown) =>
+      JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    const sent = body as Record<string, unknown>;
+    if (entry && fields.every((field) => same(entry[field], sent[field]))) return earlier;
+  }
+  const kept = await api<{ id: string }>(path, { method: 'POST', body: JSON.stringify(body) });
+  keptThisVisit.set(key, kept.id);
+  return kept.id;
 }

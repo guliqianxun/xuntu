@@ -7,6 +7,7 @@ import { BatchImportDialog } from './BatchImportDialog';
 import type { Organization } from './library-state';
 import { WebImportDialog, type WebImportJob } from './WebImportDialog';
 import { ZoteroImport } from './ZoteroImport';
+import '../ui/popover.css';
 
 /**
  * The 导入 ▾ menu and the import dialogs it opens (also opened by the Zotero import and

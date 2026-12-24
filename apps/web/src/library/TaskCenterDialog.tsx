@@ -1,5 +1,6 @@
 import { Badge, EmptyState, EntityRowCard, FormatBadge, ModalDialog, SectionBlock } from '../ui';
 import type { LibraryPaper } from './library-state';
+import '../ui/library-dialog.css';
 
 export type TaskCenterWebJob = {
   job_id: string;

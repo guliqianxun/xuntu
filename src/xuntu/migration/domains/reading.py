@@ -1,9 +1,12 @@
 """What the reader put on a paper and how far they read: formula and figure overlays, ink, LaTeX
-macros, verdicts and problem marks (with the grades they use), the 寻之 answers kept on a paper,
-the reading place, reading events and reading time.
+macros, verdicts and problem marks (with the grades they use), the reader's review checks, the 寻之
+answers kept on a paper, the reading place, reading events and reading time.
 
 Rows travel with their paper. Global LaTeX macros (paper_id "") and the grade definitions belong
-to no paper and always come along; a grade already defined here keeps its local form.
+to no paper and always come along; a grade already defined here keeps its local form. So do the
+review checks (#39): they replace the four seeded here while those are untouched; checks edited
+here stay, and only the reader's own checks missing here are added (an untouched preset is not
+theirs, so one deleted here does not come back).
 """
 
 from __future__ import annotations
@@ -12,8 +15,10 @@ import sqlite3
 
 from pydantic import ValidationError
 
-from xuntu.core import reading_time
+from xuntu.core import paper_records, reading_time
 from xuntu.core.reading_events import EVENT_KINDS, record
+from xuntu.knowledge.critique_review import DEFAULT_CHECKS, MAX_CHECKS, CheckBody
+from xuntu.knowledge.critique_review import ensure_tables as ensure_review_tables
 from xuntu.library.paper_conversations import ensure_tables as ensure_conversation_tables
 from xuntu.library.paper_critique import KIND_LABELS as CRITIQUE_KIND_LABELS
 from xuntu.library.paper_critique import ensure_tables as ensure_critique_tables
@@ -21,11 +26,12 @@ from xuntu.library.paper_critique import grade_map as critique_grade_map
 from xuntu.migration.common import Export, Merge, MigrationError, fetch_dicts
 from xuntu.reader.figure_editor import IMAGE_ANNOTATIONS_SCHEMA
 from xuntu.reader.latex_macros import ensure_table as ensure_latex_macros_table
-from xuntu.reader.reading_positions import ReadingPosition, save_position
+from xuntu.reader.reading_positions import ReadingPosition, locator_kind_of, save_position
 
 TABLES = (
     "formula_overrides",
     "verdict_grades",
+    "review_checks",
     "paper_verdicts",
     "paper_problems",
     "paper_conversations",
@@ -44,6 +50,7 @@ def ensure(db: sqlite3.Connection) -> None:
     db.executescript(IMAGE_ANNOTATIONS_SCHEMA)
     ensure_latex_macros_table(db)
     ensure_critique_tables(db)
+    ensure_review_tables(db)  # seeds the four preset checks into a library that has none
     ensure_conversation_tables(db)
     # reading_positions, reading_events and reading_time come with run_schema_migrations.
 
@@ -54,6 +61,7 @@ def export(db: sqlite3.Connection, export: Export) -> None:
         {
             "formula_overrides": fetch_dicts(db, "formula_overrides", "paper_id, target_key"),
             "verdict_grades": fetch_dicts(db, "verdict_grades", "position, key"),
+            "review_checks": fetch_dicts(db, "review_checks", "position, key"),
             "paper_verdicts": [
                 row
                 for row in fetch_dicts(db, "paper_verdicts", "paper_id")
@@ -150,6 +158,8 @@ def merge(db: sqlite3.Connection, merge: Merge) -> None:
                     after_local + int(row.get("position", 0)),
                 ),
             )
+    _merge_review_checks(db, tables.get("review_checks") or [], merge.warnings)
+
     known_grades = critique_grade_map(db)
     for row in tables.get("paper_verdicts") or []:
         if not isinstance(row, dict) or row.get("paper_id") not in valid_paper_ids:
@@ -281,6 +291,12 @@ def merge(db: sqlite3.Connection, merge: Merge) -> None:
             )
         except ValidationError:
             continue  # Losing a place is no reason to refuse the rest of the bundle.
+        # A page in a web document's hash, or a block in a PDF's, would replace the right kind of
+        # place. A hash this library does not know for the paper is kept as before.
+        paper = paper_records.load(db, row["paper_id"])
+        kind = locator_kind_of(paper, position.source_sha256) if paper else None
+        if kind not in (None, position.locator_kind):
+            continue
         save_position(db, row["paper_id"], position)
 
     # Absent from older bundles. Kept as recorded: an event already here keeps its own time.
@@ -358,3 +374,44 @@ def merge(db: sqlite3.Connection, merge: Merge) -> None:
             """,
             (row["paper_id"], row["payload_json"], float(row["updated_at"])),
         )
+
+
+def _merge_review_checks(db: sqlite3.Connection, rows: list[object], warnings: list[str]) -> None:
+    """The bundle's checks replace the presets while those are untouched here; otherwise checks
+    here stay and the reader's own missing here are added after them, never more than the editor
+    can save."""
+    incoming: dict[str, CheckBody] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            check = CheckBody.model_validate({k: row.get(k) for k in ("key", "label", "look_for")})
+        except ValidationError:
+            continue  # one unreadable check is no reason to refuse the rest of the bundle
+        if check.key:
+            incoming.setdefault(check.key, check)
+    if not incoming:
+        return  # absent from older bundles
+    here = [
+        tuple(row)
+        for row in db.execute("SELECT key, label, look_for FROM review_checks ORDER BY position")
+    ]
+    if here == list(DEFAULT_CHECKS):
+        db.execute("DELETE FROM review_checks")
+        here, adding = [], list(incoming.values())
+    else:
+        taken = {key for key, _, _ in here}
+        adding = [
+            check
+            for key, check in incoming.items()
+            if key not in taken and (key, check.label, check.look_for) not in DEFAULT_CHECKS
+        ]
+    room = max(MAX_CHECKS - len(here), 0)
+    if len(adding) > room:
+        warnings.append(f"已达审读标签上限（{MAX_CHECKS} 个），另有 {len(adding) - room} 个未导入")
+        adding = adding[:room]
+    after = db.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM review_checks").fetchone()[0]
+    db.executemany(
+        "INSERT INTO review_checks(key, label, look_for, position) VALUES (?, ?, ?, ?)",
+        [(c.key, c.label, c.look_for, after + n) for n, c in enumerate(adding)],
+    )

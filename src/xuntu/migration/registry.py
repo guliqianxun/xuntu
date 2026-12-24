@@ -20,12 +20,13 @@ from xuntu.migration.domains import (
     papers,
     reading,
     rss,
+    topic_spaces,
 )
 from xuntu.migration_sync import ensure_tables as ensure_sync_tables
 from xuntu.migration_sync import keep_only
 
 # Papers first: every other row hangs on a paper that is here. Within knowledge, foreign-key order.
-DOMAINS = (papers, organization, knowledge, reading, agent, rss, custom_fields)
+DOMAINS = (papers, organization, knowledge, topic_spaces, reading, agent, rss, custom_fields)
 
 
 def ensure_tables(db: sqlite3.Connection) -> None:
@@ -53,7 +54,7 @@ def collect_tables(
     for domain in DOMAINS:
         domain.export(db, export)
     if export.partial:
-        keep_only(export.tables, export.exported)
+        keep_only(export.tables, export.exported, export.collection_ids)
     return export.tables
 
 

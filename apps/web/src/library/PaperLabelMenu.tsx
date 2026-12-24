@@ -1,6 +1,7 @@
 import { useRef, useState, type CSSProperties } from 'react';
 import { syncInboxPopoverPosition } from './popover-position';
 import { DEFAULT_PAPER_LABELS, PAPER_LABELS } from './recommend';
+import '../ui/popover.css';
 
 const STORAGE_KEY = 'xuntu:paper-labels';
 

@@ -2,7 +2,7 @@
 
 > 从聚合筛选到原文精读，再到带溯源带走。
 
-[![Version](https://img.shields.io/badge/version-0.2.0--beta.1-orange)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-0.2.0--beta.6-orange)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Python: >=3.12](https://img.shields.io/badge/Python-%E2%89%A53.12-3776AB?logo=python&logoColor=white)](#快速开始)
 [![Node.js: 22.18+ or 24+](https://img.shields.io/badge/Node.js-22.18%2B%20%7C%2024%2B-339933?logo=nodedotjs&logoColor=white)](#快速开始)

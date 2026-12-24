@@ -16,6 +16,7 @@ from typing import Any
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
+from xuntu.core.paper_types import PaperRecord
 from xuntu.library.paper_critique import flagged_paper_ids
 from xuntu.library.paper_hierarchy import table_exists
 from xuntu.library.search_index import (
@@ -152,7 +153,7 @@ def create_lookup_router(
     *,
     data_root: Callable[[], Path],
     connect: Callable[[], sqlite3.Connection],
-    get_paper: Callable[[str], dict[str, Any]],
+    get_paper: Callable[[str], PaperRecord],
 ) -> APIRouter:
     router = APIRouter(prefix="/api/papers/{ident}")
 

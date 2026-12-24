@@ -10,11 +10,12 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pypdf import PdfReader
 
+from xuntu.core.paper_types import PaperRecord
 from xuntu.core.source_pdf import SourceIntegrityError, open_verified_pdf
 
 
 def create_token_source_router(
-    *, data_root: Callable[[], Path], get_paper: Callable[[str], dict]
+    *, data_root: Callable[[], Path], get_paper: Callable[[str], PaperRecord]
 ) -> APIRouter:
     router = APIRouter(prefix="/api/papers/{ident}")
 

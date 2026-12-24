@@ -26,6 +26,7 @@ from typing import Any, Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from xuntu.core.paper_types import PaperRecord
 from xuntu.core.schema_migrations import (
     MAX_TAG_CHARS,
     MAX_TAGS,
@@ -34,6 +35,8 @@ from xuntu.core.schema_migrations import (
     merge_paper_tags,
 )
 from xuntu.core.schema_migrations import migrate_payload_tags as migrate_payload_tags
+from xuntu.library.answers import FieldValue, MatchedBy, PaperExtras, Tone, VenueGroup
+from xuntu.parsing.doi_lookup import normalize_issn, normalize_issns
 
 MAX_FIELDS = 50
 MAX_GROUPS = 15
@@ -93,36 +96,18 @@ ALIAS_HEADER_ROLES = {
 
 KEY_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 OPTION_KEY_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
-ISSN_RE = re.compile(r"\d{7}[\dX]")
-ISSN_SPLIT = re.compile(r"[,;/\s]+")
 YEAR_RE = re.compile(r"(?:19|20)\d\d")
 NOT_ALNUM = re.compile(r"[\W_]+")  # \w is isalnum() plus "_"
 DASHES = str.maketrans(dict.fromkeys("‐‑‒–—―−", "-"))
 
-ValueType = Literal["single_select", "multi_select", "text", "number"]
-DisplayMode = Literal["hidden", "detail_only", "row_meta", "row_badge"]
-RuleMode = Literal["manual", "lookup_with_override"]
-Tone = Literal["neutral", "accent", "ok", "warn", "danger", "info", "purple"]
 MatchKind = Literal["issn", "venue_norm"]
 Probe = tuple[str, str]
-Projection = dict[str, dict[str, dict[str, Any]]]
+Probes = list[tuple[Probe, MatchedBy]]
+Projection = dict[str, dict[str, FieldValue]]
+NO_VALUE: FieldValue = {"value": None, "source": "manual_clear"}
 
 
 # --- normalisation --------------------------------------------------------------------------
-
-
-def normalize_issn(raw: object) -> str | None:
-    if not isinstance(raw, str):
-        return None
-    kept = "".join(ch for ch in unicodedata.normalize("NFKC", raw) if ch in "0123456789Xx")
-    kept = kept.upper()
-    return kept if ISSN_RE.fullmatch(kept) else None
-
-
-def normalize_issns(value: object) -> list[str]:
-    items = [value] if isinstance(value, str) else value if isinstance(value, list | tuple) else []
-    parts = (part for item in items if isinstance(item, str) for part in ISSN_SPLIT.split(item))
-    return list(dict.fromkeys(issn for part in parts if (issn := normalize_issn(part))))
 
 
 def normalize_venue(raw: object) -> str:
@@ -406,10 +391,10 @@ def schema_payload(db: sqlite3.Connection) -> dict[str, Any]:
 
 
 def _probes(
-    paper: dict[str, Any],
+    paper: PaperRecord,
     aliases: dict[str, dict[str, str]],
-    cache: dict[str, list[tuple[Probe, str]]],
-) -> list[tuple[Probe, str]]:
+    cache: dict[str, Probes],
+) -> Probes:
     """Lookup keys for a paper in priority order: its ISSNs, its venue, then its venue's alias."""
     raw = paper.get("venue")
     venue_raw = raw if isinstance(raw, str) else ""
@@ -432,7 +417,7 @@ def _probes(
     return [(("issn", issn), "issn") for issn in normalize_issns(issns)] + venue_part
 
 
-def _rule_hit(probes: list[tuple[Probe, str]], table: dict[Probe, Any]) -> tuple[Any, str] | None:
+def _rule_hit(probes: Probes, table: dict[Probe, Any]) -> tuple[Any, MatchedBy] | None:
     for probe, matched_by in probes:
         if probe in table:
             return table[probe], matched_by
@@ -440,7 +425,7 @@ def _rule_hit(probes: list[tuple[Probe, str]], table: dict[Probe, Any]) -> tuple
 
 
 def resolve_paper_fields(
-    papers: Iterable[dict[str, Any]],
+    papers: Iterable[PaperRecord],
     definitions: list[dict[str, Any]],
     aliases: dict[str, dict[str, str]],
     rules: dict[str, dict[Probe, Any]],
@@ -458,11 +443,11 @@ def resolve_paper_fields(
     for (paper_id, field_key), raw in manual_rows.items():
         if field_key in active_keys and not is_reset_marker(raw):
             manual.setdefault(paper_id, {})[field_key] = raw
-    cache: dict[str, list[tuple[Probe, str]]] = {}
+    cache: dict[str, Probes] = {}
     out: Projection = {}
     for paper in papers:
         paper_id = str(paper.get("id"))
-        result: dict[str, dict[str, Any]] = {
+        result: dict[str, FieldValue] = {
             field_key: {"value": None, "source": "manual_clear"}
             if raw == "null"
             else {"value": json.loads(raw), "source": "manual"}
@@ -520,7 +505,7 @@ def load_projection_inputs(
     return _fields(db), _aliases(db), rules, manual
 
 
-def project_papers(db: sqlite3.Connection, papers: Iterable[dict[str, Any]]) -> Projection:
+def project_papers(db: sqlite3.Connection, papers: Iterable[PaperRecord]) -> Projection:
     listed = list(papers)
     inputs = load_projection_inputs(db, [str(paper.get("id")) for paper in listed])
     return resolve_paper_fields(listed, *inputs)
@@ -532,12 +517,12 @@ def _venue_label(venue: str) -> str:
 
 
 def venue_groups(
-    papers: Iterable[dict[str, Any]], aliases: dict[str, dict[str, str]]
-) -> dict[str, dict[str, str]]:
+    papers: Iterable[PaperRecord], aliases: dict[str, dict[str, str]]
+) -> dict[str, VenueGroup]:
     """paper_id → {venue_key, venue_label, venue_text}: an aliased venue groups under its
     standard name (venue_label); venue_text is the venue as written, entities decoded."""
-    cache: dict[str, dict[str, str]] = {}
-    out: dict[str, dict[str, str]] = {}
+    cache: dict[str, VenueGroup] = {}
+    out: dict[str, VenueGroup] = {}
     for paper in papers:
         raw = paper.get("venue")
         venue = raw if isinstance(raw, str) else ""
@@ -558,7 +543,7 @@ def venue_groups(
     return out
 
 
-def paper_extras(db: sqlite3.Connection, papers: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def paper_extras(db: sqlite3.Connection, papers: Iterable[PaperRecord]) -> dict[str, PaperExtras]:
     """paper_id → what every paper response carries next to the payload: the projected fields,
     `tags` from the system field (for older clients) and the venue group (aliases folded)."""
     rows = list(papers)
@@ -586,7 +571,7 @@ def field_display_text(definition: dict[str, Any], value: Any) -> str:
     return str(value)
 
 
-def search_text(projection: dict[str, dict[str, Any]], definitions: list[dict[str, Any]]) -> str:
+def search_text(projection: dict[str, FieldValue], definitions: list[dict[str, Any]]) -> str:
     """Display text of every projected value, in definition order (stable for fingerprints).
     A hidden field is not searched: it stays out of every view, the library search box too."""
     parts = (
@@ -597,8 +582,8 @@ def search_text(projection: dict[str, dict[str, Any]], definitions: list[dict[st
     return " ".join(part for part in parts if part)
 
 
-def paper_tags(projection: dict[str, dict[str, Any]]) -> list[str]:
-    value = (projection.get(TAGS_FIELD_KEY) or {}).get("value")
+def paper_tags(projection: dict[str, FieldValue]) -> list[str]:
+    value = projection.get(TAGS_FIELD_KEY, NO_VALUE)["value"]
     return list(value) if isinstance(value, list) else []
 
 
@@ -614,7 +599,7 @@ def _write_value(db: sqlite3.Connection, paper_id: str, field_key: str, value: A
     )
 
 
-def absorb_paper_tags(db: sqlite3.Connection, paper: dict[str, Any]) -> None:
+def absorb_paper_tags(db: sqlite3.Connection, paper: PaperRecord) -> None:
     """Pop `tags` from a payload about to be saved and UNION them into the system field."""
     if "tags" in paper and _has_table(db, "paper_field_values"):
         merge_paper_tags(db, str(paper["id"]), paper.pop("tags"))
