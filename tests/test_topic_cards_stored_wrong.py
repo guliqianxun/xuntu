@@ -565,6 +565,10 @@ def test_one_field_holding_anything_changes_only_the_cards_on_it(
     library: Library, baseline: dict, field: str, value: str
 ) -> None:
     writer, which = _fields(library)[field]
+    # `claims` and `inbox` share `material_overviews.guide_json`; when `deep` hits `json.loads`'s
+    # recursion limit (CPython 3.12 on Windows), the whole column is unreadable, so both kinds drop.
+    if value == "deep" and field.startswith("guide."):
+        which = {"claim", "note"}
     with closing(library.copy()) as db:
         try:
             with db:
